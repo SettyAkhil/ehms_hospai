@@ -7,6 +7,8 @@ import {
   reasonIsValid,
   sortAlerts,
   type Acknowledgements,
+  type AllergyEntry,
+  type AllergySeverity,
   type SmartRxAlert,
 } from "../../services/smartrx"
 
@@ -91,7 +93,80 @@ function AlertCard({ alert, acks, busyId, onAcknowledge }: { alert: SmartRxAlert
   )
 }
 
+export interface AllergySectionProps {
+  entries: AllergyEntry[]
+  noKnownAllergy: boolean
+  busy?: boolean
+  error?: string | null
+  onAdd: (text: string, severity: AllergySeverity) => void
+  onRemove: (entry: AllergyEntry) => void
+  onNoKnownAllergy: (value: boolean) => void
+}
+
+/** Allergies are the input the safety check depends on most, so they are entered where the check is shown. */
+function AllergySection({ entries, noKnownAllergy, busy, error, onAdd, onRemove, onNoKnownAllergy }: AllergySectionProps) {
+  const [text, setText] = useState("")
+  const [severity, setSeverity] = useState<AllergySeverity>("unknown")
+  const canAdd = text.trim().length >= 2 && !busy
+  const submit = () => {
+    if (!canAdd) return
+    onAdd(text.trim(), severity)
+    setText("")
+  }
+  return (
+    <div className="border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2" data-testid="smartrx-allergies">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-[11.5px] font-bold text-[#334155]">Allergies</span>
+        {entries.length === 0 && !noKnownAllergy && (
+          <span className="text-[11.5px] font-semibold text-[#92400E]" data-testid="smartrx-allergy-missing">not recorded: the check cannot test for allergies</span>
+        )}
+        {entries.length === 0 && noKnownAllergy && <span className="text-[11.5px] text-[#166534]">No known drug allergies (confirmed on this screen)</span>}
+        {entries.map((e) => (
+          <span
+            key={`${e.id ?? "local"}-${e.text}`}
+            className={`inline-flex items-center gap-1 border px-1.5 py-0.5 text-[11.5px] ${e.kind === "unmapped" || !e.saved ? "border-[#FCD34D] bg-[#FFFBEB]" : "border-[#CBD5E1] bg-white"}`}
+          >
+            {e.text}
+            {e.severity && e.severity !== "unknown" && <span className="text-[10px] uppercase text-[#B91C1C]">{e.severity}</span>}
+            <button type="button" aria-label={`Remove ${e.text}`} onClick={() => onRemove(e)} className="cursor-pointer text-[#64748B] hover:text-[#B91C1C]">×</button>
+          </span>
+        ))}
+      </div>
+      {entries.filter((e) => e.note).map((e) => (
+        <p key={`note-${e.id ?? e.text}`} className="mt-1 text-[11px] text-[#92400E]" data-testid="smartrx-allergy-note">{e.text}: {e.note}</p>
+      ))}
+      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+        <input
+          value={text}
+          maxLength={300}
+          placeholder="Add an allergy, e.g. penicillin, sulfa, aspirin"
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); submit() } }}
+          className="h-7 w-80 max-w-full border border-[#CBD5E1] bg-white px-2 text-[12px]"
+        />
+        <select value={severity} onChange={(e) => setSeverity(e.target.value as AllergySeverity)} className="h-7 border border-[#CBD5E1] bg-white px-1 text-[12px]" aria-label="Severity">
+          <option value="unknown">severity?</option>
+          <option value="mild">mild</option>
+          <option value="moderate">moderate</option>
+          <option value="severe">severe</option>
+        </select>
+        <button type="button" disabled={!canAdd} onClick={submit} className="h-7 border border-[#1B4FD8] bg-white px-2.5 text-[12px] font-semibold text-[#1B4FD8] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer">
+          {busy ? "Saving…" : "Add"}
+        </button>
+        {entries.length === 0 && (
+          <label className="flex cursor-pointer items-center gap-1 text-[11.5px] text-[#334155]">
+            <input type="checkbox" checked={noKnownAllergy} onChange={(e) => onNoKnownAllergy(e.target.checked)} />
+            No known drug allergies
+          </label>
+        )}
+      </div>
+      {error && <p className="mt-1 text-[11.5px] text-[#B91C1C]" role="alert">{error}</p>}
+    </div>
+  )
+}
+
 export interface SmartRxPanelProps {
+  allergies?: AllergySectionProps
   state: SmartRxState
   acks: Acknowledgements
   onAcknowledge: (alert: SmartRxAlert, reasonCode: string, reasonText: string) => void
@@ -105,7 +180,7 @@ export interface SmartRxPanelProps {
  * The medication safety check for the prescription sheet. It is decision support: it never says a prescription is "safe",
  * it says what the loaded rules found, what they could not check, and where each alert comes from.
  */
-export default function SmartRxPanel({ state, acks, onAcknowledge, busyAlertId, error, stale }: SmartRxPanelProps) {
+export default function SmartRxPanel({ state, acks, onAcknowledge, busyAlertId, error, stale, allergies }: SmartRxPanelProps) {
   const outcome = state.outcome
   const result = outcome && outcome.kind === "ok" ? outcome.result : null
   const alerts = result ? sortAlerts(result.alerts) : []
@@ -118,7 +193,9 @@ export default function SmartRxPanel({ state, acks, onAcknowledge, busyAlertId, 
   if (state.status === "loading") chip = { text: "Checking…", cls: "bg-[#DBEAFE] text-[#1E40AF]" }
   else if (outcome?.kind === "unavailable") chip = { text: "Did not run", cls: "bg-[#FEE2E2] text-[#991B1B]" }
   else if (result) {
-    if (criticals.length) chip = { text: waiting ? `${waiting} critical to acknowledge` : `${criticals.length} critical, acknowledged`, cls: "bg-[#DC2626] text-white" }
+    if (criticals.length) chip = waiting
+      ? { text: `${waiting} critical to acknowledge`, cls: "bg-[#DC2626] text-white" }
+      : { text: `${criticals.length} critical, acknowledged`, cls: "bg-[#FEF3C7] text-[#92400E] border border-[#F59E0B]" }
     else if (warnings.length) chip = { text: `${warnings.length} warning${warnings.length > 1 ? "s" : ""}`, cls: "bg-[#D97706] text-white" }
     else if (partial) chip = { text: "Partially checked", cls: "bg-[#FEF3C7] text-[#92400E]" }
     else if (alerts.length) chip = { text: `${alerts.length} note${alerts.length > 1 ? "s" : ""}`, cls: "bg-[#64748B] text-white" }
@@ -132,6 +209,7 @@ export default function SmartRxPanel({ state, acks, onAcknowledge, busyAlertId, 
         <span className={`px-2 py-0.5 text-[11px] font-bold ${chip.cls}`} data-testid="smartrx-chip">{chip.text}</span>
       </header>
       <div className="space-y-2 p-3">
+        {allergies && <AllergySection {...allergies} />}
         {state.status === "idle" && <p className="text-[12px] text-[#64748B]">Add medicines to the sheet to check allergies, duplicates, interactions, kidney function and doses.</p>}
 
         {outcome?.kind === "unavailable" && (

@@ -52,6 +52,8 @@ export interface SmartRxPatient {
   encounterId?: string
   age?: number
   sex?: string
+  /** Allergies as the doctor sees them on screen (also sent when they could not be saved to the record). "NKDA" = none known. */
+  allergies?: string[]
 }
 
 export interface MedicationLine {
@@ -85,6 +87,7 @@ export function buildRequest(patient: SmartRxPatient, meds: MedicationLine[]) {
   if (patient.encounterId) request.encounter_id = patient.encounterId
   if (Number.isFinite(patient.age)) request.patient_age = String(patient.age)
   if (patient.sex) request.patient_sex = patient.sex
+  if (patient.allergies?.length) request.patient_allergies = patient.allergies.join("; ").slice(0, 2000)
   return request
 }
 
@@ -220,5 +223,72 @@ export function explainPartialReason(code: string): string {
     default:
       if (kind.startsWith("egfr_not_computed")) return `kidney function could not be calculated (${detail || kind.split(":").pop()})`
       return code.replace(/_/g, " ")
+  }
+}
+
+// ── allergies ───────────────────────────────────────────────────────────────────────────────
+
+export type AllergySeverity = "mild" | "moderate" | "severe" | "unknown"
+
+export interface AllergyEntry {
+  /** Server row id; absent for an entry that only exists on this screen. */
+  id?: number
+  text: string
+  severity?: AllergySeverity
+  /** substance / class: the server understood it; unmapped: stored as text but NOT checked against prescriptions. */
+  kind?: "substance" | "class" | "unmapped"
+  /** True when it is saved on the patient's record; false = this screen only (lost on reload). */
+  saved: boolean
+  note?: string
+}
+
+export const NO_KNOWN_ALLERGY = "NKDA"
+
+/** The allergy strings to send with a check. */
+export function allergyTexts(entries: AllergyEntry[], noKnownAllergy: boolean): string[] {
+  const texts = entries.map((e) => e.text.trim()).filter(Boolean)
+  return texts.length ? texts : noKnownAllergy ? [NO_KNOWN_ALLERGY] : []
+}
+
+export async function loadAllergies(patientId: string): Promise<AllergyEntry[]> {
+  try {
+    const data = await apiFetch<{ items?: { id: number; kind: AllergyEntry["kind"]; text: string; severity?: AllergySeverity }[] }>(
+      `/api/smartrx/patients/${encodeURIComponent(patientId)}/allergies`,
+    )
+    return (data.items || []).map((r) => ({ id: r.id, text: r.text, kind: r.kind, severity: r.severity, saved: true }))
+  } catch {
+    return []
+  }
+}
+
+/** Saves an allergy to the record. On any failure the caller keeps it on screen (saved: false) so the check still uses it. */
+export async function addAllergy(patientId: string, text: string, severity: AllergySeverity): Promise<AllergyEntry> {
+  const clean = text.trim().slice(0, 300)
+  try {
+    const row = await apiFetch<{ id: number; kind: AllergyEntry["kind"]; text: string; severity?: AllergySeverity; matched?: boolean }>(
+      `/api/smartrx/patients/${encodeURIComponent(patientId)}/allergies`,
+      { method: "POST", body: JSON.stringify({ text: clean, severity }) },
+    )
+    return {
+      id: row.id,
+      text: row.text || clean,
+      kind: row.kind,
+      severity: row.severity || severity,
+      saved: true,
+      note: row.kind === "unmapped" ? "Saved, but not recognised as a drug or drug class, so it will not be checked against prescriptions." : undefined,
+    }
+  } catch (error) {
+    const why = error instanceof Error && error.message ? error.message : "the server could not be reached"
+    return { text: clean, severity, saved: false, note: `Not saved to the patient record (${why}). It is used for this check only and will be lost on reload.` }
+  }
+}
+
+export async function removeAllergy(patientId: string, entry: AllergyEntry): Promise<boolean> {
+  if (!entry.saved || entry.id === undefined) return true
+  try {
+    await apiFetch(`/api/smartrx/patients/${encodeURIComponent(patientId)}/allergies/${entry.id}`, { method: "DELETE" })
+    return true
+  } catch {
+    return false
   }
 }

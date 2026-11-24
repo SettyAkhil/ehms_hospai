@@ -153,14 +153,17 @@ def _rule_applies(rule, item, res, ctx: PatientContext, idx, state):
     return None
 
 
-def evaluate(cur, kb: KnowledgeBase, ctx: PatientContext, items: list, hospital_id=None) -> dict:
+FUZZY_BUDGET = 8   # typo-correction attempts per evaluation: unrecognised names must not make a request slow
+
+
+def evaluate(cur, kb: KnowledgeBase, ctx: PatientContext, items: list, hospital_id=None, mode: str = "live") -> dict:
     alerts, resolved, partial = [], [], []
     state = {"renal_unknown": {}, "not_evaluated": set()}
 
     # 1. resolve every prescribed line
     for idx, it in enumerate(items):
         name = (it.get("medicine") or it.get("name") or "").strip()
-        res = resolver_mod.resolve(cur, kb, name, it.get("strength"))
+        res = resolver_mod.resolve(cur, kb, name, it.get("strength"), allow_fuzzy=idx < FUZZY_BUDGET)
         resolved.append((idx, {**it, "name": name}, res))
 
     names_by_id = lambda moieties: ", ".join(kb.moiety_label(m) for m in moieties)  # noqa: E731
@@ -274,7 +277,7 @@ def evaluate(cur, kb: KnowledgeBase, ctx: PatientContext, items: list, hospital_
     lines = [(idx, item, res, moieties_of(item, res)[0]) for idx, item, res in resolved]
     current = []
     for med in ctx.current_meds:
-        cres = resolver_mod.resolve(cur, kb, med["name"])
+        cres = resolver_mod.resolve(cur, kb, med["name"], allow_fuzzy=False)
         cing, _ = moieties_of({"name": med["name"]}, cres)
         if cing:
             current.append((med["name"], cing, med["source"]))
@@ -299,6 +302,7 @@ def evaluate(cur, kb: KnowledgeBase, ctx: PatientContext, items: list, hospital_
     alerts.sort(key=lambda a: (_SEV_RANK.get(a["severity"], 3), a["id"]))
     return {
         "engine_version": ENGINE_VERSION,
+        "mode": mode,
         "rule_set_version": kb.version,
         "check_status": "partial" if partial else "complete",
         "partial_reasons": sorted(set(partial)),

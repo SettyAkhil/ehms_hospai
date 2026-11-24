@@ -34,6 +34,51 @@ checks did NOT run and the UI must say so.
 Rules and classes carry `status` (`draft`/`approved`/`retired`), `reviewed_by`, `reviewed_at`. The engine loads only `approved`
 unless `SMARTRX_INCLUDE_DRAFT` is set. The `rule_set_version` (date + content hash) is returned on every evaluation.
 
+## Running SmartRx in production (Phase 4)
+**Shadow mode (rule reviewers only).** `POST /api/smartrx/evaluate` with `"shadow": true` also applies *draft* rules (never unsourced ones), so a
+reviewer can see what an extracted rule would say before it is approved. It needs `pharmacy.inventory.write`; prescribers get 403. The answer is labelled
+`mode: "shadow"`, uses its own cache (a preview can never leak into the live snapshot) and is logged separately.
+
+**Monitoring.** `GET /api/smartrx/metrics?days=30` (reviewers) returns counts and timings only, no patient content: evaluations and prescriptions
+checked, latency p50/p95/slowest, alerts by check and severity, the most frequent alerts, **drugs the catalogue did not recognise** (your data-quality
+worklist: add synonyms or fix the catalogue), which knowledge (verified / cited / draft) is behind the alerts doctors see, how many critical alerts were
+shown versus acknowledged, and the reasons given. Watch the unrecognised-drug list and the acknowledgement rate first.
+
+**Retention.** `python smartrx_pipeline/audit_retention.py --days 730 [--apply]` trims `smartrx.evaluation_log` (a technical record). Documented overrides
+(`smartrx.alert_override`) are close to clinical records: they are never purged unless `--overrides-days` is given explicitly, and that number should come from
+your medical-records policy. Both refuse dangerously short periods. Schedule it once the periods are decided.
+
+**Limits that protect the service.** Rate limits are per login session (not per IP, so workstations behind one NAT address do not throttle each other);
+SmartRx request bodies are capped at 256 KB; typo-correction for unrecognised names runs for at most 8 lines per check (the rest are still reported as
+unrecognised); each check and its audit record share one database connection. Set `REDIS_URL` in production: with the default in-memory limiter each
+worker process counts separately.
+
+**CI.** The `smartrx` job starts PostgreSQL, applies all migrations, loads the knowledge, validates provenance and runs the SmartRx tests, including
+latency budgets (evaluate p95 under 300 ms; override with `SMARTRX_PERF_BUDGET_MS`).
+
+### Security and privacy review (Phase 4)
+Scope: every `/api/smartrx/*` route, the audit tables, the knowledge loaders, the fetch tool and the doctor-portal panel.
+
+| Finding | Status |
+|---|---|
+| Rate limits keyed by IP address: one prescriber's typing could be throttled by colleagues behind the same NAT address, making the check show "did not run" | Fixed: keyed by login session |
+| Request bodies up to the app-wide 200 MB were parsed by SmartRx endpoints | Fixed: 256 KB cap, answered 413 before parsing |
+| Typo-correction ran for every unrecognised name: a page of unknown names could make one request slow | Fixed: budget of 8 per check |
+| Each evaluation used two database connections (check, then audit), doubling pool pressure | Fixed: one connection |
+| Draft rules could only be previewed by switching the whole server to draft mode | Fixed: per-request shadow mode for reviewers, separate cache |
+
+Checked and sound: every SQL statement is parameterised (table names in f-strings are fixed constants); every route has authentication and a permission;
+patient reads and all writes are scoped to the caller's hospital; full-text queries are built from sanitised tokens; error responses never include database
+text; the panel renders alert text through React's escaping (tested with hostile input); state-changing routes sit behind the app's CSRF check; the audit
+tables hold identifiers and alert metadata only (no allergy text, lab values or prescription free text); `fetch_source.py` is a command-line tool and is
+not reachable over HTTP.
+
+Accepted, for your decision:
+- Acknowledging a critical alert needs `patients.read` (any prescriber), and any user with `patients.read` can read acknowledgements for patients in their hospital: the same exposure as other patient data.
+- The free-text part of an acknowledgement (up to 500 characters) can contain whatever a doctor types: treat `alert_override` as part of the clinical record.
+- `evaluation_log` keeps the patient identifier: use the retention tool and restrict direct database access.
+- The panel is covered by rendering tests and a visual check in a real browser (`frontend/tests/preview/`), but there is no automated end-to-end test of the whole portal workflow.
+
 ## Adding sources, and the doctor-workspace alert panel
 ```
 python smartrx_pipeline/fetch_source.py smartrx_data/source_manifest_2026-11_india.csv --dry-run   # then without --dry-run

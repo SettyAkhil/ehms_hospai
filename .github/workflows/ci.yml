@@ -18,6 +18,32 @@ jobs:
         with: { node-version: 22 }
       - run: cd frontend && npm ci && npm run build
       - run: cd frontend && npm run test:insurance && npm run test:insurance:sync && npm run test:billing
+      - run: cd frontend && npm run test:smartrx
       # Typecheck is advisory until the ~150 existing strictness errors are cleared.
       - run: cd frontend && npm run typecheck
         continue-on-error: true
+  # SmartRx needs a real PostgreSQL: its knowledge is loaded into the `smartrx` schema and most of its tests query it.
+  smartrx:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: hospai
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/hospai
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r backend/backend/requirements-dev.txt
+      - run: cd backend/backend && python smartrx_pipeline/validate_knowledge.py
+      - run: cd backend/backend && python smartrx_pipeline/step2_ingest_db.py
+      - run: >-
+          cd backend/backend && python -m pytest -q
+          tests/test_smartrx_api.py tests/test_smartrx_phase2.py tests/test_smartrx_provenance.py tests/test_smartrx_index.py
+          tests/test_smartrx_review.py tests/test_smartrx_audit.py tests/test_smartrx_hardening.py

@@ -45,10 +45,10 @@ class KnowledgeBase:
 
 
 _lock = threading.Lock()
-_cache = {"kb": None}
+_cache = {"live": None, "shadow": None}
 
 
-def _load(cur, version) -> KnowledgeBase:
+def _load(cur, version, statuses=None) -> KnowledgeBase:
     kb = KnowledgeBase(version=version)
     cur.execute("SELECT identifier, substance_name, moiety_identifier FROM smartrx.substance_master")
     for ident, name, moiety in cur.fetchall():
@@ -58,7 +58,7 @@ def _load(cur, version) -> KnowledgeBase:
         if ident == moiety:
             kb.moiety_name[moiety] = name
 
-    statuses = list(ACTIVE_STATUSES)
+    statuses = list(statuses or ACTIVE_STATUSES)
     cur.execute("SELECT class_code, class_name, status FROM smartrx.drug_class WHERE status = ANY(%s)", (statuses,))
     for code, name, status in cur.fetchall():
         kb.classes[code] = {"name": name, "status": status, "members": set()}
@@ -159,9 +159,13 @@ def _load_phase2(cur, kb, statuses):
                         "source": source, "status": status, "provenance": prov, "source_id": sid, "source_page": spage}
 
 
-def get_knowledge(cur) -> KnowledgeBase:
-    """Return the cached snapshot, reloading when the rule-set version changed (checked at most every N s)."""
-    kb = _cache["kb"]
+def get_knowledge(cur, include_draft=False) -> KnowledgeBase:
+    """Return the cached snapshot, reloading when the rule-set version changed (checked at most every N s).
+
+    `include_draft=True` is the reviewers' shadow view: approved AND draft rules (never unsourced ones). It is a separate
+    snapshot, so previewing drafts can never leak into what prescribers see."""
+    key = "shadow" if include_draft else "live"
+    kb = _cache[key]
     if kb is not None and time.monotonic() - kb.loaded_at < RULE_CACHE_SECONDS:
         return kb
     with _lock:
@@ -172,14 +176,15 @@ def get_knowledge(cur) -> KnowledgeBase:
             raise KnowledgeUnavailable(str(exc)) from exc
         if not row:
             raise KnowledgeUnavailable("smartrx knowledge has not been loaded (run the ingest pipeline)")
-        kb = _cache["kb"]
-        if kb is not None and kb.version == row[0]:
+        wanted = f"{row[0]}+shadow" if include_draft else row[0]
+        kb = _cache[key]
+        if kb is not None and kb.version == wanted:
             kb.loaded_at = time.monotonic()
             return kb
-        _cache["kb"] = _load(cur, row[0])
-        return _cache["kb"]
+        _cache[key] = _load(cur, wanted, statuses=("approved", "draft") if include_draft else None)
+        return _cache[key]
 
 
 def reset_cache():
     with _lock:
-        _cache["kb"] = None
+        _cache["live"] = _cache["shadow"] = None

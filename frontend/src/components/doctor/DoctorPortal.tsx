@@ -81,10 +81,16 @@ import PrescriptionWhiteboard from "./PrescriptionWhiteboard"
 import SmartRxPanel from "./SmartRxPanel"
 import { useSmartRx } from "../../hooks/useSmartRx"
 import {
+  addAllergy,
+  allergyTexts,
+  loadAllergies,
   loadOverrides,
   recordOverride,
+  removeAllergy,
   unacknowledgedCriticals,
   type Acknowledgements,
+  type AllergyEntry,
+  type AllergySeverity,
   type SmartRxAlert,
   type SmartRxPatient,
 } from "../../services/smartrx"
@@ -783,6 +789,12 @@ export default function DoctorPortal({
   // Decision support: it never signs or blocks by itself. A critical alert has to be acknowledged, with a reason that is
   // written to the audit trail, before the prescription is sent. If the check cannot run, sending is NOT blocked: the
   // panel says plainly that it did not run.
+  // Allergies as shown on this screen: the record's, plus anything entered now (also used when it could not be saved).
+  const [allergies, setAllergies] = useState<AllergyEntry[]>([])
+  const [noKnownAllergy, setNoKnownAllergy] = useState(false)
+  const [allergyBusy, setAllergyBusy] = useState(false)
+  const [allergyError, setAllergyError] = useState<string | null>(null)
+
   const smartRxPatient: SmartRxPatient | null = useMemo(
     () =>
       selected
@@ -791,9 +803,10 @@ export default function DoctorPortal({
             encounterId: selected.encounterId,
             age: Number.isFinite(selected.age) ? selected.age : undefined,
             sex: selected.sex,
+            allergies: allergyTexts(allergies, noKnownAllergy),
           }
         : null,
-    [selected?.umr, selected?.encounterId, selected?.age, selected?.sex], // eslint-disable-line react-hooks/exhaustive-deps
+    [selected?.umr, selected?.encounterId, selected?.age, selected?.sex, allergies, noKnownAllergy], // eslint-disable-line react-hooks/exhaustive-deps
   )
   const smartRx = useSmartRx(smartRxPatient, medications)
   const [acks, setAcks] = useState<Acknowledgements>({})
@@ -812,6 +825,40 @@ export default function DoctorPortal({
       cancelled = true
     }
   }, [smartRxPatient?.patientId, smartRxPatient?.encounterId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    setAllergies([])
+    setNoKnownAllergy(false)
+    setAllergyError(null)
+    if (!selected) return
+    let cancelled = false
+    loadAllergies(selected.umr).then((onRecord) => {
+      if (!cancelled) setAllergies(onRecord)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [selected?.umr, selected?.encounterId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleAddAllergy = async (text: string, severity: AllergySeverity) => {
+    if (!selected) return
+    setAllergyBusy(true)
+    setAllergyError(null)
+    const entry = await addAllergy(selected.umr, text, severity)
+    setAllergyBusy(false)
+    setNoKnownAllergy(false)
+    setAllergies((prev) => (prev.some((e) => e.text.toLowerCase() === entry.text.toLowerCase()) ? prev : [...prev, entry]))
+  }
+
+  const handleRemoveAllergy = async (entry: AllergyEntry) => {
+    if (!selected) return
+    setAllergyError(null)
+    if (!(await removeAllergy(selected.umr, entry))) {
+      setAllergyError(`${entry.text} could not be removed from the record. Try again.`)
+      return
+    }
+    setAllergies((prev) => prev.filter((e) => e !== entry))
+  }
 
   const handleAcknowledge = async (alert: SmartRxAlert, reasonCode: string, reasonText: string) => {
     if (!smartRxPatient) return
@@ -854,6 +901,15 @@ export default function DoctorPortal({
       busyAlertId={ackBusy}
       error={ackError}
       stale={smartRx.state.status === "ready" && !smartRx.isCurrent}
+      allergies={{
+        entries: allergies,
+        noKnownAllergy,
+        busy: allergyBusy,
+        error: allergyError,
+        onAdd: handleAddAllergy,
+        onRemove: handleRemoveAllergy,
+        onNoKnownAllergy: setNoKnownAllergy,
+      }}
     />
   )
 

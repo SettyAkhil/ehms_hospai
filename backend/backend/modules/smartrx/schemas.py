@@ -65,6 +65,7 @@ def validate_evaluate(payload):
     return {
         "patient_id": _text(payload.get("patient_id"), "patient_id", limit=60),
         "encounter_id": _text(payload.get("encounter_id"), "encounter_id", limit=60),
+        "shadow": payload.get("shadow") is True,
         "patient_allergies": _text(payload.get("patient_allergies"), "patient_allergies", limit=2000),
         "patient_age": _text(payload.get("patient_age"), "patient_age", limit=10),
         "patient_sex": _text(payload.get("patient_sex"), "patient_sex", limit=10),
