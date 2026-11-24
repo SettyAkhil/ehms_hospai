@@ -89,7 +89,7 @@ export default function PacuRecoveryView({
       },
       dischargeStatus: isCleared ? "Cleared for Ward" : "In PACU",
       wardHandoverNurse: "RN Brenda (PACU)",
-      dischargedBy: selectedCase.anesthesiologist || "Dr. Rodriguez",
+      dischargedBy: selectedCase.anesthesiologist || "",
     }
     try {
       await SurgeryDatabase.savePacuRecord(selectedCase.id, rec)

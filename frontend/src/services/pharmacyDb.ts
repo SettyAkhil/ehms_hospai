@@ -1,10 +1,4 @@
 import {
-  seedPharmacyHospitalData,
-  seedTestPrescriptionForSelling,
-  seedThreeScenarioPrescriptions,
-  createThreeScenarioPrescriptions,
-  ensurePharmacyDataSeeded,
-  SEED_PRESCRIPTIONS,
   SEED_CATEGORIES,
   SEED_SUPPLIERS,
 } from "./pharmacySeedData"
@@ -1250,28 +1244,10 @@ export function purgeSampleData(): boolean {
   }
 }
 
-// Keep destructive maintenance operations out of the browser global scope.
-// Production retention actions belong to an authenticated backend workflow.
-if (typeof window !== "undefined") {
-  try {
-    ;(window as any).seedPharmacyHospitalData = seedPharmacyHospitalData
-    ;(window as any).ensurePharmacyDataSeeded = ensurePharmacyDataSeeded
-  } catch (e) {
-    console.error("Failed to bind pharmacy window utilities:", e)
-  }
-}
-
-export const INITIAL_SEED_PRESCRIPTIONS: AppPrescription[] = SEED_PRESCRIPTIONS
-
 export class PharmacyDatabase {
   static subscribe = subscribePharmacy
   static notify = notifyPharmacySubscribers
   static purgeSampleData = purgeSampleData
-  static seedHospitalTestData = seedPharmacyHospitalData
-  static seedTestPrescriptionForSelling = seedTestPrescriptionForSelling
-  static seedThreeScenarioPrescriptions = seedThreeScenarioPrescriptions
-  static createThreeScenarioPrescriptions = createThreeScenarioPrescriptions
-  static ensureDataSeeded = ensurePharmacyDataSeeded
   // Categories
 
   static getUsers(): AppUser[] {
@@ -1480,7 +1456,6 @@ export class PharmacyDatabase {
   static getAuditLogs(): AppAuditLog[] {
     if (typeof window === "undefined") return []
     try {
-      ensurePharmacyDataSeeded()
       const stored = safeStorageGetItem(AUDIT_LOGS_KEY)
       return stored ? JSON.parse(stored) : []
     } catch {
@@ -1498,7 +1473,6 @@ export class PharmacyDatabase {
   static getCategories(): AppCategory[] {
     if (typeof window === "undefined") return []
     try {
-      ensurePharmacyDataSeeded()
       const stored = safeStorageGetItem(CATEGORIES_KEY)
       return stored ? JSON.parse(stored) : []
     } catch {
@@ -1575,7 +1549,6 @@ export class PharmacyDatabase {
   static getMedicines(): AppMedicine[] {
     if (typeof window === "undefined") return []
     try {
-      ensurePharmacyDataSeeded()
       const stored = safeStorageGetItem(MEDICINES_KEY)
       const list: AppMedicine[] = stored ? JSON.parse(stored) : []
       if (Array.isArray(list)) {
@@ -1936,7 +1909,6 @@ export class PharmacyDatabase {
   static getBatches(): AppBatch[] {
     if (typeof window === "undefined") return []
     try {
-      ensurePharmacyDataSeeded()
       const stored = safeStorageGetItem(BATCHES_KEY)
       const list: AppBatch[] = stored ? JSON.parse(stored) : []
       if (Array.isArray(list)) {
@@ -2031,7 +2003,6 @@ export class PharmacyDatabase {
   static getPurchaseOrders(): AppPurchaseOrder[] {
     if (typeof window === "undefined") return []
     try {
-      ensurePharmacyDataSeeded()
       const stored = safeStorageGetItem(POS_KEY)
       const list: AppPurchaseOrder[] = stored ? JSON.parse(stored) : []
       return Array.isArray(list) ? list : []
@@ -2066,7 +2037,6 @@ export class PharmacyDatabase {
   static getGRNs(): AppGRN[] {
     if (typeof window === "undefined") return []
     try {
-      ensurePharmacyDataSeeded()
       const stored = safeStorageGetItem(GRNS_KEY)
       if (!stored) return []
       const list: AppGRN[] = JSON.parse(stored)
@@ -2141,7 +2111,6 @@ export class PharmacyDatabase {
   static getBills(): AppPharmacyBill[] {
     if (typeof window === "undefined") return []
     try {
-      ensurePharmacyDataSeeded()
       const stored = safeStorageGetItem(BILLS_KEY)
       let bills: AppPharmacyBill[] = stored ? JSON.parse(stored) : []
       if (!Array.isArray(bills)) return []
@@ -2226,7 +2195,6 @@ export class PharmacyDatabase {
   static getReturns(): AppPharmacyReturn[] {
     if (typeof window === "undefined") return []
     try {
-      ensurePharmacyDataSeeded()
       const stored = safeStorageGetItem(RETURNS_KEY)
       let list: AppPharmacyReturn[] = stored ? JSON.parse(stored) : []
       if (!Array.isArray(list)) return []

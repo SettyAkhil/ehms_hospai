@@ -497,8 +497,8 @@ export default function CommandPalette({
                 No matching patients or commands found
               </div>
               <div className="text-[12px] text-[#64748B] mt-1">
-                Try searching by patient name (e.g. "Ravi", "Zoro", "Sunita"),
-                UMR number ("UMR10001"), or phone.
+                Try searching by patient name (part of the name),
+                UMR number, or phone.
               </div>
             </div>
           )}

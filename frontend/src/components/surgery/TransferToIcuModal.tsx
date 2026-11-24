@@ -21,7 +21,7 @@ export default function TransferToIcuModal({
   const [icuBeds, setIcuBeds] = useState<BedRecord[]>([])
   const [selectedBedId, setSelectedBedId] = useState<number | null>(null)
   const [bedsError, setBedsError] = useState<string | null>(null)
-  const [transferredBy, setTransferredBy] = useState("Dr. Rodriguez (Anesthesiology)")
+  const [transferredBy, setTransferredBy] = useState("")
   const [intubated, setIntubated] = useState(true)
   const [ventilatorMode, setVentilatorMode] = useState("SIMV-VC: TV 480mL, RR 16, PEEP 8, FiO2 50%")
   const [inotropes, setInotropes] = useState("Norepinephrine 0.08 mcg/kg/min titrated for MAP > 65")

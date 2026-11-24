@@ -91,27 +91,3 @@ export const SEED_GRNS: AppGRN[] = []
 export const SEED_RETURNS: AppPharmacyReturn[] = []
 export const SEED_AUDIT_LOGS: AppAuditLog[] = []
 export const SEED_NOTIFICATIONS: AppNotification[] = []
-
-// ── No-Op Helpers (Preserves Type Compatibility without Auto-Seeding) ───────
-
-export function seedPharmacyHospitalData(_force: boolean = false): void {
-  // Permanent no-op: Clean hospital database state without any mock data
-}
-
-export function seedTestPrescriptionForSelling(): void {
-  // Permanent no-op
-}
-
-export function createThreeScenarioPrescriptions(): AppPrescription[] {
-  // Return empty list to prevent injecting mock prescriptions
-  return []
-}
-
-export function seedThreeScenarioPrescriptions(): AppPrescription[] {
-  // Permanent no-op
-  return []
-}
-
-export function ensurePharmacyDataSeeded(): void {
-  // Permanent no-op: Real hospital operates exclusively on user data
-}

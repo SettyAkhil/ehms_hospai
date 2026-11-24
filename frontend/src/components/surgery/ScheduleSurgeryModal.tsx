@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react"
+import { getDoctorMaster } from "../../services/doctorMaster"
 import { SurgeryDatabase, UrgencyLevel } from "../../services/surgeryDb"
 import { BedDatabase, BedRecord } from "../../services/bedDb"
 import { apiFetch } from "../../lib/api"
@@ -52,11 +53,11 @@ export default function ScheduleSurgeryModal({
     initialPatient?.procedure || (initialPatient?.diagnosis ? `Surgical intervention for ${initialPatient.diagnosis}` : ""),
   )
   const [specialty, setSpecialty] = useState("General Surgery")
-  const [cptCode, setCptCode] = useState("47562")
-  const [icd10Code, setIcd10Code] = useState("K80.20")
-  const [surgeon, setSurgeon] = useState("Dr. Adams")
-  const [assistantSurgeon, setAssistantSurgeon] = useState("Dr. Williams")
-  const [anesthesiologist, setAnesthesiologist] = useState("Dr. Rodriguez")
+  const [cptCode, setCptCode] = useState("")
+  const [icd10Code, setIcd10Code] = useState("")
+  const [surgeon, setSurgeon] = useState("")
+  const [assistantSurgeon, setAssistantSurgeon] = useState("")
+  const [anesthesiologist, setAnesthesiologist] = useState("")
   const [orRoom, setOrRoom] = useState(initialOrRoom || "OR 1")
   const [scheduledTime, setScheduledTime] = useState("09:00 AM")
   const [durationEst, setDurationEst] = useState("120 mins")
@@ -424,11 +425,8 @@ export default function ScheduleSurgeryModal({
                   onChange={(e) => setSurgeon(e.target.value)}
                   className="w-full border border-[#DDE2EC] rounded p-1.5 text-xs bg-white font-semibold"
                 >
-                  <option value="Dr. Adams">Dr. Adams (General &amp; Laparoscopic)</option>
-                  <option value="Dr. Sterling">Dr. Sterling (Orthopedic Joint &amp; Trauma)</option>
-                  <option value="Dr. Chen">Dr. Chen (Neuro &amp; Spine Surgery)</option>
-                  <option value="Dr. Thorne">Dr. Thorne (Cardiothoracic Surgery)</option>
-                  <option value="Dr. Gupta">Dr. Gupta (Surgical Oncology)</option>
+                  <option value="">Choose…</option>
+                  {getDoctorMaster().map((d) => <option key={d.id} value={d.name}>{d.name}{d.specialty ? ` (${d.specialty})` : ""}</option>)}
                 </select>
               </div>
               <div>
@@ -447,9 +445,8 @@ export default function ScheduleSurgeryModal({
                   onChange={(e) => setAnesthesiologist(e.target.value)}
                   className="w-full border border-[#DDE2EC] rounded p-1.5 text-xs bg-white font-semibold"
                 >
-                  <option value="Dr. Rodriguez">Dr. Rodriguez (Consultant Anesthesiology)</option>
-                  <option value="Dr. Vance">Dr. Vance (Cardiac &amp; Neuro Anesthesia)</option>
-                  <option value="Dr. Mehta">Dr. Mehta (Pediatric &amp; Regional Anesthesia)</option>
+                  <option value="">Choose…</option>
+                  {getDoctorMaster().map((d) => <option key={d.id} value={d.name}>{d.name}{d.specialty ? ` (${d.specialty})` : ""}</option>)}
                 </select>
               </div>
             </div>
