@@ -17,7 +17,7 @@ import {
 import {
   getPatientStayDays,
   getCurrentDateTimeFormatted,
-} from "./icuSeedData"
+} from "./icuStayDays"
 
 // Renders the ICU daily flowsheet described by flowsheetSchema.ts: one record
 // per patient per calendar day. The chart is wide, so each section keeps its

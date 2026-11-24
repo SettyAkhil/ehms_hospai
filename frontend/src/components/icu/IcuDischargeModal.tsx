@@ -5,7 +5,7 @@ import { formatDateTimeIST } from "../../lib/format"
 import type { BedRecord } from "../../services/bedDb"
 import { apiFetch } from "../../lib/api"
 import { DocumentBrandHeader, PoweredByKalpra, useBranding } from "../branding/DocumentBranding"
-import { getPatientStayDays } from "./icuSeedData"
+import { getPatientStayDays } from "./icuStayDays"
 import { countEntries, loadRecord, type FlowsheetRecord } from "./IcuFlowsheet"
 import { deriveLiveState } from "./icuLive"
 

@@ -19,7 +19,7 @@ import IcuFlowsheet, {
 import {
   getPatientStayDays,
   getCurrentDateTimeFormatted,
-} from "./icu/icuSeedData"
+} from "./icu/icuStayDays"
 import IcuDischargeModal, {
   IcuDischargeSummarySlipModal,
   getDischargedIcuPatients,
