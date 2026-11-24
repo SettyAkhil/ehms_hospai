@@ -95,6 +95,7 @@ export const ALL_SYSTEM_MODULES = [
   "pharmacy_notifications",
   "pharmacy_users",
   "pharmacy_audit",
+  "pharmacy_smartrx",
   "pharmacy_settings",
 
   "surgery",
@@ -374,6 +375,7 @@ const INITIAL_ROLES: AppRole[] = [
       "pharmacy_notifications",
       "pharmacy_users",
       "pharmacy_audit",
+  "pharmacy_smartrx",
       "pharmacy_settings",
     ],
     status: "Active",

@@ -9,6 +9,7 @@ import React from "react"
 import { createRoot } from "react-dom/client"
 import "../../src/index.css"
 import SmartRxPanel from "../../src/components/doctor/SmartRxPanel"
+import { GuidelineReferenceView } from "../../src/components/doctor/GuidelineReference"
 import type { SmartRxAlert, SmartRxOutcome } from "../../src/services/smartrx"
 
 const alert = (over: Partial<SmartRxAlert>): SmartRxAlert => ({
@@ -69,6 +70,28 @@ const scenes: { title: string; node: React.ReactNode }[] = [
     ),
   },
   { title: "4. Service unreachable", node: <SmartRxPanel state={{ status: "ready", outcome: { kind: "unavailable", message: "The safety service could not be reached." } }} acks={{}} onAcknowledge={noop} allergies={allergies({ noKnownAllergy: true })} /> },
+  {
+    title: "6. Patient details (woman of childbearing age) and what the Indian guidelines say about the diagnosis",
+    node: (
+      <div style={{ display: "grid", gap: 10 }}>
+        <SmartRxPanel
+          state={{ status: "ready", outcome: ok([], { check_status: "partial", partial_reasons: ["renal_function_unknown:Metformin"] }) }}
+          acks={{}}
+          onAcknowledge={noop}
+          allergies={allergies({ noKnownAllergy: true })}
+          details={{ sex: "Female", age: 32, values: { pregnant: true, weightKg: 58 }, onChange: noop }}
+        />
+        <GuidelineReferenceView
+          query="Hypertension in pregnancy"
+          scope="India"
+          onScope={noop}
+          state={{ status: "ready", outcome: { kind: "ok", scope: "India", items: [
+            { source_id: "SRC_041", source_name: "MoHFW Standard Treatment Guidelines: Obstetrics", jurisdiction: "India", page: "50", method: "text", verifiable: true, snippet: "[[Hypertension]] in [[pregnancy]]: methyldopa or labetalol are first-line; avoid ACE inhibitors and ARBs" },
+            { source_id: "SRC_126", source_name: "NTEP Standard Treatment Workflows", jurisdiction: "India", page: "7", method: "ocr", verifiable: false, snippet: "monitor blood pressure in [[pregnancy]]" }] } }}
+        />
+      </div>
+    ),
+  },
   { title: "5. Checked, nothing found", node: <SmartRxPanel state={{ status: "ready", outcome: ok([]) }} acks={{}} onAcknowledge={noop} allergies={allergies({ noKnownAllergy: true })} /> },
 ]
 

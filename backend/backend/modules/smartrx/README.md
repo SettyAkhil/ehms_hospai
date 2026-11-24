@@ -98,7 +98,29 @@ The panel (`frontend/src/components/doctor/SmartRxPanel.tsx`, hook `useSmartRx`,
 - `smartrx.evaluation_log` records each evaluation (alert ids, severities, rule-set version, input hash) with no free-text or clinical values.
 - Frontend tests: `cd frontend && npm run test:smartrx`.
 
-## Reviewer workflow (Step 3): from guideline to live rule
+## Review workflow in the app (Pharmacy > Medication Safety)
+Reviewers no longer need CSV files or the command line. In the app, under **Pharmacy > Medication Safety (SmartRx)**:
+
+| Screen | What it is for |
+|---|---|
+| Monitoring | traffic, response time, unrecognised medicines (your data-quality to-do list), acknowledgement rate, knowledge behind alerts |
+| Find in guidelines | search the indexed guidelines (Indian sources by default), read the full page, start a rule from a passage |
+| Submit a rule | pick the kind of rule, enter the values, cite guideline + page + exact words; "Check the quote" verifies it against the page before submitting |
+| Approvals | pending / approved / rejected / retired; approve, reject (with a reason) or retire; **name the approvers** (administrators) |
+| Rules in use | what is live, how well each rule is sourced, who approved it |
+| Formulary & antibiotic policy | this hospital's own formulary status and stewardship tiers |
+| Preview draft rules | run a made-up patient through the checks *including draft rules* (shadow mode); prescribers never see this |
+
+Rules of the workflow (enforced by the server, not just the screen):
+- submitting needs `pharmacy.inventory.write`; **approving, rejecting and retiring need an administrator or a named approver**, and nobody can approve a rule they submitted (checked on the account id, so two people with the same display name are still two people);
+- the quote must still be on the cited page at approval time; treatment content (clinical rules, antibiotic policy) must cite an Indian source; a rule already live for the same subject is refused;
+- approval writes the live rule and gives it a new rule-set version immediately; retiring withdraws it and keeps its history;
+- approved submissions are stored in `smartrx.rule_submission` and **re-applied by every ingest**, so rebuilding the knowledge tables from the CSVs never loses a web-approved rule (the CSVs still carry the legacy and seed rules; `knowledge_review.py` remains for batch work);
+- knowledge is **global**: in a multi-hospital deployment a rule approved here applies to every hospital, so name approvers accordingly. Formulary and antibiotic-tier overrides are per hospital.
+
+What doctors get on the prescription sheet, beyond the alert panel: **patient details** (pregnant, breastfeeding, weight, height for children, creatinine, potassium: nothing is assumed when blank, and the check says what is missing) and a **guideline reference** for the diagnosis they type (Indian guidelines first, with source and page; other countries' sources are opt-in). The guideline reference is deliberately not a drug suggester: treatment content comes from Indian guidelines only, so it shows passages, not recommendations.
+
+## Reviewer workflow (Step 3, command line): from guideline to live rule
 ```
 python smartrx_pipeline/step5_build_worklist.py --drug metformin --drug "valproic acid"     # or no args: every drug the seed rules mention
    -> <knowledge root>/08_Reviewer_Worklists/<date>/worklist.html   (read this), worklist.csv, coverage.csv, missing_sources.csv

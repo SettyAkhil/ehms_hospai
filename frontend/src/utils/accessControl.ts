@@ -28,7 +28,7 @@ export const GROUP_CHILDREN: Record<string, string[]> = {
   radiology: ["radiology", "radiology_worklist", "radiology_operations", "radiology_reporting", "radiology_reports", "radiology_template_upload", "radiology_analytics"],
   pharmacy: [
     "pharmacy", "pharmacy_dispensing", "pharmacy_rx", "pharmacy_returns", "pharmacy_medicine", "pharmacy_suppliers", "pharmacy_ocr",
-    "pharmacy_supplier_returns", "pharmacy_ledger", "pharmacy_expiry", "pharmacy_write_off", "pharmacy_analytics", "pharmacy_notifications", "pharmacy_audit",
+    "pharmacy_supplier_returns", "pharmacy_ledger", "pharmacy_expiry", "pharmacy_write_off", "pharmacy_analytics", "pharmacy_notifications", "pharmacy_audit", "pharmacy_smartrx",
   ],
   billing: ["billing", "billing_op", "billing_ip", "billing_er", "lab_billing", "billing_unified", "billing_insured", "payments", "billing_revenue"],
   insurance: [

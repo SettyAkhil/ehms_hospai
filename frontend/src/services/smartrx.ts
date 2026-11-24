@@ -36,6 +36,7 @@ export interface SmartRxResult {
   evaluated_count?: number
   rule_set_version?: string
   engine_version?: string
+  mode?: string
   has_critical?: boolean
   has_warning?: boolean
   items?: { index: number; input: string; matched: boolean; ingredients: string[] }[]
@@ -54,7 +55,36 @@ export interface SmartRxPatient {
   sex?: string
   /** Allergies as the doctor sees them on screen (also sent when they could not be saved to the record). "NKDA" = none known. */
   allergies?: string[]
+  /** Details entered on screen that the kidney, dose and pregnancy checks need (none of them are guessed). */
+  pregnant?: boolean
+  lactating?: boolean
+  weightKg?: number
+  heightCm?: number
+  creatinineMgDl?: number
+  potassium?: number
 }
+
+export interface PatientDetails {
+  pregnant?: boolean
+  lactating?: boolean
+  weightKg?: number
+  heightCm?: number
+  creatinineMgDl?: number
+  potassium?: number
+}
+
+/** Parses a typed number; undefined when empty or outside a plausible range (so a typo can never become a lab value). */
+export function parseDetail(text: string, min: number, max: number): number | undefined {
+  const n = Number(String(text).trim())
+  return text.trim() !== "" && Number.isFinite(n) && n >= min && n <= max ? n : undefined
+}
+
+export const DETAIL_LIMITS = {
+  weightKg: [0.3, 400],
+  heightCm: [30, 250],
+  creatinineMgDl: [0.1, 25],
+  potassium: [1, 10],
+} as const
 
 export interface MedicationLine {
   name: string
@@ -82,12 +112,25 @@ export function medicationItems(meds: MedicationLine[]) {
     })
 }
 
-export function buildRequest(patient: SmartRxPatient, meds: MedicationLine[]) {
+export function buildRequest(patient: SmartRxPatient, meds: MedicationLine[], options: { shadow?: boolean } = {}) {
   const request: Record<string, unknown> = { patient_id: patient.patientId, items: medicationItems(meds) }
+  if (options.shadow) request.shadow = true
   if (patient.encounterId) request.encounter_id = patient.encounterId
   if (Number.isFinite(patient.age)) request.patient_age = String(patient.age)
   if (patient.sex) request.patient_sex = patient.sex
   if (patient.allergies?.length) request.patient_allergies = patient.allergies.join("; ").slice(0, 2000)
+  if (patient.pregnant !== undefined) request.pregnant = patient.pregnant
+  if (patient.lactating !== undefined) request.lactating = patient.lactating
+  if (patient.weightKg !== undefined) request.patient_weight_kg = String(patient.weightKg)
+  if (patient.heightCm !== undefined) request.patient_height_cm = String(patient.heightCm)
+  const labs: Record<string, unknown> = {}
+  if (patient.creatinineMgDl !== undefined) {
+    labs.creatinine = patient.creatinineMgDl
+    labs.creatinine_unit = "mg/dL"
+  }
+  if (patient.potassium !== undefined) labs.potassium = patient.potassium
+  // A value typed in now is current; the date lets the engine tell a fresh result from an old one.
+  if (Object.keys(labs).length) request.labs = { ...labs, measured_at: new Date().toISOString().slice(0, 10) }
   return request
 }
 
@@ -104,11 +147,12 @@ export async function evaluatePrescription(
   patient: SmartRxPatient,
   meds: MedicationLine[],
   signal?: AbortSignal,
+  options: { shadow?: boolean } = {},
 ): Promise<SmartRxOutcome> {
   try {
     const result = await apiFetch<unknown>("/api/smartrx/evaluate", {
       method: "POST",
-      body: JSON.stringify(buildRequest(patient, meds)),
+      body: JSON.stringify(buildRequest(patient, meds, options)),
       signal,
       timeoutMs: 15000,
     })
@@ -291,4 +335,49 @@ export async function removeAllergy(patientId: string, entry: AllergyEntry): Pro
   } catch {
     return false
   }
+}
+
+// ── guideline lookup by diagnosis (Indian sources first) ──────────────────────────────────────
+
+export interface GuidelineHit {
+  source_id: string
+  source_name: string
+  jurisdiction: string
+  page: string
+  method: string
+  verifiable: boolean
+  /** Match markers are [[ ]]: never HTML. */
+  snippet: string
+  rank?: number
+}
+
+export type GuidelineOutcome = { kind: "ok"; items: GuidelineHit[]; scope: "India" | "all" } | { kind: "unavailable"; message: string }
+
+export const MIN_GUIDELINE_QUERY = 4
+
+export async function searchGuidelines(query: string, scope: "India" | "all" = "India", limit = 6): Promise<GuidelineOutcome> {
+  const q = query.trim().slice(0, 200)
+  if (q.length < MIN_GUIDELINE_QUERY) return { kind: "ok", items: [], scope }
+  try {
+    const data = await apiFetch<{ items?: GuidelineHit[] }>(
+      `/api/smartrx/guidelines/search?${new URLSearchParams({ q, jurisdiction: scope, limit: String(limit) }).toString()}`,
+    )
+    return { kind: "ok", items: Array.isArray(data.items) ? data.items : [], scope }
+  } catch (error) {
+    return { kind: "unavailable", message: error instanceof Error && error.message ? error.message : "The guideline library could not be reached." }
+  }
+}
+
+/** Splits a snippet on its [[ ]] markers so a screen can highlight matches without ever rendering document text as HTML. */
+export function splitHighlights(snippet: string): { text: string; hit: boolean }[] {
+  const parts: { text: string; hit: boolean }[] = []
+  const pattern = /\[\[(.*?)\]\]/gs
+  let last = 0
+  for (const m of snippet.matchAll(pattern)) {
+    if (m.index! > last) parts.push({ text: snippet.slice(last, m.index), hit: false })
+    parts.push({ text: m[1], hit: true })
+    last = m.index! + m[0].length
+  }
+  if (last < snippet.length) parts.push({ text: snippet.slice(last), hit: false })
+  return parts
 }

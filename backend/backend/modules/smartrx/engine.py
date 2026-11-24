@@ -14,6 +14,7 @@ from .context import PatientContext
 from .knowledge import KnowledgeBase
 
 _SEV_RANK = {"critical": 0, "warning": 1, "info": 2}
+_PROV_RANK = {"verified": 0, "hospital_policy": 0, "cited": 1}
 _PARENTERAL = {"iv", "im", "sc", "intravenous", "intramuscular", "subcutaneous", "parenteral", "injection", "infusion"}
 _ROUTE_ALIAS = {"intravenous": "iv", "intramuscular": "im", "subcutaneous": "sc", "subcut": "sc", "inj": "injection"}
 _LAB_PARAM = {"serum potassium": "potassium", "potassium": "potassium"}
@@ -267,7 +268,8 @@ def evaluate(cur, kb: KnowledgeBase, ctx: PatientContext, items: list, hospital_
                     # A contraindication supersedes a milder dose-reduction rule for the same drug.
                     group = rule["drug_name"].lower()
                     best = renal_best.get(group)
-                    if best is None or _SEV_RANK[a["severity"]] < _SEV_RANK[best["severity"]]:
+                    # strictest severity wins; at equal severity the better-sourced rule is the one shown
+                    if best is None or (_SEV_RANK[a["severity"]], _PROV_RANK.get(a.get("provenance"), 2)) < (_SEV_RANK[best["severity"]], _PROV_RANK.get(best.get("provenance"), 2)):
                         renal_best[group] = a
                     continue
                 alerts.append(a)

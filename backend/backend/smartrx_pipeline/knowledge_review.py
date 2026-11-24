@@ -30,30 +30,10 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from modules.smartrx import quotes  # noqa: E402
 from modules.smartrx.config import DATA_DIR  # noqa: E402
 
-SEVERITIES = ("critical", "warning", "info")
-NOT_A_PERSON = re.compile(r"\b(claude|chatgpt|gpt|copilot|assistant|ai|bot|auto|automated|system|script)\b", re.I)
-INDIA_ONLY_KINDS = ("clinical_rule", "antibiotic_policy")      # treatment content: foreign sources never decide it
-RULE_CATEGORIES = ("RENAL_CONTRAINDICATION", "RENAL_DOSE_REDUCTION", "LAB_CONTRAINDICATION", "PREGNANCY_CONTRAINDICATION",
-                   "HIGH_ALERT_MEDICATION", "ANTIMICROBIAL_STEWARDSHIP")
-ENGINE_PARAMETERS = ("egfr", "pregnancy status", "serum potassium", "classification", "duration", "route", "dosage form")
-CITATION = ["source_id", "source_page", "source_quote", "extracted_by"]
-
-KINDS = {
-    "dose_limit": {"file": "dose_limits.csv", "required": ["drug", "population"],
-                   "fields": ["drug", "population", "max_single_mg", "max_daily_mg", "max_mg_per_kg_day", "max_doses_per_week", "note"]},
-    "interaction": {"file": "drug_interactions.csv", "required": ["a_kind", "a", "b_kind", "b", "severity", "message"],
-                    "fields": ["a_kind", "a", "b_kind", "b", "severity", "mechanism", "message", "recommendation"]},
-    "reproductive_risk": {"file": "reproductive_risk.csv", "required": ["target_kind", "target", "context", "severity", "message"],
-                          "fields": ["target_kind", "target", "context", "severity", "message", "recommendation"]},
-    "antibiotic_policy": {"file": "antibiotic_policy.csv", "required": ["drug", "tier"],
-                          "fields": ["drug", "tier", "restricted_to", "requires_justification", "message"]},
-    "clinical_rule": {"file": "clinical_rules.csv", "required": ["drug_name", "category", "parameter", "operator", "threshold", "severity", "message"],
-                      "fields": ["drug_name", "category", "parameter", "operator", "threshold", "unit", "severity", "is_blocking", "message", "recommendation"]},
-}
-ENUMS = {"population": ("adult", "child"), "severity": SEVERITIES, "context": ("pregnancy", "lactation"),
-         "tier": ("access", "watch", "reserve", "unrestricted"), "a_kind": ("substance", "class"), "b_kind": ("substance", "class"),
-         "target_kind": ("substance", "class"), "operator": ("<", "<=", ">", ">=", "==", "!=", "IN"), "category": RULE_CATEGORIES}
-NUMERIC = ("max_single_mg", "max_daily_mg", "max_mg_per_kg_day", "max_doses_per_week")
+from modules.smartrx.review import (  # noqa: E402,F401  (shared with the web workflow; re-exported for the tests and callers)
+    CITATION, ENGINE_PARAMETERS, ENUMS, INDIA_ONLY_KINDS, KINDS, NOT_A_PERSON, NUMERIC, RULE_CATEGORIES, SEVERITIES,
+    is_person, resolve_subject, row_key, validate_row,
+)
 TRACKING = ["status", "provenance", "row_id", "jurisdiction", "source_id", "source_page", "source_section", "source_quote",
             "extracted_by", "reviewed_by", "reviewed_at", "approved_by", "approved_at"]
 
@@ -74,80 +54,6 @@ def write_csv(path: Path, rows, fieldnames, nl):
         w.writeheader()
         w.writerows(rows)
     os.replace(tmp, path)
-
-
-def is_person(name):
-    n = (name or "").strip()
-    return len(n) >= 3 and not NOT_A_PERSON.search(n)
-
-
-# ------------------------------------------------------------------------------------------------- validation
-
-def resolve_subject(cur, kb, kind, ref, class_codes):
-    """True if `ref` is a known substance (by name) or class code."""
-    if kind == "class":
-        return ref in class_codes
-    return kb.moiety_for_name(ref.strip().lower()) is not None
-
-
-def row_key(kind, r):
-    g = lambda k: (r.get(k) or "").strip().lower()  # noqa: E731
-    if kind == "dose_limit":
-        return (g("drug"), g("population"))
-    if kind == "interaction":
-        return tuple(sorted([(g("a_kind"), g("a")), (g("b_kind"), g("b"))]))
-    if kind == "reproductive_risk":
-        return (g("target_kind"), g("target"), g("context"))
-    if kind == "antibiotic_policy":
-        return (g("drug"),)
-    return (g("drug_name"), g("category"), g("parameter"), g("operator"), g("threshold"))
-
-
-def validate_row(cur, kb, kind, r, class_codes, existing_keys):
-    """Return a list of problems (empty = acceptable)."""
-    spec = KINDS[kind]
-    g = lambda k: (r.get(k) or "").strip()  # noqa: E731
-    problems = []
-    for k in spec["required"] + CITATION:
-        if not g(k):
-            problems.append(f"missing {k}")
-    if problems:
-        return problems
-    for k, allowed in ENUMS.items():
-        if k in spec["fields"] and g(k) and g(k) not in allowed:
-            problems.append(f"{k} must be one of {', '.join(allowed)}")
-    for k in NUMERIC:
-        if k in spec["fields"] and g(k):
-            try:
-                if float(g(k)) <= 0:
-                    problems.append(f"{k} must be positive")
-            except ValueError:
-                problems.append(f"{k} is not a number")
-    if kind == "dose_limit" and not any(g(k) for k in NUMERIC):
-        problems.append("give at least one limit (max_single_mg, max_daily_mg, max_mg_per_kg_day or max_doses_per_week)")
-    if kind == "clinical_rule" and g("parameter").lower() not in ENGINE_PARAMETERS:
-        problems.append(f"parameter '{g('parameter')}' is not evaluated by the engine (supported: {', '.join(ENGINE_PARAMETERS)})")
-    if kind == "interaction" and (g("a_kind"), g("a").lower()) == (g("b_kind"), g("b").lower()):
-        problems.append("an interaction needs two different subjects")
-    subjects = {"dose_limit": [("substance", "drug")], "antibiotic_policy": [("substance", "drug")], "clinical_rule": [("substance", "drug_name")],
-                "reproductive_risk": [(g("target_kind"), "target")], "interaction": [(g("a_kind"), "a"), (g("b_kind"), "b")]}[kind]
-    for sk, field in subjects:
-        if g(field) and sk in ("substance", "class") and not resolve_subject(cur, kb, sk, g(field), class_codes):
-            problems.append(f"{field} '{g(field)}' is not a known {sk}" + (" (use the generic/INN name)" if sk == "substance" else " (see drug_classes.csv)"))
-    if not is_person(g("extracted_by")):
-        problems.append("extracted_by must be the name of the person who read the guideline (AI/system names are not accepted)")
-    # the citation
-    ok, reason = quotes.verify_quote(cur, g("source_id"), g("source_page"), g("source_quote"))
-    if not ok:
-        problems.append(f"citation: {reason}")
-    cur.execute("SELECT jurisdiction FROM smartrx.guideline_source WHERE source_id = %s", (g("source_id"),))
-    jur = cur.fetchone()
-    jurisdiction = jur[0] if jur else "Unknown"
-    if kind in INDIA_ONLY_KINDS and jurisdiction != "India":
-        problems.append(f"{kind} is treatment content and must cite an Indian source ({g('source_id')} is {jurisdiction})")
-    if row_key(kind, r) in existing_keys:
-        problems.append("a row for this subject already exists (retire or edit it instead)")
-    return problems
 
 
 def build_row(cur, kind, r):

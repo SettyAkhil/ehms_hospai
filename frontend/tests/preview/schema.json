@@ -1,0 +1,182 @@
+{
+ "dose_limit": {
+  "fields": [
+   "drug",
+   "population",
+   "max_single_mg",
+   "max_daily_mg",
+   "max_mg_per_kg_day",
+   "max_doses_per_week",
+   "note"
+  ],
+  "required": [
+   "drug",
+   "population"
+  ],
+  "enums": {
+   "population": [
+    "adult",
+    "child"
+   ]
+  },
+  "numeric": [
+   "max_single_mg",
+   "max_daily_mg",
+   "max_mg_per_kg_day",
+   "max_doses_per_week"
+  ],
+  "india_only": false
+ },
+ "interaction": {
+  "fields": [
+   "a_kind",
+   "a",
+   "b_kind",
+   "b",
+   "severity",
+   "mechanism",
+   "message",
+   "recommendation"
+  ],
+  "required": [
+   "a_kind",
+   "a",
+   "b_kind",
+   "b",
+   "severity",
+   "message"
+  ],
+  "enums": {
+   "a_kind": [
+    "substance",
+    "class"
+   ],
+   "b_kind": [
+    "substance",
+    "class"
+   ],
+   "severity": [
+    "critical",
+    "warning",
+    "info"
+   ]
+  },
+  "numeric": [],
+  "india_only": false
+ },
+ "reproductive_risk": {
+  "fields": [
+   "target_kind",
+   "target",
+   "context",
+   "severity",
+   "message",
+   "recommendation"
+  ],
+  "required": [
+   "target_kind",
+   "target",
+   "context",
+   "severity",
+   "message"
+  ],
+  "enums": {
+   "target_kind": [
+    "substance",
+    "class"
+   ],
+   "context": [
+    "pregnancy",
+    "lactation"
+   ],
+   "severity": [
+    "critical",
+    "warning",
+    "info"
+   ]
+  },
+  "numeric": [],
+  "india_only": false
+ },
+ "antibiotic_policy": {
+  "fields": [
+   "drug",
+   "tier",
+   "restricted_to",
+   "requires_justification",
+   "message"
+  ],
+  "required": [
+   "drug",
+   "tier"
+  ],
+  "enums": {
+   "tier": [
+    "access",
+    "watch",
+    "reserve",
+    "unrestricted"
+   ]
+  },
+  "numeric": [],
+  "india_only": true
+ },
+ "clinical_rule": {
+  "fields": [
+   "drug_name",
+   "category",
+   "parameter",
+   "operator",
+   "threshold",
+   "unit",
+   "severity",
+   "is_blocking",
+   "message",
+   "recommendation"
+  ],
+  "required": [
+   "drug_name",
+   "category",
+   "parameter",
+   "operator",
+   "threshold",
+   "severity",
+   "message"
+  ],
+  "enums": {
+   "category": [
+    "RENAL_CONTRAINDICATION",
+    "RENAL_DOSE_REDUCTION",
+    "LAB_CONTRAINDICATION",
+    "PREGNANCY_CONTRAINDICATION",
+    "HIGH_ALERT_MEDICATION",
+    "ANTIMICROBIAL_STEWARDSHIP"
+   ],
+   "operator": [
+    "<",
+    "<=",
+    ">",
+    ">=",
+    "==",
+    "!=",
+    "IN"
+   ],
+   "severity": [
+    "critical",
+    "warning",
+    "info"
+   ]
+  },
+  "numeric": [],
+  "india_only": true
+ },
+ "_engine_parameters": [
+  "egfr",
+  "pregnancy status",
+  "serum potassium",
+  "classification",
+  "duration",
+  "route",
+  "dosage form"
+ ]
+}

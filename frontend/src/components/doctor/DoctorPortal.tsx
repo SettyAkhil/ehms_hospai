@@ -79,6 +79,7 @@ import { TONE, gradient } from "./doctorTheme"
 
 import PrescriptionWhiteboard from "./PrescriptionWhiteboard"
 import SmartRxPanel from "./SmartRxPanel"
+import GuidelineReference from "./GuidelineReference"
 import { useSmartRx } from "../../hooks/useSmartRx"
 import {
   addAllergy,
@@ -91,6 +92,7 @@ import {
   type Acknowledgements,
   type AllergyEntry,
   type AllergySeverity,
+  type PatientDetails,
   type SmartRxAlert,
   type SmartRxPatient,
 } from "../../services/smartrx"
@@ -794,6 +796,8 @@ export default function DoctorPortal({
   const [noKnownAllergy, setNoKnownAllergy] = useState(false)
   const [allergyBusy, setAllergyBusy] = useState(false)
   const [allergyError, setAllergyError] = useState<string | null>(null)
+  // Pregnancy, weight and kidney values typed for this visit: nothing is assumed when they are blank.
+  const [details, setDetails] = useState<PatientDetails>({})
 
   const smartRxPatient: SmartRxPatient | null = useMemo(
     () =>
@@ -804,9 +808,10 @@ export default function DoctorPortal({
             age: Number.isFinite(selected.age) ? selected.age : undefined,
             sex: selected.sex,
             allergies: allergyTexts(allergies, noKnownAllergy),
+            ...details,
           }
         : null,
-    [selected?.umr, selected?.encounterId, selected?.age, selected?.sex, allergies, noKnownAllergy], // eslint-disable-line react-hooks/exhaustive-deps
+    [selected?.umr, selected?.encounterId, selected?.age, selected?.sex, allergies, noKnownAllergy, details], // eslint-disable-line react-hooks/exhaustive-deps
   )
   const smartRx = useSmartRx(smartRxPatient, medications)
   const [acks, setAcks] = useState<Acknowledgements>({})
@@ -830,6 +835,7 @@ export default function DoctorPortal({
     setAllergies([])
     setNoKnownAllergy(false)
     setAllergyError(null)
+    setDetails({})
     if (!selected) return
     let cancelled = false
     loadAllergies(selected.umr).then((onRecord) => {
@@ -894,6 +900,7 @@ export default function DoctorPortal({
   }
 
   const safetyPanel = (
+    <>
     <SmartRxPanel
       state={smartRx.state}
       acks={acks}
@@ -910,7 +917,10 @@ export default function DoctorPortal({
         onRemove: handleRemoveAllergy,
         onNoKnownAllergy: setNoKnownAllergy,
       }}
+      details={{ sex: selected?.sex, age: selected && Number.isFinite(selected.age) ? selected.age : undefined, values: details, onChange: setDetails }}
     />
+    <GuidelineReference query={diagnosis} />
+    </>
   )
 
   const canDispatch = pending.pharmacy || pending.lab

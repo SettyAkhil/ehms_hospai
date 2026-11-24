@@ -18,7 +18,7 @@ jobs:
         with: { node-version: 22 }
       - run: cd frontend && npm ci && npm run build
       - run: cd frontend && npm run test:insurance && npm run test:insurance:sync && npm run test:billing
-      - run: cd frontend && npm run test:smartrx
+      - run: cd frontend && npm run test:smartrx && npm run test:smartrx-admin
       # Typecheck is advisory until the ~150 existing strictness errors are cleared.
       - run: cd frontend && npm run typecheck
         continue-on-error: true
@@ -46,4 +46,4 @@ jobs:
       - run: >-
           cd backend/backend && python -m pytest -q
           tests/test_smartrx_api.py tests/test_smartrx_phase2.py tests/test_smartrx_provenance.py tests/test_smartrx_index.py
-          tests/test_smartrx_review.py tests/test_smartrx_audit.py tests/test_smartrx_hardening.py
+          tests/test_smartrx_review.py tests/test_smartrx_audit.py tests/test_smartrx_hardening.py tests/test_smartrx_workflow.py

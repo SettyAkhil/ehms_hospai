@@ -1,4 +1,5 @@
 import PharmacyApp from "./PharmacyModule/PharmacyApp"
+import SmartRxAdmin from "./smartrx/SmartRxAdmin"
 
 // The pharmacy screens are reached from the main HMS sidebar, which lists every
 // one of them as a child of "Pharmacy" (see the NAV array in App.tsx). This maps
@@ -59,6 +60,13 @@ interface PharmacyProps {
 }
 
 export default function Pharmacy({ activeModule, onNavigate }: PharmacyProps) {
+  if (activeModule === "pharmacy_smartrx") {
+    return (
+      <div className="w-full h-full overflow-hidden bg-[#F4F6F9]">
+        <SmartRxAdmin />
+      </div>
+    )
+  }
   const page = MODULE_TO_PAGE[activeModule ?? "pharmacy"] ?? "dashboard"
 
   // In-page navigation (a dashboard tile, a "View all" link, the Ctrl+K search)

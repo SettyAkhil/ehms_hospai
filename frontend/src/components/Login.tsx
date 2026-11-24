@@ -106,7 +106,7 @@ const NAVIGATION_MODULE_ALIASES: Record<string, string[]> = {
     "pharmacy", "pharmacy_dispensing", "pharmacy_rx", "pharmacy_returns",
     "pharmacy_medicine", "pharmacy_suppliers", "pharmacy_ocr",
     "pharmacy_supplier_returns", "pharmacy_ledger", "pharmacy_expiry",
-    "pharmacy_write_off", "pharmacy_analytics", "pharmacy_notifications", "pharmacy_audit"
+    "pharmacy_write_off", "pharmacy_analytics", "pharmacy_notifications", "pharmacy_audit", "pharmacy_smartrx"
   ],
   surgery: ["surgery"],
   symptom_ai: ["intelligence", "symptom_ai", "clinical_rag", "clinical_summaries", "bulk_ai", "nl_filtering"],

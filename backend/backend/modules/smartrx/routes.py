@@ -19,9 +19,10 @@ from utils.database import get_connection
 
 from . import allergy as allergy_mod
 from . import context as context_mod
-from . import engine
+from . import engine, guidelines, knowledge, quotes, review
 from .config import ENGINE_VERSION
 from .knowledge import KnowledgeUnavailable, get_knowledge
+from .review import ReviewError
 from .schemas import ValidationError, validate_allergy, validate_evaluate, validate_override
 
 logger = logging.getLogger(__name__)
@@ -490,3 +491,261 @@ def metrics():
                             "acknowledgement_rate": None if not shown else round(min(1.0, acked / shown), 3)},
         "override_reasons": {r: n for r, n in reasons},
     })
+
+
+# ---- who can do what ---------------------------------------------------------------------------------------
+
+def _is_admin():
+    return "admin.use" in resolve_user_permissions(g.current_user)
+
+
+def _can_approve(cur):
+    """Administrators, plus clinical approvers an administrator has named in the app."""
+    if _is_admin():
+        return True
+    cur.execute("SELECT 1 FROM smartrx.rule_approver WHERE username = %s", (str(g.current_user.get("username") or ""),))
+    return cur.fetchone() is not None
+
+
+@smartrx_bp.route("/api/smartrx/me", methods=["GET"])
+@require_permissions("patients.read")
+def whoami():
+    """What the signed-in user may do in SmartRx, so screens show only the controls that will work."""
+    with get_connection(autocommit=True) as conn:
+        try:
+            approve = _can_approve(conn.cursor())
+        except psycopg2.Error:
+            approve = _is_admin()
+    return jsonify({"can_review": _is_rule_reviewer(), "can_approve": approve, "is_admin": _is_admin()})
+
+
+# ---- guideline library (read) ------------------------------------------------------------------------------
+
+@smartrx_bp.route("/api/smartrx/guidelines/sources", methods=["GET"])
+@require_permissions("patients.read")
+def guideline_sources():
+    jurisdiction = request.args.get("jurisdiction")
+    if jurisdiction not in (None, "", "India", "WHO", "International", "US"):
+        return _bad_request(ValidationError("unknown jurisdiction", "jurisdiction"))
+    with get_connection(autocommit=True) as conn:
+        try:
+            items = guidelines.list_sources(conn.cursor(), request.args.get("q"), jurisdiction or None)
+        except psycopg2.Error as exc:
+            return _unavailable(exc)
+    return jsonify({"items": items})
+
+
+@smartrx_bp.route("/api/smartrx/guidelines/search", methods=["GET"])
+@require_permissions("patients.read")
+@limiter.limit("300 per minute", key_func=_session_key)
+def guideline_search():
+    """Passages from the guideline library. `jurisdiction=India` (default) or `all`."""
+    scope = request.args.get("jurisdiction", "India")
+    if scope not in ("India", "all"):
+        return _bad_request(ValidationError("jurisdiction must be India or all", "jurisdiction"))
+    try:
+        limit = int(request.args.get("limit", 10))
+    except ValueError:
+        return _bad_request(ValidationError("limit must be a number", "limit"))
+    sources = [x for x in request.args.getlist("source") if re.fullmatch(r"[A-Za-z0-9_\-]{1,40}", x)] or None
+    with get_connection(autocommit=True) as conn:
+        try:
+            items = guidelines.search(conn.cursor(), request.args.get("q"), ["India"] if scope == "India" else None, sources,
+                                      request.args.get("exclude_ocr") == "1", min(limit, 20))
+        except psycopg2.Error as exc:
+            return _unavailable(exc)
+    return jsonify({"items": items, "scope": scope})
+
+
+@smartrx_bp.route("/api/smartrx/guidelines/passage", methods=["GET"])
+@require_permissions("pharmacy.inventory.write")
+def guideline_passage():
+    with get_connection(autocommit=True) as conn:
+        found = guidelines.get_passage(conn.cursor(), request.args.get("source_id", ""), request.args.get("page", ""))
+    return (jsonify(found), 200) if found else (jsonify({"error": "Page not found in the index"}), 404)
+
+
+# ---- rule review workflow ----------------------------------------------------------------------------------
+
+@smartrx_bp.route("/api/smartrx/review/schema", methods=["GET"])
+@require_permissions("pharmacy.inventory.write")
+def review_schema():
+    return jsonify(review.describe_schema())
+
+
+@smartrx_bp.route("/api/smartrx/review/verify-quote", methods=["POST"])
+@require_permissions("pharmacy.inventory.write")
+@limiter.limit("120 per minute", key_func=_session_key)
+def verify_quote_endpoint():
+    data = request.get_json(silent=True) or {}
+    with get_connection(autocommit=True) as conn:
+        ok, reason = quotes.verify_quote(conn.cursor(), str(data.get("source_id") or "")[:40], str(data.get("source_page") or "")[:60],
+                                         str(data.get("source_quote") or "")[:2000])
+    return jsonify({"ok": ok, "reason": reason})
+
+
+@smartrx_bp.route("/api/smartrx/review/submissions", methods=["POST"])
+@require_permissions("pharmacy.inventory.write")
+@limiter.limit("60 per minute", key_func=_session_key)
+def create_submission():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get("fields"), dict) or not isinstance(data.get("citation"), dict):
+        return _bad_request(ValidationError("kind, fields and citation are required"))
+    hospital_id = current_hospital_id()
+    with get_connection() as conn:
+        cur = conn.cursor()
+        try:
+            kb = get_knowledge(cur)
+            new_id, problems = review.submit(cur, kb, g.current_user, hospital_id, str(data.get("kind") or ""), data["fields"], data["citation"])
+        except KnowledgeUnavailable as exc:
+            return _unavailable(exc)
+        except ReviewError as exc:
+            conn.rollback()
+            return jsonify({"status": "refused", "error": str(exc)}), 409
+        if problems:
+            conn.rollback()
+            return jsonify({"status": "rejected", "problems": problems}), 422
+        conn.commit()
+    return jsonify({"status": "submitted", "id": new_id}), 201
+
+
+@smartrx_bp.route("/api/smartrx/review/submissions", methods=["GET"])
+@require_permissions("pharmacy.inventory.write")
+def list_submissions():
+    status = request.args.get("status", "pending")
+    if status not in ("pending", "approved", "rejected", "retired", "all"):
+        return _bad_request(ValidationError("unknown status", "status"))
+    with get_connection(autocommit=True) as conn:
+        cur = conn.cursor()
+        me = str(g.current_user.get("id") or g.current_user.get("username") or "")
+        cur.execute("""SELECT id, kind, payload, source_id, source_page, source_quote, jurisdiction, status, submitted_by, submitted_by_id, submitted_at,
+                              approved_by, approved_at, decided_by, decided_at, decision_note
+                       FROM smartrx.rule_submission WHERE (%s = 'all' OR status = %s) ORDER BY id DESC LIMIT 200""", (status, status))
+        rows = cur.fetchall()
+        items = []
+        for (sid, kind, payload, src, page, quote, jur, st, by, by_id, at, appr, appr_at, dec, dec_at, note) in rows:
+            ok, reason = (quotes.verify_quote(cur, src, page, quote) if st == "pending" else (None, None))
+            items.append({"id": sid, "kind": kind, "fields": payload, "citation": {"source_id": src, "source_page": page, "source_quote": quote},
+                          "jurisdiction": jur, "status": st, "submitted_by": by, "submitted_at": at.isoformat(), "mine": by_id == me,
+                          "approved_by": appr, "approved_at": appr_at.isoformat() if appr_at else None, "decided_by": dec,
+                          "decided_at": dec_at.isoformat() if dec_at else None, "decision_note": note,
+                          "citation_still_verifies": ok, "citation_problem": None if ok else reason})
+    return jsonify({"items": items})
+
+
+def _decide(action, submission_id, note=None):
+    with get_connection() as conn:
+        cur = conn.cursor()
+        if not _can_approve(cur):
+            return jsonify({"error": "Approving, rejecting or retiring rules is limited to administrators and named approvers."}), 403
+        try:
+            kb = get_knowledge(cur)
+            if action == "approve":
+                review.approve(cur, kb, submission_id, g.current_user)
+            elif action == "reject":
+                review.reject(cur, submission_id, g.current_user, note)
+            else:
+                review.retire(cur, submission_id, g.current_user, note)
+        except KnowledgeUnavailable as exc:
+            return _unavailable(exc)
+        except ReviewError as exc:
+            conn.rollback()
+            return jsonify({"status": "refused", "error": str(exc)}), 409
+        conn.commit()
+    knowledge.reset_cache()    # this process sees the change at once; other workers pick it up when the rule-set version changes
+    return jsonify({"status": action + ("d" if action.endswith("e") else "ed"), "id": submission_id})
+
+
+@smartrx_bp.route("/api/smartrx/review/submissions/<int:submission_id>/approve", methods=["POST"])
+@require_permissions("patients.read")
+@limiter.limit("60 per minute", key_func=_session_key)
+def approve_submission(submission_id):
+    return _decide("approve", submission_id)
+
+
+@smartrx_bp.route("/api/smartrx/review/submissions/<int:submission_id>/reject", methods=["POST"])
+@require_permissions("patients.read")
+@limiter.limit("60 per minute", key_func=_session_key)
+def reject_submission(submission_id):
+    return _decide("reject", submission_id, str((request.get_json(silent=True) or {}).get("note") or ""))
+
+
+@smartrx_bp.route("/api/smartrx/review/submissions/<int:submission_id>/retire", methods=["POST"])
+@require_permissions("patients.read")
+@limiter.limit("60 per minute", key_func=_session_key)
+def retire_submission(submission_id):
+    return _decide("retire", submission_id, str((request.get_json(silent=True) or {}).get("note") or ""))
+
+
+# ---- approvers (administrators only) -----------------------------------------------------------------------
+
+@smartrx_bp.route("/api/smartrx/review/approvers", methods=["GET"])
+@require_permissions("pharmacy.inventory.write")
+def list_approvers():
+    with get_connection(autocommit=True) as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT username, display_name, added_by, added_at, note FROM smartrx.rule_approver ORDER BY username")
+        return jsonify({"items": [{"username": u, "display_name": d, "added_by": a, "added_at": t.isoformat(), "note": n} for u, d, a, t, n in cur.fetchall()],
+                        "administrators_can_always_approve": True})
+
+
+@smartrx_bp.route("/api/smartrx/review/approvers", methods=["POST"])
+@require_permissions("patients.read")
+def add_approver():
+    if not _is_admin():
+        return jsonify({"error": "Only administrators can name approvers."}), 403
+    data = request.get_json(silent=True) or {}
+    username = str(data.get("username") or "").strip()[:120]
+    if len(username) < 2:
+        return _bad_request(ValidationError("username is required", "username"))
+    with get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute("""INSERT INTO smartrx.rule_approver (username, display_name, added_by, note) VALUES (%s,%s,%s,%s)
+                       ON CONFLICT (username) DO UPDATE SET display_name = EXCLUDED.display_name, note = EXCLUDED.note""",
+                    (username, str(data.get("display_name") or "")[:120] or None, str(g.current_user.get("username") or ""), str(data.get("note") or "")[:300] or None))
+        conn.commit()
+    return jsonify({"username": username}), 201
+
+
+@smartrx_bp.route("/api/smartrx/review/approvers/<username>", methods=["DELETE"])
+@require_permissions("patients.read")
+def remove_approver(username):
+    if not _is_admin():
+        return jsonify({"error": "Only administrators can remove approvers."}), 403
+    with get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute("DELETE FROM smartrx.rule_approver WHERE username = %s", (username[:120],))
+        removed = cur.rowcount
+        conn.commit()
+    return (jsonify({"removed": True}), 200) if removed else (jsonify({"error": "Not an approver"}), 404)
+
+
+# ---- what is live ------------------------------------------------------------------------------------------
+
+@smartrx_bp.route("/api/smartrx/review/knowledge", methods=["GET"])
+@require_permissions("pharmacy.inventory.write")
+def live_knowledge():
+    """Integrity summary and the rules currently approved and live (the ones prescribers' alerts can come from)."""
+    with get_connection(autocommit=True) as conn:
+        cur = conn.cursor()
+        try:
+            kb = get_knowledge(cur)
+            integrity = _knowledge_integrity(cur)
+        except (KnowledgeUnavailable, psycopg2.Error) as exc:
+            return _unavailable(exc)
+
+        def label(kind, ref):
+            return kb.moiety_label(ref) if kind == "substance" else (kb.classes.get(ref, {}).get("name") or ref)
+
+        rules = []
+        cur.execute("SELECT id, moiety_identifier, population, provenance, source_id, source_page, approved_by, submission_id FROM smartrx.dose_limit WHERE status = 'approved' ORDER BY id DESC LIMIT 100")
+        rules += [{"kind": "dose_limit", "id": r[0], "subject": f"{label('substance', r[1])} ({r[2]})", "provenance": r[3], "source_ref": f"{r[4]}, p.{r[5]}" if r[4] else None, "approved_by": r[6], "submission_id": r[7]} for r in cur.fetchall()]
+        cur.execute("SELECT id, a_kind, a_ref, b_kind, b_ref, severity, provenance, source_id, source_page, approved_by, submission_id FROM smartrx.drug_interaction WHERE status = 'approved' AND evidence = 'curated' ORDER BY id DESC LIMIT 100")
+        rules += [{"kind": "interaction", "id": r[0], "subject": f"{label(r[1], r[2])} + {label(r[3], r[4])}", "severity": r[5], "provenance": r[6], "source_ref": f"{r[7]}, p.{r[8]}" if r[7] else None, "approved_by": r[9], "submission_id": r[10]} for r in cur.fetchall()]
+        cur.execute("SELECT id, target_kind, target_ref, context, severity, provenance, source_id, source_page, approved_by, submission_id FROM smartrx.reproductive_risk WHERE status = 'approved' ORDER BY id DESC LIMIT 100")
+        rules += [{"kind": "reproductive_risk", "id": r[0], "subject": f"{label(r[1], r[2])} ({r[3]})", "severity": r[4], "provenance": r[5], "source_ref": f"{r[6]}, p.{r[7]}" if r[6] else None, "approved_by": r[8], "submission_id": r[9]} for r in cur.fetchall()]
+        cur.execute("SELECT id, moiety_identifier, tier, provenance, source_id, source_page, approved_by, submission_id FROM smartrx.antibiotic_policy WHERE status = 'approved' AND hospital_id IS NULL ORDER BY id DESC LIMIT 100")
+        rules += [{"kind": "antibiotic_policy", "id": r[0], "subject": f"{label('substance', r[1])} ({r[2]})", "provenance": r[3], "source_ref": f"{r[4]}, p.{r[5]}" if r[4] else None, "approved_by": r[6], "submission_id": r[7]} for r in cur.fetchall()]
+        cur.execute("SELECT id, drug_name, category, parameter, severity, provenance, source_id, source_page, approved_by, submission_id FROM smartrx.clinical_rules WHERE status = 'approved' ORDER BY id DESC LIMIT 100")
+        rules += [{"kind": "clinical_rule", "id": r[0], "subject": f"{r[1]}: {r[2].replace('_', ' ').title()} ({r[3]})", "severity": r[4], "provenance": r[5], "source_ref": f"{r[6]}, p.{r[7]}" if r[6] else None, "approved_by": r[8], "submission_id": r[9]} for r in cur.fetchall()]
+    return jsonify({"integrity": integrity, "rule_set_version": kb.version, "rules": rules})
