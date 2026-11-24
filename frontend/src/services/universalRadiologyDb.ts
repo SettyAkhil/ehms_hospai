@@ -110,21 +110,8 @@ const STORAGE_KEY_EXCEPTIONS = "hospai_rad_exceptions_v1"
 const STORAGE_KEY_AUDIT = "hospai_rad_audit_v1"
 const RAD_CHANNEL = "hospai_universal_radiology_channel"
 
-const INITIAL_SUITES: RadiologySuite[] = [
-  { id: "suite_xr_1", code: "XR-01", name: "Digital X-Ray Suite 1", room: "Room 101", modality: "X-Ray", status: "Available" },
-  { id: "suite_xr_2", code: "XR-02", name: "Digital X-Ray Suite 2", room: "Room 102", modality: "X-Ray", status: "Available" },
-  { id: "suite_ct_1", code: "CT-01", name: "64-Slice High-Speed CT", room: "CT Gantry 1", modality: "CT Scan", status: "Available" },
-  { id: "suite_ct_2", code: "CT-02", name: "128-Slice Dual-Source CT", room: "CT Gantry 2", modality: "CT Scan", status: "Available" },
-  { id: "suite_mr_1", code: "MR-01", name: "3.0T High-Field MRI", room: "MRI Suite 1", modality: "MRI", status: "Available" },
-  { id: "suite_us_1", code: "US-01", name: "4D Color Ultrasound Suite", room: "USG Room A", modality: "Ultrasound (USG)", status: "Available" },
-  { id: "suite_dop_1", code: "DOP-01", name: "Vascular Doppler Suite", room: "USG Room B", modality: "Doppler", status: "Available" },
-  { id: "suite_mam_1", code: "MAM-01", name: "Digital Breast Tomosynthesis", room: "Mammo Suite", modality: "Mammography", status: "Available" },
-  { id: "suite_fl_1", code: "FL-01", name: "Digital Fluoroscopy & Contrast", room: "Room 105", modality: "Fluoroscopy / Contrast", status: "Available" },
-  { id: "suite_nm_1", code: "NM-01", name: "PET-CT & SPECT Imaging", room: "Nuclear Med Bay", modality: "Nuclear Medicine", status: "Available" },
-  { id: "suite_dexa_1", code: "DEXA-01", name: "Bone Densitometry Unit", room: "DEXA Lab", modality: "DEXA", status: "Available" },
-  { id: "suite_dnt_1", code: "DNT-01", name: "Dental CBCT / OPG Suite", room: "Dental X-Ray", modality: "Dental", status: "Available" },
-  { id: "suite_ir_1", code: "IR-01", name: "Interventional Angio / Cath Suite", room: "Cath Lab 2", modality: "Interventional Radiology", status: "Available" },
-]
+// Equipment is entered by the hospital (Radiology > Overview); nothing is built in.
+const INITIAL_SUITES: RadiologySuite[] = []
 
 export class UniversalRadiologyDb {
   private static listeners: Set<() => void> = new Set()
@@ -158,10 +145,7 @@ export class UniversalRadiologyDb {
       const data = localStorage.getItem(STORAGE_KEY_SUITES)
       if (data) suites = JSON.parse(data)
     } catch {}
-    if (!suites || suites.length === 0) {
-      suites = INITIAL_SUITES
-      this.saveSuites(INITIAL_SUITES)
-    }
+    if (!Array.isArray(suites)) suites = []
 
     // Dynamic verification: a suite can only be "In Use" if there is an actual live study currently scanning
     try {
@@ -217,6 +201,22 @@ export class UniversalRadiologyDb {
     } catch {
       return suites
     }
+  }
+
+  /** Registers a piece of imaging equipment. Returns an error message, or null when it was saved. */
+  public static addSuite(input: { code: string; name: string; room: string; modality: string }): string | null {
+    const code = input.code.trim().slice(0, 20)
+    const name = input.name.trim().slice(0, 80)
+    const modality = input.modality.trim().slice(0, 40)
+    if (!code || !name || !modality) return "Code, name and modality are required."
+    const suites = this.getSuites()
+    if (suites.some((x) => x.code.toLowerCase() === code.toLowerCase())) return `Equipment code ${code} already exists.`
+    this.saveSuites([...suites, { id: `suite_${Date.now().toString(36)}`, code, name, room: input.room.trim().slice(0, 40), modality, status: "Available" }])
+    return null
+  }
+
+  public static removeSuite(id: string): void {
+    this.saveSuites(this.getSuites().filter((x) => x.id !== id))
   }
 
   public static saveSuites(suites: RadiologySuite[]): void {

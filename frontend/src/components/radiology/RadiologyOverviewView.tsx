@@ -17,6 +17,7 @@ import {
 } from "lucide-react"
 import { RadiologyWorkflowDb, ExtendedRadiologyRecord } from "../../services/radiologyWorkflowDb"
 import { UniversalRadiologyDb, RadiologySuite, RadiologyException } from "../../services/universalRadiologyDb"
+import RadiologySuiteEditor from "./RadiologySuiteEditor"
 import { RADIOLOGY_MODALITIES } from "../../services/radiologyTariffsData"
 
 interface RadiologyOverviewViewProps {
@@ -271,6 +272,10 @@ export default function RadiologyOverviewView({
                 </div>
               ))}
             </div>
+            {suites.length === 0 && (
+              <p className="py-4 text-center text-[12px] text-slate-400" data-testid="no-suites">No imaging equipment has been added yet.</p>
+            )}
+            <RadiologySuiteEditor onChange={() => setTick((t) => t + 1)} />
           </div>
 
           {/* Recent Patient Examinations & Orders (Strictly Newest on Top) */}
