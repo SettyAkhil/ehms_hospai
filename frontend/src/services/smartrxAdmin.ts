@@ -28,7 +28,7 @@ export interface Me { can_review: boolean; can_approve: boolean; is_admin: boole
 export const getMe = () => call<Me>("/api/smartrx/me")
 
 // ── the form ─────────────────────────────────────────────────────────────────────────────────
-export type RuleKind = "dose_limit" | "interaction" | "reproductive_risk" | "antibiotic_policy" | "clinical_rule"
+export type RuleKind = "dose_limit" | "interaction" | "reproductive_risk" | "antibiotic_policy" | "clinical_rule" | "treatment_option" | "hepatic_rule"
 export interface KindSchema { fields: string[]; required: string[]; enums: Record<string, string[]>; numeric: string[]; india_only: boolean }
 export type Schema = Record<RuleKind, KindSchema> & { _engine_parameters: string[] }
 export const getSchema = () => call<Schema>("/api/smartrx/review/schema")
@@ -39,6 +39,8 @@ export const KIND_LABELS: Record<RuleKind, string> = {
   reproductive_risk: "Pregnancy / breastfeeding",
   antibiotic_policy: "Antibiotic policy tier",
   clinical_rule: "Clinical rule (kidney, pregnancy, lab, route…)",
+  treatment_option: "Treatment option for a diagnosis (shown to doctors as reference)",
+  hepatic_rule: "Liver impairment rule",
 }
 
 // ── guideline library ──────────────────────────────────────────────────────────────────────────
@@ -51,6 +53,9 @@ export const findPassages = (q: string, scope: "India" | "all", excludeOcr: bool
   call<{ items: GuidelineHit[]; scope: string }>(`/api/smartrx/guidelines/search?${new URLSearchParams({ q, jurisdiction: scope, limit: String(limit), ...(excludeOcr ? { exclude_ocr: "1" } : {}) })}`)
 export interface Passage { source_id: string; source_name: string; jurisdiction: string; page: string; method: string; verifiable: boolean; text: string; truncated: boolean }
 export const getPassage = (source_id: string, page: string) => call<Passage>(`/api/smartrx/guidelines/passage?${new URLSearchParams({ source_id, page })}`)
+export interface DrugMention { drug: string; source_id: string; source_name: string; page: string; sentence: string }
+/** Reviewer aid: medicines named in the same sentence as the diagnosis in Indian guideline text. Candidates to read and cite, never shown to prescribers. */
+export const findDrugMentions = (q: string) => call<{ items: DrugMention[] }>(`/api/smartrx/guidelines/drug-mentions?${new URLSearchParams({ q })}`)
 export const verifyQuote = (source_id: string, source_page: string, source_quote: string) =>
   call<{ ok: boolean; reason: string }>("/api/smartrx/review/verify-quote", json("POST", { source_id, source_page, source_quote }))
 

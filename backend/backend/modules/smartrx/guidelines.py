@@ -75,3 +75,38 @@ def get_passage(cur, source_id, page):
     return {"source_id": sid, "source_name": name, "jurisdiction": jur, "page": pg, "method": method,
             "verifiable": method in quotes.VERIFIABLE_METHODS and hash_ok is not False,
             "text": text[:MAX_PAGE_CHARS], "truncated": len(text) > MAX_PAGE_CHARS}
+
+
+def drug_mentions(cur, kb, diagnosis, sources=None, limit_pages=12, limit=30):
+    """Reviewer aid: medicines named in the same sentence as the diagnosis in Indian guideline pages.
+
+    These are candidates to read and cite, never a recommendation: only a cited, two-person-approved treatment option reaches a prescriber.
+    """
+    words = [w for w in re.findall(r"[a-z0-9]+", (diagnosis or "").lower()) if len(w) >= 3]
+    if not words:
+        return []
+    pages = search(cur, " ".join(words), ["India"], sources, True, limit_pages)
+    names = {n: m for n, m in kb.name_to_moiety.items() if len(n) >= 5 and n.isascii()}
+    if not names:
+        return []
+    pattern = re.compile(r"\b(" + "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True)) + r")\b", re.I)
+    out, seen = [], set()
+    for hit in pages:
+        page = get_passage(cur, hit["source_id"], hit["page"])
+        if not page or not page["verifiable"]:
+            continue
+        for sentence in re.split(r"(?<=[.;:])\s+|\n{2,}", page["text"]):
+            flat = " ".join(sentence.split())
+            if not (20 <= len(flat) <= 500) or not all(w in flat.lower() for w in words):
+                continue
+            for m in pattern.finditer(flat):
+                moiety = names[m.group(1).lower()]
+                key = (moiety, hit["source_id"], hit["page"])
+                if key in seen:
+                    continue
+                seen.add(key)
+                out.append({"drug": kb.moiety_label(moiety), "source_id": hit["source_id"], "source_name": hit["source_name"],
+                            "page": hit["page"], "sentence": flat})
+                if len(out) >= limit:
+                    return out
+    return out

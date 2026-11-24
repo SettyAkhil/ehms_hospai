@@ -25,6 +25,8 @@ class PatientContext:
     height_cm: Optional[float] = None
     pregnant: Optional[bool] = None
     lactating: Optional[bool] = None
+    liver_class: Optional[str] = None            # none | a | b | c (Child-Pugh), entered by the prescriber
+    raised_enzymes: Optional[bool] = None        # liver enzymes above 3x normal, entered by the prescriber
     current_meds: list = field(default_factory=list)   # [{name, source, date}]
     egfr: Optional[float] = None
     egfr_method: Optional[str] = None
@@ -40,7 +42,7 @@ class PatientContext:
     def summary(self):
         return {
             "patient_found": self.patient_found, "age_years": self.age_years, "sex": self.sex,
-            "pregnant": self.pregnant, "lactating": self.lactating, "current_medications_considered": len(self.current_meds), "egfr": self.egfr, "egfr_method": self.egfr_method,
+            "pregnant": self.pregnant, "lactating": self.lactating, "liver_class": self.liver_class, "raised_enzymes": self.raised_enzymes, "current_medications_considered": len(self.current_meds), "egfr": self.egfr, "egfr_method": self.egfr_method,
             "egfr_source": self.egfr_source, "egfr_measured_at": self.egfr_measured_at, "egfr_stale": self.egfr_stale,
             "allergies_considered": len(self.allergies), "no_known_allergy": self.no_known_allergy,
             "unmapped_allergy_text": self.unmapped_allergy_text, "missing": self.missing,
@@ -123,6 +125,9 @@ def build(cur, kb: KnowledgeBase, payload: dict, hospital_id) -> PatientContext:
         ctx.pregnant = bool(payload.get("pregnant"))
     if payload.get("lactating") is not None:
         ctx.lactating = bool(payload.get("lactating"))
+    ctx.liver_class = {"none": "none", "child_pugh_a": "a", "child_pugh_b": "b", "child_pugh_c": "c"}.get(payload.get("liver_disease"))
+    if isinstance(payload.get("raised_liver_enzymes"), bool):
+        ctx.raised_enzymes = payload["raised_liver_enzymes"]
 
     # ---- medicines the patient is already on: what the caller lists, plus recent prescriptions in this hospital
     seen_meds = set()

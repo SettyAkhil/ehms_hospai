@@ -73,6 +73,8 @@ def validate_evaluate(payload):
         "patient_height_cm": _text(payload.get("patient_height_cm"), "patient_height_cm", limit=10),
         "pregnant": payload.get("pregnant") if isinstance(payload.get("pregnant"), bool) else None,
         "lactating": payload.get("lactating") if isinstance(payload.get("lactating"), bool) else None,
+        "liver_disease": payload.get("liver_disease") if payload.get("liver_disease") in ("none", "child_pugh_a", "child_pugh_b", "child_pugh_c") else None,
+        "raised_liver_enzymes": payload.get("raised_liver_enzymes") if isinstance(payload.get("raised_liver_enzymes"), bool) else None,
         "current_medications": current_meds,
         "labs": {k: labs.get(k) for k in ("egfr", "creatinine", "creatinine_unit", "potassium", "measured_at") if k in labs},
         "allergies_structured": structured,

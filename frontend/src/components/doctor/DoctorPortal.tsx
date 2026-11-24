@@ -80,6 +80,7 @@ import { TONE, gradient } from "./doctorTheme"
 import PrescriptionWhiteboard from "./PrescriptionWhiteboard"
 import SmartRxPanel from "./SmartRxPanel"
 import GuidelineReference from "./GuidelineReference"
+import TreatmentOptions from "./TreatmentOptions"
 import { useSmartRx } from "../../hooks/useSmartRx"
 import {
   addAllergy,
@@ -919,6 +920,7 @@ export default function DoctorPortal({
       }}
       details={{ sex: selected?.sex, age: selected && Number.isFinite(selected.age) ? selected.age : undefined, values: details, onChange: setDetails }}
     />
+    <TreatmentOptions query={diagnosis} />
     <GuidelineReference query={diagnosis} />
     </>
   )

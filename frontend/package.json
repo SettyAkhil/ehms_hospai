@@ -24,6 +24,7 @@
     "test:dictation": "rolldown tests/dictation.test.ts --platform node --format cjs -o tests/.out/dictation.cjs && node tests/.out/dictation.cjs",
     "test:access": "rolldown tests/access.e2e.ts --platform node --format cjs -o tests/.out/access.cjs && node tests/.out/access.cjs",
     "test:smartrx-admin": "rolldown tests/smartrx-admin.test.tsx --platform node --format cjs --no-codeSplitting -o tests/.out/smartrx-admin.cjs && node tests/.out/smartrx-admin.cjs",
+    "test:smartrx-treatment": "rolldown tests/smartrx-treatment.test.tsx --platform node --format cjs --no-codeSplitting -o tests/.out/smartrx-treatment.cjs && node tests/.out/smartrx-treatment.cjs",
     "test:smartrx": "rolldown tests/smartrx.test.tsx --platform node --format cjs --no-codeSplitting -o tests/.out/smartrx.cjs && node tests/.out/smartrx.cjs",
     "test:appt-billing": "rolldown tests/appointment-billing.e2e.ts --platform node --format cjs --no-codeSplitting -o tests/.out/appointment-billing.cjs && node tests/.out/appointment-billing.cjs",
     "test:billing": "rolldown tests/billing-stay.e2e.ts --platform node --format cjs -o tests/.out/billing-stay.cjs && node tests/.out/billing-stay.cjs",

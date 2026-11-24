@@ -19,7 +19,7 @@ from utils.database import get_connection
 
 from . import allergy as allergy_mod
 from . import context as context_mod
-from . import engine, guidelines, knowledge, quotes, review
+from . import engine, guidelines, knowledge, quotes, review, treatment
 from .config import ENGINE_VERSION
 from .knowledge import KnowledgeUnavailable, get_knowledge
 from .review import ReviewError
@@ -59,7 +59,8 @@ def _bad_request(exc):
 def _knowledge_integrity(cur):
     """How much of the loaded clinical knowledge is actually sourced. `active_*` is what prescribers can see."""
     tables = {"clinical_rules": "clinical_rules", "interactions": "drug_interaction", "dose_limits": "dose_limit",
-              "reproductive_risk": "reproductive_risk", "cross_reactivity": "cross_reactivity", "antibiotic_policy": "antibiotic_policy"}
+              "reproductive_risk": "reproductive_risk", "cross_reactivity": "cross_reactivity", "antibiotic_policy": "antibiotic_policy",
+              "treatment_options": "treatment_option", "hepatic_rules": "hepatic_rule"}
     out = {}
     for label, table in tables.items():
         cur.execute(f"SELECT provenance, status, COUNT(*) FROM smartrx.{table} GROUP BY 1, 2")
@@ -557,6 +558,40 @@ def guideline_search():
     return jsonify({"items": items, "scope": scope})
 
 
+@smartrx_bp.route("/api/smartrx/treatment-options", methods=["GET"])
+@require_permissions("patients.read")
+@limiter.limit("300 per minute", key_func=_session_key)
+def treatment_options():
+    """Medicines that an approved, cited Indian guideline listing names for the typed diagnosis. Reference only; nothing is prescribed from here."""
+    diagnosis = (request.args.get("diagnosis") or "").strip()[:200]
+    with get_connection(autocommit=True) as conn:
+        try:
+            kb = get_knowledge(conn.cursor())
+        except (KnowledgeUnavailable, psycopg2.Error) as exc:
+            return _unavailable(exc)
+    items = [{"drug": o["drug"], "role": o["role"], "diagnosis": o["diagnosis"], "applies_to": o["applies_to"], "note": o["note"],
+              "source_id": o["source_id"], "source_name": o.get("source_name"), "source_page": o["source_page"], "provenance": o["provenance"]}
+             for o in (treatment.match_options(kb, diagnosis) if diagnosis else [])]
+    return jsonify({"diagnosis": diagnosis, "items": items,
+                    "disclaimer": "Listed in the cited national guideline. This is reference material, not a prescription or a recommendation for this patient."})
+
+
+@smartrx_bp.route("/api/smartrx/guidelines/drug-mentions", methods=["GET"])
+@require_permissions("pharmacy.inventory.write")
+@limiter.limit("60 per minute", key_func=_session_key)
+def guideline_drug_mentions():
+    """For reviewers: medicines named beside a diagnosis in Indian guideline text, to read and cite. Not shown to prescribers."""
+    with get_connection(autocommit=True) as conn:
+        cur = conn.cursor()
+        try:
+            kb = get_knowledge(cur)
+            sources = [x for x in request.args.getlist("source") if re.fullmatch(r"[A-Za-z0-9_\-]{1,40}", x)] or None
+            items = guidelines.drug_mentions(cur, kb, request.args.get("q", ""), sources)
+        except (KnowledgeUnavailable, psycopg2.Error) as exc:
+            return _unavailable(exc)
+    return jsonify({"items": items})
+
+
 @smartrx_bp.route("/api/smartrx/guidelines/passage", methods=["GET"])
 @require_permissions("pharmacy.inventory.write")
 def guideline_passage():
@@ -748,4 +783,8 @@ def live_knowledge():
         rules += [{"kind": "antibiotic_policy", "id": r[0], "subject": f"{label('substance', r[1])} ({r[2]})", "provenance": r[3], "source_ref": f"{r[4]}, p.{r[5]}" if r[4] else None, "approved_by": r[6], "submission_id": r[7]} for r in cur.fetchall()]
         cur.execute("SELECT id, drug_name, category, parameter, severity, provenance, source_id, source_page, approved_by, submission_id FROM smartrx.clinical_rules WHERE status = 'approved' ORDER BY id DESC LIMIT 100")
         rules += [{"kind": "clinical_rule", "id": r[0], "subject": f"{r[1]}: {r[2].replace('_', ' ').title()} ({r[3]})", "severity": r[4], "provenance": r[5], "source_ref": f"{r[6]}, p.{r[7]}" if r[6] else None, "approved_by": r[8], "submission_id": r[9]} for r in cur.fetchall()]
+        cur.execute("SELECT id, diagnosis, moiety_identifier, role, provenance, source_id, source_page, approved_by, submission_id FROM smartrx.treatment_option WHERE status = 'approved' ORDER BY id DESC LIMIT 100")
+        rules += [{"kind": "treatment_option", "id": r[0], "subject": f"{r[1]}: {label('substance', r[2])} ({r[3].replace('_', ' ')})", "provenance": r[4], "source_ref": f"{r[5]}, p.{r[6]}" if r[5] else None, "approved_by": r[7], "submission_id": r[8]} for r in cur.fetchall()]
+        cur.execute("SELECT id, moiety_identifier, condition, severity, provenance, source_id, source_page, approved_by, submission_id FROM smartrx.hepatic_rule WHERE status = 'approved' ORDER BY id DESC LIMIT 100")
+        rules += [{"kind": "hepatic_rule", "id": r[0], "subject": f"{label('substance', r[1])} ({r[2].replace('_', ' ')})", "severity": r[3], "provenance": r[4], "source_ref": f"{r[5]}, p.{r[6]}" if r[5] else None, "approved_by": r[7], "submission_id": r[8]} for r in cur.fetchall()]
     return jsonify({"integrity": integrity, "rule_set_version": kb.version, "rules": rules})

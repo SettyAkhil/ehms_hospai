@@ -48,6 +48,15 @@ export type SmartRxOutcome =
   | { kind: "ok"; result: SmartRxResult }
   | { kind: "unavailable"; message: string }
 
+/** Liver status as entered by the prescriber (never inferred): Child-Pugh class or none. */
+export type LiverDisease = "none" | "child_pugh_a" | "child_pugh_b" | "child_pugh_c"
+export const LIVER_OPTIONS: { value: LiverDisease; label: string }[] = [
+  { value: "none", label: "No known liver disease" },
+  { value: "child_pugh_a", label: "Child-Pugh A (mild)" },
+  { value: "child_pugh_b", label: "Child-Pugh B (moderate)" },
+  { value: "child_pugh_c", label: "Child-Pugh C (severe)" },
+]
+
 export interface SmartRxPatient {
   patientId: string
   encounterId?: string
@@ -58,6 +67,8 @@ export interface SmartRxPatient {
   /** Details entered on screen that the kidney, dose and pregnancy checks need (none of them are guessed). */
   pregnant?: boolean
   lactating?: boolean
+  liverDisease?: LiverDisease
+  raisedLiverEnzymes?: boolean
   weightKg?: number
   heightCm?: number
   creatinineMgDl?: number
@@ -67,6 +78,8 @@ export interface SmartRxPatient {
 export interface PatientDetails {
   pregnant?: boolean
   lactating?: boolean
+  liverDisease?: LiverDisease
+  raisedLiverEnzymes?: boolean
   weightKg?: number
   heightCm?: number
   creatinineMgDl?: number
@@ -121,6 +134,8 @@ export function buildRequest(patient: SmartRxPatient, meds: MedicationLine[], op
   if (patient.allergies?.length) request.patient_allergies = patient.allergies.join("; ").slice(0, 2000)
   if (patient.pregnant !== undefined) request.pregnant = patient.pregnant
   if (patient.lactating !== undefined) request.lactating = patient.lactating
+  if (patient.liverDisease !== undefined) request.liver_disease = patient.liverDisease
+  if (patient.raisedLiverEnzymes !== undefined) request.raised_liver_enzymes = patient.raisedLiverEnzymes
   if (patient.weightKg !== undefined) request.patient_weight_kg = String(patient.weightKg)
   if (patient.heightCm !== undefined) request.patient_height_cm = String(patient.heightCm)
   const labs: Record<string, unknown> = {}
@@ -380,4 +395,43 @@ export function splitHighlights(snippet: string): { text: string; hit: boolean }
   }
   if (last < snippet.length) parts.push({ text: snippet.slice(last), hit: false })
   return parts
+}
+
+// ── medicines a national guideline lists for a diagnosis (approved, cited, two-person reviewed) ──────
+
+export type TreatmentRole = "first_line" | "alternative" | "adjunct" | "avoid"
+
+export interface TreatmentOption {
+  drug: string
+  role: TreatmentRole
+  diagnosis: string
+  applies_to: "any" | "adult" | "child"
+  note?: string | null
+  source_id: string
+  source_name?: string | null
+  source_page: string
+  provenance: string
+}
+
+export type TreatmentOutcome = { kind: "ok"; items: TreatmentOption[]; disclaimer: string } | { kind: "unavailable"; message: string }
+
+export const ROLE_LABELS: Record<TreatmentRole, string> = {
+  first_line: "First-line",
+  alternative: "Alternative",
+  adjunct: "Add-on",
+  avoid: "Guideline advises against",
+}
+export const ROLE_ORDER: TreatmentRole[] = ["first_line", "alternative", "adjunct", "avoid"]
+
+export const TREATMENT_DISCLAIMER = "Listed in the cited national guideline. This is reference material, not a prescription or a recommendation for this patient."
+
+export async function fetchTreatmentOptions(diagnosis: string): Promise<TreatmentOutcome> {
+  const q = diagnosis.trim().slice(0, 200)
+  if (q.length < MIN_GUIDELINE_QUERY) return { kind: "ok", items: [], disclaimer: TREATMENT_DISCLAIMER }
+  try {
+    const data = await apiFetch<{ items?: TreatmentOption[]; disclaimer?: string }>(`/api/smartrx/treatment-options?${new URLSearchParams({ diagnosis: q }).toString()}`)
+    return { kind: "ok", items: Array.isArray(data.items) ? data.items : [], disclaimer: data.disclaimer || TREATMENT_DISCLAIMER }
+  } catch (error) {
+    return { kind: "unavailable", message: error instanceof Error && error.message ? error.message : "The treatment listings could not be reached." }
+  }
 }

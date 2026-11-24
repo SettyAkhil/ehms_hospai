@@ -2,6 +2,7 @@ import React, { useState } from "react"
 import type { SmartRxState } from "../../hooks/useSmartRx"
 import {
   DETAIL_LIMITS,
+  LIVER_OPTIONS,
   OVERRIDE_REASONS,
   describeProvenance,
   parseDetail,
@@ -213,6 +214,8 @@ function DetailsSection({ sex, age, values, onChange }: DetailsSectionProps) {
   const given = [
     values.pregnant ? "pregnant" : "",
     values.lactating ? "breastfeeding" : "",
+    values.liverDisease ? (LIVER_OPTIONS.find((o) => o.value === values.liverDisease)?.label || "").toLowerCase() : "",
+    values.raisedLiverEnzymes ? "liver enzymes above 3x normal" : "",
     values.weightKg !== undefined ? `${values.weightKg} kg` : "",
     values.heightCm !== undefined ? `${values.heightCm} cm` : "",
     values.creatinineMgDl !== undefined ? `creatinine ${values.creatinineMgDl} mg/dL` : "",
@@ -239,6 +242,22 @@ function DetailsSection({ sex, age, values, onChange }: DetailsSectionProps) {
             </label>
           </>
         )}
+        <label className="flex flex-col gap-0.5 text-[11px] font-semibold text-[#334155]">
+          Liver status
+          <select
+            aria-label="Liver status"
+            value={values.liverDisease ?? ""}
+            onChange={(e) => onChange({ ...values, liverDisease: (e.target.value || undefined) as PatientDetails["liverDisease"] })}
+            className="mt-0.5 h-7 border border-[#CBD5E1] bg-white px-1 text-[12px] font-normal"
+          >
+            <option value="">Not entered</option>
+            {LIVER_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+        </label>
+        <label className="flex cursor-pointer items-center gap-1 text-[12px] text-[#334155]">
+          <input type="checkbox" checked={!!values.raisedLiverEnzymes} onChange={(e) => onChange({ ...values, raisedLiverEnzymes: e.target.checked ? true : undefined })} />
+          Liver enzymes above 3x normal
+        </label>
         {DETAIL_FIELDS.filter((f) => f.key !== "heightCm" || child).map((f) => (
           <NumberField key={f.key} field={f} value={values[f.key]} onChange={(v) => onChange({ ...values, [f.key]: v })} />
         ))}

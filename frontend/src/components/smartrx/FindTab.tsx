@@ -1,9 +1,9 @@
 import React, { useState } from "react"
-import { findPassages, getPassage, type Passage } from "../../services/smartrxAdmin"
+import { findDrugMentions, findPassages, getPassage, type DrugMention, type Passage, type RuleKind } from "../../services/smartrxAdmin"
 import type { GuidelineHit } from "../../services/smartrx"
 import { Badge, Button, Card, Highlighted, Notice, inputCls, jurisdictionTone } from "./ui"
 
-export interface CitationDraft { source_id: string; source_page: string; source_quote: string }
+export interface CitationDraft { source_id: string; source_page: string; source_quote: string; kind?: RuleKind; fields?: Record<string, string> }
 
 /** The first contiguous piece of a snippet, without its match markers: usually an exact run of the page's own words. */
 export function quoteFromSnippet(snippet: string): string {
@@ -61,6 +61,14 @@ export default function FindTab({ onUse }: { onUse: (draft: CitationDraft) => vo
   const [excludeOcr, setExcludeOcr] = useState(false)
   const [state, setState] = useState<{ loading: boolean; items?: GuidelineHit[]; error?: string; searched?: string }>({ loading: false })
   const [open, setOpen] = useState<string | null>(null)
+  const [mentions, setMentions] = useState<{ loading: boolean; items?: DrugMention[]; error?: string; for?: string }>({ loading: false })
+
+  const runMentions = async () => {
+    if (q.trim().length < 3) return
+    setMentions({ loading: true })
+    const r = await findDrugMentions(q.trim())
+    setMentions(r.ok ? { loading: false, items: r.data.items, for: q.trim() } : { loading: false, error: r.message })
+  }
 
   const run = async () => {
     if (q.trim().length < 3) return
@@ -84,9 +92,32 @@ export default function FindTab({ onUse }: { onUse: (draft: CitationDraft) => vo
           </select>
           <label className="flex items-center gap-1 text-[12px] text-[#334155]"><input type="checkbox" checked={excludeOcr} onChange={(e) => setExcludeOcr(e.target.checked)} />Hide scanned (OCR) pages</label>
           <Button kind="primary" onClick={run} disabled={state.loading || q.trim().length < 3}>{state.loading ? "Searching…" : "Search"}</Button>
+          <Button onClick={runMentions} disabled={mentions.loading || q.trim().length < 3} title="Medicines named in the same sentence as these words in Indian guidelines">{mentions.loading ? "Looking…" : "Medicines named with this"}</Button>
         </div>
         <p className="mt-2 text-[11px] text-[#64748B]">Supports "quoted phrases", <i>or</i>, and -excluded words. Treatment rules must cite an Indian source; other countries' sources can inform dose limits, interactions and pregnancy rules only.</p>
       </Card>
+
+      {mentions.error && <Notice tone="bad">{mentions.error}</Notice>}
+      {mentions.items && (
+        <Card title={`Medicines named with “${mentions.for}” in Indian guidelines`} aside={<span className="text-[11px] text-[#64748B]">For you to read and cite: not shown to doctors</span>}>
+          {mentions.items.length === 0 ? (
+            <p className="text-[12px] text-[#64748B]" data-testid="mentions-empty">No sentence names both. Try the diagnosis as the guideline words it.</p>
+          ) : (
+            <ul className="space-y-2">
+              {mentions.items.map((m) => (
+                <li key={`${m.drug}-${m.source_id}-${m.page}`} className="border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2" data-testid="mention">
+                  <div className="flex flex-wrap items-center gap-1.5"><span className="text-[12.5px] font-bold text-[#0F172A]">{m.drug}</span><span className="text-[11.5px] text-[#64748B]">{m.source_name} · {m.source_id} · page {m.page}</span></div>
+                  <p className="mt-1 text-[12px] leading-snug text-[#1E293B]">{m.sentence}</p>
+                  <div className="mt-1.5">
+                    <Button kind="primary" onClick={() => onUse({ source_id: m.source_id, source_page: m.page, source_quote: m.sentence, kind: "treatment_option", fields: { diagnosis: mentions.for || "", drug: m.drug } })}>Use as a treatment option</Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="mt-2 text-[11px] text-[#64748B]">A mention is not a recommendation: the sentence may say to avoid the medicine or describe something else. Read the page, then choose its role (first-line, alternative, add-on, avoid) yourself.</p>
+        </Card>
+      )}
 
       {state.error && <Notice tone="bad">{state.error}</Notice>}
       {state.items && state.items.length === 0 && <Notice tone="caution" testId="find-empty">Nothing found for “{state.searched}” in {scope === "India" ? "the Indian sources" : "the library"}. Try other words{scope === "India" ? ", or search all countries" : ""}.</Notice>}

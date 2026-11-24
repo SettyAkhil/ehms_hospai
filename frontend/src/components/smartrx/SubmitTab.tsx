@@ -5,6 +5,8 @@ import { PassageViewer, type CitationDraft } from "./FindTab"
 
 const LONG = new Set(["message", "recommendation", "note", "mechanism", "restricted_to"])
 const HINTS: Record<string, string> = {
+  diagnosis: "The condition as the guideline names it, e.g. Uncomplicated falciparum malaria", keywords: "Other ways a doctor may write it, separated by ; (e.g. P. falciparum; malaria)", icd10: "Optional ICD-10 code, e.g. B50",
+  role: "What the guideline says about this medicine for this diagnosis: do not guess, read the page", condition: "Which liver status the guideline says this applies to",
   drug: "Generic (INN) name, e.g. paracetamol", drug_name: "Generic (INN) name", a: "Drug name, or a class code such as NSAID", b: "Drug name, or a class code",
   target: "Drug name, or a class code", parameter: "What the rule tests: eGFR, pregnancy status, serum potassium, classification, duration, route, dosage form",
   threshold: "The value from the guideline, e.g. 30", max_daily_mg: "Milligrams per day", max_single_mg: "Milligrams per dose", max_mg_per_kg_day: "mg per kg per day",
@@ -22,7 +24,13 @@ export default function SubmitTab({ draft, onSubmitted }: { draft: CitationDraft
   const [result, setResult] = useState<{ ok: boolean; id?: number; problems?: string[]; message?: string } | null>(null)
   const [reading, setReading] = useState(false)
 
-  useEffect(() => { if (draft) { setCitation(draft); setCheck(null); setResult(null) } }, [draft])
+  useEffect(() => {
+    if (!draft) return
+    setCitation({ source_id: draft.source_id, source_page: draft.source_page, source_quote: draft.source_quote })
+    if (draft.kind) { setKind(draft.kind); setFields(draft.fields || {}) }
+    setCheck(null)
+    setResult(null)
+  }, [draft])
   const spec = schema.data?.[kind]
   const grouped = useMemo(() => {
     const items = sources.data?.items || []

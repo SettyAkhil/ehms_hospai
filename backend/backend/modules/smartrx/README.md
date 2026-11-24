@@ -199,5 +199,13 @@ Known limits: dose checks apply only to single-ingredient lines with a mass stre
 combination products, liquids (mg/5 ml) and bare numbers ("500") are reported as "not checked", never guessed. Hepatic-impairment
 rules are not implemented: there is no structured liver-function source.
 
+## Treatment options and liver rules (migration 011)
+Two more kinds go through the same submit, cite, two-person-approval workflow. Neither has seed data or a CSV: **a fresh install lists nothing and applies no liver rule until people have cited and approved some**.
+
+- **Treatment option** (diagnosis, optional alternative names and ICD-10, medicine, role: first-line / alternative / add-on / avoid, adults or children, note). Must cite an **Indian** source, like every treatment rule. Doctors see approved options for the diagnosis they type, grouped by role with source and page, labelled "listed in the national guideline, not a prescription". There is no button to add one to a prescription. Matching is by whole words (label, listed alternative names, ICD-10), so "diabetes" alone does not match "Type 2 diabetes mellitus".
+- **Reviewer aid**: in *Find in guidelines*, "Medicines named with this" lists medicines that appear in the same sentence as the diagnosis in Indian text (`GET /api/smartrx/guidelines/drug-mentions`). They are candidates with the exact sentence; a mention is not a recommendation (it may say to avoid the medicine), so the reviewer reads the page and chooses the role. Prescribers cannot call it.
+- **Liver rule** (medicine, condition: any impairment / moderate or severe / severe / raised enzymes, severity, message). Any registered source may support it, like dose limits. The doctor enters **liver status on the sheet** (none, or Child-Pugh A/B/C; liver enzymes above 3x normal). Nothing is inferred from lab data. If a liver rule exists for a prescribed medicine and status was not entered, the check says so in "rules not evaluated" instead of staying silent.
+- Approved rows are stored in `smartrx.treatment_option` / `smartrx.hepatic_rule` and re-applied by every ingest (the tables are emptied and rebuilt only from approvals).
+
 ## Tests
 `python -m pytest tests/test_smartrx_api.py` — pure tests always run; database tests skip unless the knowledge is loaded.

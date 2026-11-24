@@ -288,6 +288,7 @@ def evaluate(cur, kb: KnowledgeBase, ctx: PatientContext, items: list, hospital_
     alerts.extend(checks.interactions(kb, [(i, it["name"], ing) for i, it, _, ing in lines if ing], current))
     alerts.extend(checks.dose_limits(kb, ctx, [l for l in lines if l[3]], state["not_evaluated"]))
     alerts.extend(checks.reproductive(kb, ctx, [l for l in lines if l[3]], rule_covered["pregnancy"], state["not_evaluated"]))
+    alerts.extend(checks.hepatic(kb, ctx, [l for l in lines if l[3]], state["not_evaluated"]))
     alerts.extend(checks.policy_and_formulary(cur, kb, hospital_id, [l for l in lines if l[3]], rule_covered["stewardship"]))
 
     for idx, drug in state["renal_unknown"].items():

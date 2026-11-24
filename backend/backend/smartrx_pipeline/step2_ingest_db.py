@@ -397,6 +397,7 @@ def main():
 
         # ---- rules approved through the web workflow live in smartrx.rule_submission: put them back after the rebuild
         from modules.smartrx import knowledge, review
+        cur.execute("TRUNCATE smartrx.treatment_option, smartrx.hepatic_rule RESTART IDENTITY")   # no CSV: rebuilt only from approvals
         applied, skipped = review.reload_approved(cur, knowledge._load(cur, "ingest"))
         print(f"Web-approved rules re-applied: {applied}" + (f" ({len(skipped)} skipped: {skipped[:3]})" if skipped else ""))
 

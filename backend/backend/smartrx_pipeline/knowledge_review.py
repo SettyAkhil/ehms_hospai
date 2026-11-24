@@ -80,6 +80,8 @@ def submit(cur, kb, sheet_rows, data_dir: Path, apply=False, partial=False):
     class_codes = {c for (c,) in cur.fetchall()}
     existing = {}
     for kind, spec in KINDS.items():
+        if not spec["file"]:
+            continue
         path = data_dir / spec["file"]
         existing[kind] = {row_key(kind, r) for r in read_csv(path)[0] if (r.get("provenance") or ("cited" if kind == "clinical_rule" else "")) in ("cited", "verified")} if path.exists() else set()
     results, accepted = [], []
@@ -88,8 +90,10 @@ def submit(cur, kb, sheet_rows, data_dir: Path, apply=False, partial=False):
         if not any((v or "").strip() for v in r.values()):
             continue
         kind = (r.get("kind") or "").strip()
-        if kind not in KINDS:
-            results.append((line, kind or "?", False, [f"kind must be one of {', '.join(KINDS)}"]))
+        if kind not in KINDS or not KINDS[kind]["file"]:
+            allowed = ", ".join(k for k, v in KINDS.items() if v["file"])
+            note = " (treatment options and hepatic rules are submitted in the app, under Pharmacy > Medication Safety)" if kind in KINDS else ""
+            results.append((line, kind or "?", False, [f"kind must be one of {allowed}{note}"]))
             continue
         problems = validate_row(cur, kb, kind, r, class_codes, existing[kind] | batch_keys[kind])
         results.append((line, kind, not problems, problems))
@@ -113,6 +117,8 @@ def submit(cur, kb, sheet_rows, data_dir: Path, apply=False, partial=False):
 def pending(data_dir: Path):
     out = []
     for kind, spec in KINDS.items():
+        if not spec["file"]:
+            continue
         path = data_dir / spec["file"]
         if not path.exists():
             continue
@@ -133,6 +139,8 @@ def approve(cur, data_dir: Path, row_ids, reviewer, approver, now=None):
     stamp = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
     remaining = set(row_ids)
     for kind, spec in KINDS.items():
+        if not spec["file"]:
+            continue
         path = data_dir / spec["file"]
         if not path.exists():
             continue
@@ -176,7 +184,7 @@ def _connect():
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    t = sub.add_parser("template"); t.add_argument("--kind", choices=list(KINDS), required=True)
+    t = sub.add_parser("template"); t.add_argument("--kind", choices=[k for k, v in KINDS.items() if v["file"]], required=True)
     s = sub.add_parser("submit"); s.add_argument("sheet"); s.add_argument("--apply", action="store_true")
     s.add_argument("--partial", action="store_true", help="write the accepted rows even if others are rejected")
     sub.add_parser("list")

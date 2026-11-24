@@ -28,6 +28,8 @@ class KnowledgeBase:
     dose_limits: dict = field(default_factory=dict)       # moiety -> [limit dicts]
     repro: list = field(default_factory=list)             # {moieties:set,context,severity,...}
     policy: dict = field(default_factory=dict)            # moiety -> global antibiotic policy row
+    treatment_options: list = field(default_factory=list) # approved, cited diagnosis -> medicine listings
+    hepatic_rules: dict = field(default_factory=dict)     # moiety -> [rule]
     loaded_at: float = 0.0
 
     def moiety_for_name(self, text):
@@ -103,9 +105,14 @@ def _load(cur, version, statuses=None) -> KnowledgeBase:
 
 def _attach_jurisdiction(cur, kb):
     """Stamp each knowledge row with the jurisdiction (India/WHO/US/International) of the guideline it cites."""
-    cur.execute("SELECT source_id, jurisdiction FROM smartrx.guideline_source")
-    jur = dict(cur.fetchall())
-    rows = list(kb.rules) + list(kb.cross) + list(kb.interactions) + list(kb.repro) + list(kb.policy.values())
+    cur.execute("SELECT source_id, jurisdiction, source_name FROM smartrx.guideline_source")
+    info = {sid: (j, name) for sid, j, name in cur.fetchall()}
+    jur = {sid: v[0] for sid, v in info.items()}
+    rows = list(kb.rules) + list(kb.cross) + list(kb.interactions) + list(kb.repro) + list(kb.policy.values()) + list(kb.treatment_options)
+    for lst in kb.hepatic_rules.values():
+        rows.extend(lst)
+    for o in kb.treatment_options:
+        o["source_name"] = info.get(o.get("source_id"), (None, None))[1]
     for limits in kb.dose_limits.values():
         rows.extend(limits)
     for d in rows:
@@ -157,6 +164,19 @@ def _load_phase2(cur, kb, statuses):
     for m, tier, restricted_to, needs, message, source, status, prov, sid, spage in cur.fetchall():
         kb.policy[m] = {"tier": tier, "restricted_to": restricted_to, "requires_justification": needs, "message": message,
                         "source": source, "status": status, "provenance": prov, "source_id": sid, "source_page": spage}
+
+    cur.execute("""SELECT id, diagnosis, keywords, icd10, moiety_identifier, role, applies_to, note, source, status, provenance, source_id, source_page, approved_by
+                   FROM smartrx.treatment_option WHERE status = ANY(%s) AND (provenance <> 'unsourced' OR %s) ORDER BY id""", (statuses, ALLOW_UNSOURCED))
+    for (oid, diagnosis, keywords, icd10, moiety, role, applies_to, note, source, status, prov, sid, spage, approver) in cur.fetchall():
+        kb.treatment_options.append({"id": oid, "diagnosis": diagnosis, "keywords": keywords, "icd10": icd10, "moiety": moiety,
+                                     "drug": kb.moiety_label(moiety), "role": role, "applies_to": applies_to, "note": note, "source": source,
+                                     "status": status, "provenance": prov, "source_id": sid, "source_page": spage, "approved_by": approver})
+
+    cur.execute("""SELECT id, moiety_identifier, condition, severity, message, recommendation, source, status, provenance, source_id, source_page
+                   FROM smartrx.hepatic_rule WHERE status = ANY(%s) AND (provenance <> 'unsourced' OR %s) ORDER BY id""", (statuses, ALLOW_UNSOURCED))
+    for (rid, moiety, condition, severity, message, rec, source, status, prov, sid, spage) in cur.fetchall():
+        kb.hepatic_rules.setdefault(moiety, []).append({"id": rid, "condition": condition, "severity": severity, "message": message, "recommendation": rec,
+                                                        "source": source, "status": status, "provenance": prov, "source_id": sid, "source_page": spage})
 
 
 def get_knowledge(cur, include_draft=False) -> KnowledgeBase:

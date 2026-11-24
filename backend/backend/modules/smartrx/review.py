@@ -16,7 +16,7 @@ from . import quotes
 
 SEVERITIES = ("critical", "warning", "info")
 NOT_A_PERSON = re.compile(r"\b(claude|chatgpt|gpt|copilot|assistant|ai|bot|auto|automated|system|script)\b", re.I)
-INDIA_ONLY_KINDS = ("clinical_rule", "antibiotic_policy")      # treatment content: foreign sources never decide it
+INDIA_ONLY_KINDS = ("clinical_rule", "antibiotic_policy", "treatment_option")      # treatment content: foreign sources never decide it
 RULE_CATEGORIES = ("RENAL_CONTRAINDICATION", "RENAL_DOSE_REDUCTION", "LAB_CONTRAINDICATION", "PREGNANCY_CONTRAINDICATION",
                    "HIGH_ALERT_MEDICATION", "ANTIMICROBIAL_STEWARDSHIP")
 ENGINE_PARAMETERS = ("egfr", "pregnancy status", "serum potassium", "classification", "duration", "route", "dosage form")
@@ -33,13 +33,21 @@ KINDS = {
                           "fields": ["drug", "tier", "restricted_to", "requires_justification", "message"]},
     "clinical_rule": {"file": "clinical_rules.csv", "required": ["drug_name", "category", "parameter", "operator", "threshold", "severity", "message"],
                       "fields": ["drug_name", "category", "parameter", "operator", "threshold", "unit", "severity", "is_blocking", "message", "recommendation"]},
+    # the two kinds below exist only in the web workflow (no CSV): every row is a cited, approved submission
+    "treatment_option": {"file": None, "required": ["diagnosis", "drug", "role"],
+                         "fields": ["diagnosis", "keywords", "icd10", "drug", "role", "applies_to", "note"]},
+    "hepatic_rule": {"file": None, "required": ["drug", "condition", "severity", "message"],
+                     "fields": ["drug", "condition", "severity", "message", "recommendation"]},
 }
 ENUMS = {"population": ("adult", "child"), "severity": SEVERITIES, "context": ("pregnancy", "lactation"),
          "tier": ("access", "watch", "reserve", "unrestricted"), "a_kind": ("substance", "class"), "b_kind": ("substance", "class"),
-         "target_kind": ("substance", "class"), "operator": ("<", "<=", ">", ">=", "==", "!=", "IN"), "category": RULE_CATEGORIES}
+         "target_kind": ("substance", "class"), "operator": ("<", "<=", ">", ">=", "==", "!=", "IN"), "category": RULE_CATEGORIES,
+         "role": ("first_line", "alternative", "adjunct", "avoid"), "applies_to": ("any", "adult", "child"),
+         "condition": ("any_impairment", "moderate_or_severe", "severe", "raised_enzymes")}
 NUMERIC = ("max_single_mg", "max_daily_mg", "max_mg_per_kg_day", "max_doses_per_week")
 LIVE_TABLE = {"dose_limit": "dose_limit", "interaction": "drug_interaction", "reproductive_risk": "reproductive_risk",
-              "antibiotic_policy": "antibiotic_policy", "clinical_rule": "clinical_rules"}
+              "antibiotic_policy": "antibiotic_policy", "clinical_rule": "clinical_rules",
+              "treatment_option": "treatment_option", "hepatic_rule": "hepatic_rule"}
 
 
 class ReviewError(ValueError):
@@ -80,6 +88,10 @@ def row_key(kind, r):
         return (g("target_kind"), g("target"), g("context"))
     if kind == "antibiotic_policy":
         return (g("drug"),)
+    if kind == "treatment_option":
+        return (g("diagnosis"), g("drug"), g("role"))
+    if kind == "hepatic_rule":
+        return (g("drug"), g("condition"))
     return (g("drug_name"), g("category"), g("parameter"), g("operator"), g("threshold"))
 
 
@@ -109,7 +121,10 @@ def validate_row(cur, kb, kind, r, class_codes, existing_keys, check_person=True
         problems.append(f"parameter '{g('parameter')}' is not evaluated by the engine (supported: {', '.join(ENGINE_PARAMETERS)})")
     if kind == "interaction" and (g("a_kind"), g("a").lower()) == (g("b_kind"), g("b").lower()):
         problems.append("an interaction needs two different subjects")
+    if kind == "treatment_option" and len(g("diagnosis")) < 3:
+        problems.append("diagnosis must be at least 3 characters")
     subjects = {"dose_limit": [("substance", "drug")], "antibiotic_policy": [("substance", "drug")], "clinical_rule": [("substance", "drug_name")],
+                "treatment_option": [("substance", "drug")], "hepatic_rule": [("substance", "drug")],
                 "reproductive_risk": [(g("target_kind"), "target")], "interaction": [(g("a_kind"), "a"), (g("b_kind"), "b")]}[kind]
     for sk, field in subjects:
         if g(field) and sk in ("substance", "class") and not resolve_subject(cur, kb, sk, g(field), class_codes):
@@ -146,6 +161,10 @@ def resolved_key(kb, kind, f):
         return [g("target_kind"), _resolve(kb, g("target_kind"), g("target")), g("context")]
     if kind == "antibiotic_policy":
         return [_resolve(kb, "substance", g("drug"))]
+    if kind == "treatment_option":
+        return [_resolve(kb, "substance", g("drug")), re.sub(r"\s+", " ", g("diagnosis").lower()), g("role")]
+    if kind == "hepatic_rule":
+        return [_resolve(kb, "substance", g("drug")), g("condition")]
     return [_resolve(kb, "substance", g("drug_name")), g("category"), g("parameter").lower(), g("operator"), g("threshold")]
 
 
@@ -165,6 +184,12 @@ def _live_keys(cur, kind):
     elif kind == "antibiotic_policy":
         cur.execute(f"SELECT moiety_identifier FROM smartrx.antibiotic_policy WHERE hospital_id IS NULL AND {sourced}")
         keys = {json.dumps([a]) for (a,) in cur.fetchall()}
+    elif kind == "treatment_option":
+        cur.execute(f"SELECT moiety_identifier, lower(regexp_replace(diagnosis, '\\s+', ' ', 'g')), role FROM smartrx.treatment_option WHERE {sourced}")
+        keys = {json.dumps(list(row)) for row in cur.fetchall()}
+    elif kind == "hepatic_rule":
+        cur.execute(f"SELECT moiety_identifier, condition FROM smartrx.hepatic_rule WHERE {sourced}")
+        keys = {json.dumps(list(row)) for row in cur.fetchall()}
     elif kind == "clinical_rule":
         cur.execute("""SELECT m.moiety_identifier, r.category, lower(r.parameter), r.operator, r.threshold
                        FROM smartrx.clinical_rules r JOIN smartrx.rule_moiety m ON m.rule_id = r.id
@@ -256,6 +281,13 @@ def apply_submission(cur, kb, sub, approved_by, approved_at=None):
     elif kind == "antibiotic_policy":
         row = {"hospital_id": None, "moiety_identifier": _resolve(kb, "substance", g("drug")), "tier": g("tier"), "restricted_to": g("restricted_to") or None,
                "requires_justification": g("requires_justification").lower() != "false", "message": g("message") or None, "source": source}
+    elif kind == "treatment_option":
+        row = {"diagnosis": g("diagnosis"), "keywords": g("keywords") or None, "icd10": g("icd10") or None,
+               "moiety_identifier": _resolve(kb, "substance", g("drug")), "role": g("role"), "applies_to": g("applies_to") or "any",
+               "note": g("note") or None, "source": source}
+    elif kind == "hepatic_rule":
+        row = {"moiety_identifier": _resolve(kb, "substance", g("drug")), "condition": g("condition"), "severity": g("severity"),
+               "message": g("message"), "recommendation": g("recommendation") or None, "source": source}
     else:
         row = {"drug_name": g("drug_name"), "category": g("category"), "parameter": g("parameter"), "operator": g("operator"), "threshold": g("threshold"),
                "unit": g("unit") or None, "severity": g("severity"), "is_blocking": False, "message": g("message"), "recommendation": g("recommendation") or None,

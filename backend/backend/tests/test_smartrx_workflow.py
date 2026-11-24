@@ -38,7 +38,7 @@ def env(db, library):
     def wipe():
         cur.execute("SELECT id FROM smartrx.rule_submission WHERE submitted_by_id LIKE 'wf-%' OR approved_by_id LIKE 'wf-%'")
         ids = [r[0] for r in cur.fetchall()]
-        for table in ("dose_limit", "drug_interaction", "reproductive_risk", "antibiotic_policy", "clinical_rules"):
+        for table in ("dose_limit", "drug_interaction", "reproductive_risk", "antibiotic_policy", "clinical_rules", "treatment_option", "hepatic_rule"):
             if ids:
                 cur.execute(f"DELETE FROM smartrx.{table} WHERE submission_id = ANY(%s)", (ids,))
         cur.execute("DELETE FROM smartrx.rule_submission WHERE submitted_by_id LIKE 'wf-%' OR approved_by_id LIKE 'wf-%'")
