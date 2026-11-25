@@ -9,6 +9,7 @@ from datetime import datetime
 from io import BytesIO
 
 from shared.session_auth import (
+    require_any_permission,
     require_permissions,
     require_session,
 )
@@ -73,7 +74,7 @@ def op_doctors_eligible():
 
 
 @op_bp.post("/api/op/visits")
-@require_permissions("op.schedules.write")
+@require_any_permission("op.schedules.write", "patients.registration.write", "patients.appointments.write")
 def op_visit_create():
     payload = request.get_json(force=True) or {}
     try:
@@ -131,7 +132,7 @@ def op_visit_symptoms_update(appointment_id):
 
 
 @op_bp.post("/api/op/visits/<int:appointment_id>/assign")
-@require_permissions("op.schedules.write")
+@require_any_permission("op.schedules.write", "patients.registration.write", "patients.appointments.write")
 def op_visit_assign_doctor(appointment_id):
     payload = request.get_json(force=True) or {}
     doctor_name = payload.get("doctor_name")
@@ -142,6 +143,9 @@ def op_visit_assign_doctor(appointment_id):
         doctor_name,
         hospital_id=current_hospital_id(),
         actor=g.current_user.get("username"),
+        consultation_fee=payload.get("consultation_fee"),
+        registration_fee=payload.get("registration_fee"),
+        department=payload.get("department"),
     )
     if res == "not_found":
         return jsonify({"error": "OP visit not found"}), 404

@@ -296,7 +296,7 @@ function hmsApiMockMiddleware() {
       // /api/auth/login here while the gateway was up meant no session cookie
       // was ever issued, so every authenticated call (prescription reading,
       // OCR) failed with 401 -- the real backend handles it whenever it can.
-      const realPort = pathname.startsWith("/api/hr/") || pathname === "/api/hr" || pathname.startsWith("/api/v1/") || pathname.startsWith("/iclock") ? 8011 : 8010
+      const realPort = pathname.startsWith("/api/hr/") || pathname === "/api/hr" || pathname.startsWith("/api/v1/") || pathname.startsWith("/iclock") ? 8011 : Number(process.env.HMS_API_PORT || 8010)
       if (await portUp(realPort)) return next()
 
       // SSE EventSource streams must return text/event-stream to avoid browser aborts
@@ -568,7 +568,7 @@ const proxy = {
     },
   },
   "/hms-api": {
-    target: "http://localhost:8010",
+    target: `http://localhost:${process.env.HMS_API_PORT || 8010}`,
     changeOrigin: true,
     rewrite: (path: string) => path.replace(/^\/hms-api/, ""),
     configure: (proxy: any) => {
@@ -582,7 +582,7 @@ const proxy = {
     },
   },
   "/vllm-api": {
-    target: "http://localhost:8700",
+    target: process.env.VLLM_PROXY_TARGET || "http://localhost:8700",
     changeOrigin: true,
     rewrite: (path: string) => path.replace(/^\/vllm-api/, ""),
   },

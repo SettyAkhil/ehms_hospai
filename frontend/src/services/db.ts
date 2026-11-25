@@ -40,6 +40,9 @@ export interface DBPatient {
 export interface DBOPEncounter {
   id: string // Primary Key: e.g. ENC-101
 
+  /** The server's appointment row for this visit (set when the visit was registered on the server). */
+  dbAppointmentId?: string | number
+
   umr: string // Foreign Key to DBPatient
 
   date?: string // Immutable calendar date of visit: YYYY-MM-DD
@@ -1009,6 +1012,8 @@ class HospitalDatabase {
 
       aiDoctor: "",
 
+      ...(serverVisit?.appointment_id != null ? { dbAppointmentId: serverVisit.appointment_id } : {}),
+
       aiConfidence: 0,
 
       doctorGenderPref: data.sex === "Female" ? "Female" : "Male",
@@ -1194,7 +1199,7 @@ class HospitalDatabase {
   public createRevisitEncounter(
     umr: string,
     data: { dept?: string ;chiefComplaint?: string } | undefined,
-    serverVisit: { encounter_id?: string | number ;op_number?: string | number },
+    serverVisit: { encounter_id?: string | number ;appointment_id?: string | number ;op_number?: string | number },
   ): DBOPEncounter {
     const patient = this.getPatientByUmr(umr)
 
@@ -1263,6 +1268,8 @@ class HospitalDatabase {
       aiSpecialty: "",
 
       aiDoctor: "",
+
+      ...(serverVisit?.appointment_id != null ? { dbAppointmentId: serverVisit.appointment_id } : {}),
 
       aiConfidence: 0,
 

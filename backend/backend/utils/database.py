@@ -5437,7 +5437,7 @@ def add_op_vitals(appointment_id, data, hospital_id=None, actor=None):
         return vital_id
 
 
-def assign_op_doctor(appointment_id, doctor_name, hospital_id=None, actor=None):
+def assign_op_doctor(appointment_id, doctor_name, hospital_id=None, actor=None, consultation_fee=None, registration_fee=None, department=None):
     scoped_hospital_id = hospital_id or resolve_hospital_id()
     from services.doctor_availability_service import is_doctor_eligible_for_assignment
 
@@ -5448,7 +5448,11 @@ def assign_op_doctor(appointment_id, doctor_name, hospital_id=None, actor=None):
         if not appointment:
             return "not_found"
 
-        target_dept = appointment.get("department") or "General Medicine"
+        # The booking chooses the department (a visit registered at the front desk is still "Awaiting Triage").
+        requested_dept = str(department or "").strip()
+        target_dept = requested_dept or appointment.get("department") or "General Medicine"
+        if target_dept == "Awaiting Triage":
+            target_dept = "General Medicine"
         is_ok, reason, doc_details = is_doctor_eligible_for_assignment(
             doctor_name, department=target_dept, hospital_id=scoped_hospital_id
         )
@@ -5472,6 +5476,49 @@ def assign_op_doctor(appointment_id, doctor_name, hospital_id=None, actor=None):
             f"Patient assigned to Dr. {final_doctor_name} ({final_dept})",
             actor=actor, hospital_id=scoped_hospital_id
         )
+
+        # Booking a doctor is what makes the visit billable: raise the consultation invoice (unpaid) so every billing
+        # desk sees the patient. Idempotent: a visit that already has an invoice (re-assignment, retry) gets no second one.
+        try:
+            consult = max(0.0, min(float(consultation_fee or 0), 1_000_000.0))
+            registration = max(0.0, min(float(registration_fee or 0), 1_000_000.0))
+        except (TypeError, ValueError):
+            consult = registration = 0.0
+        total = consult + registration
+        if total > 0:
+            cursor.execute(
+                "SELECT id FROM invoices WHERE appointment_id = ? AND hospital_id = ? AND UPPER(module) = 'OP' AND deleted_at IS NULL LIMIT 1",
+                (appointment_id, scoped_hospital_id),
+            )
+            if not cursor.fetchone():
+                cursor.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM invoices")
+                invoice_no = f"INV-OP-{cursor.fetchone()[0]:05d}"
+                cursor.execute(
+                    """
+                    INSERT INTO invoices (
+                        invoice_no, patient_id, module, doctor_name, subtotal, tax, discount,
+                        total_amount, paid_amount, due_amount, payment_status, created_by,
+                        hospital_id, appointment_id, encounter_id
+                    ) VALUES (?, ?, 'OP', ?, ?, 0, 0, ?, 0, ?, 'due', ?, ?, ?, ?)
+                    RETURNING id
+                    """,
+                    (invoice_no, appointment.get("patient_id"), final_doctor_name, total, total, total, actor,
+                     scoped_hospital_id, appointment_id, appointment.get("encounter_id")),
+                )
+                inv_id = cursor.fetchone()[0]
+                lines = []
+                if registration > 0:
+                    lines.append(("Patient Registration Fee", "Registration", "99201", registration))
+                if consult > 0:
+                    lines.append((f"Physician Consultation Fee (Dr. {final_doctor_name})", "Consultation", "99205", consult))
+                for description, category, cpt, amount in lines:
+                    cursor.execute(
+                        """
+                        INSERT INTO invoice_items (invoice_id, description, category, cpt_code, quantity, unit_price, total, insurance_covered, patient_payable)
+                        VALUES (?, ?, ?, ?, 1, ?, ?, 0, ?)
+                        """,
+                        (inv_id, description, category, cpt, amount, amount, amount),
+                    )
 
         conn.commit()
         return "ok"

@@ -52,6 +52,22 @@ def require_permissions(*required_permissions):
     return decorator
 
 
+def require_any_permission(*accepted_permissions):
+    """Allow the call when the account holds at least one of the listed permissions (require_permissions needs all)."""
+    def decorator(view):
+        @wraps(view)
+        @require_session
+        def wrapper(*args, **kwargs):
+            user_permissions = resolve_user_permissions(g.current_user)
+            if not any(permission in user_permissions for permission in accepted_permissions):
+                return jsonify({"error": "Forbidden", "required_permissions_any_of": list(accepted_permissions)}), 403
+            return view(*args, **kwargs)
+
+        return wrapper
+
+    return decorator
+
+
 def require_admin_route_auth(view):
     @wraps(view)
     def wrapper(*args, **kwargs):
