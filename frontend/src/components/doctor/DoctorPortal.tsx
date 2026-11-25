@@ -669,6 +669,79 @@ export default function DoctorPortal({
    * upload handler calls this in the same tick it switches modes and would
    * otherwise race its own state update.
    */
+const SHORT_FORM_MEDICINES: Record<string, string> = {
+  para: "Paracetamol",
+  pcm: "Paracetamol",
+  dolo: "Paracetamol (Dolo)",
+  cet: "Cetirizine",
+  cetz: "Cetirizine",
+  az: "Azithromycin",
+  azi: "Azithromycin",
+  azithro: "Azithromycin",
+  amox: "Amoxicillin",
+  amoxy: "Amoxicillin",
+  aug: "Amoxicillin + Clavulanate",
+  pant: "Pantoprazole",
+  panto: "Pantoprazole",
+  ome: "Omeprazole",
+  omep: "Omeprazole",
+  ibu: "Ibuprofen",
+  diclo: "Diclofenac",
+  met: "Metformin",
+  ator: "Atorvastatin",
+  atorva: "Atorvastatin",
+  mont: "Montelukast",
+  levo: "Levocetirizine",
+  cip: "Ciprofloxacin",
+  cipro: "Ciprofloxacin",
+}
+
+function rescueShortFormMedications(
+  rawText: string,
+  existingMeds: PrescriptionSplit["medications"],
+  existingLabs: PrescriptionSplit["labTests"],
+): PrescriptionSplit["medications"] {
+  if (!rawText.trim()) return existingMeds
+  const medNames = new Set(existingMeds.map((m) => m.name.trim().toLowerCase()))
+  const labNames = new Set(existingLabs.map((t) => t.name.trim().toLowerCase()))
+  const invMeds = PharmacyDatabase.getMedicines()
+  const invBatches = PharmacyDatabase.getBatches()
+  const rescued = [...existingMeds]
+
+  for (const rawLine of rawText.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line || line.length < 2) continue
+    const lower = line.toLowerCase()
+    if (labNames.has(lower) || medNames.has(lower)) continue
+    if ([...medNames].some((n) => n.includes(lower) || lower.includes(n))) continue
+    if ([...labNames].some((n) => n.includes(lower) || lower.includes(n))) continue
+
+    const firstToken = lower.split(/\s+/)[0].replace(/[^a-z0-9]/g, "")
+    const expanded = SHORT_FORM_MEDICINES[firstToken]
+    const match = findMatchingMedicine({ medicineName: expanded || line }, invMeds, invBatches)
+    const resolvedName =
+      match.matchedMedicine?.medicineName ||
+      match.matchedMedicine?.brandName ||
+      expanded
+    if (!resolvedName) continue
+
+    const key = resolvedName.toLowerCase()
+    if (medNames.has(key)) continue
+    medNames.add(key)
+    rescued.push({
+      name: resolvedName,
+      strength: match.prescribedStrength || match.matchedMedicine?.strength || "",
+      dosage: "1 Tab",
+      frequency: "OD",
+      duration: "5 days",
+      route: "Oral",
+      instructions: "",
+      quantity: 5,
+    })
+  }
+  return rescued
+}
+
   const runSplitOn = async (
     options: {
       source?: SheetMode
@@ -710,6 +783,16 @@ export default function DoctorPortal({
           "Write, type or upload the prescription sheet before digitising it.",
         )
         return null
+      }
+
+      const sourceText = result.ocrText || sheetText
+      const mergedMedications = rescueShortFormMedications(
+        sourceText,
+        result.medications,
+        result.labTests,
+      )
+      if (mergedMedications.length !== result.medications.length) {
+        result = { ...result, medications: mergedMedications }
       }
 
       setSplit(result)

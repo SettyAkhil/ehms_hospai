@@ -118,7 +118,15 @@ export function dispatchConsultation(
   doctor: DoctorAccount,
   targets: DispatchTargets = {},
 ): DispatchResult {
-  const encounter = db.getEncounterById(record.encounterId)
+  const encounter =
+    db.getEncounterById(record.encounterId) ||
+    db
+      .getEncounters()
+      .find(
+        (e) =>
+          (record.umr && e.umr === record.umr) ||
+          (record.opNumber && e.opNumber === record.opNumber),
+      )
   if (!encounter) {
     return {
       labTotal: 0,
