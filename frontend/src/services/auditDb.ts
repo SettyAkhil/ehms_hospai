@@ -14,6 +14,15 @@ export interface AuditLog {
   logoutTime?: string
   duration?: string
   sessionId?: string
+  entityKey?: string
+  ipAddress?: string
+  actorRole?: string
+  actorName?: string
+  httpMethod?: string
+  endpoint?: string
+  userAgent?: string
+  requestId?: string
+  details?: Record<string, unknown> | null
 }
 
 let _cachedDetectDevice: string | null = null
@@ -322,7 +331,7 @@ export class AuditDatabase {
           device: device || currentDetected,
           loginTime: formatTimeOnly(loginTimeIso),
           logoutTime: logoutTimeState === "Active" ? "—" : logoutTimeState,
-          duration: calculatedDuration || "15m 00s",
+          duration: calculatedDuration || "—",
         }
       }
 
@@ -462,8 +471,30 @@ export class AuditDatabase {
       device: device || detectDevice(),
       loginTime: nowIso,
       logoutTime: isLoginRelated ? (status === "Success" ? "Active" : "—") : "—",
-      duration: isLoginRelated ? (status === "Success" ? "0s" : "—") : "5m 00s",
+      duration: isLoginRelated ? (status === "Success" ? "0s" : "—") : "—",
     }
+
+    // Persist to backend PostgreSQL audit trail asynchronously
+    try {
+      if (typeof window !== "undefined" && /(?:^|;\s*)csrf_token=/.test(document.cookie)) {
+        import("../lib/api")
+          .then(({ apiFetch }) =>
+            apiFetch("/api/audit/logs", {
+              method: "POST",
+              body: JSON.stringify({
+                action,
+                module,
+                description,
+                status,
+                userId: finalUserId,
+                username: finalUsername,
+                device: entry.device,
+              }),
+            }),
+          )
+          .catch(() => {})
+      }
+    } catch {}
 
     try {
       logs.unshift(entry)

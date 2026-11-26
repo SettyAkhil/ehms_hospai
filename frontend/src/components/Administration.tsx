@@ -677,48 +677,202 @@ export default function Administration({
     }
   }
 
-  const AUDIT_PAGE_SIZE = 50
+  const AUDIT_PAGE_SIZE = 100
+
+  function parseUserAgentShort(ua?: string): string {
+    if (!ua) return ""
+    const browser = /Edg\//i.test(ua)
+      ? "Edge"
+      : /Chrome\//i.test(ua)
+        ? "Chrome"
+        : /Firefox\//i.test(ua)
+          ? "Firefox"
+          : /Safari\//i.test(ua)
+            ? "Safari"
+            : /python-requests/i.test(ua)
+              ? "API Client"
+              : "Browser"
+    const os = /Windows/i.test(ua)
+      ? "Windows"
+      : /Android/i.test(ua)
+        ? "Android"
+        : /iPhone|iPad/i.test(ua)
+          ? "iOS"
+          : /Mac OS/i.test(ua)
+            ? "macOS"
+            : /Linux/i.test(ua)
+              ? "Linux"
+              : ""
+    return os ? `${os} (${browser})` : browser
+  }
 
   function mapAuditRow(row: any): AuditLog {
-    let description = row.action
-    if (row.entity_key) description += ` ${row.module_name} #${row.entity_key}`
-    else description += ` ${row.module_name}`
+    let details: Record<string, unknown> | null = null
     if (row.payload) {
       try {
         const parsed = JSON.parse(row.payload)
-        description += ` -- ${JSON.stringify(parsed)}`
+        if (parsed && typeof parsed === "object") details = parsed
       } catch {
-        // payload wasn't JSON -- leave description as-is
+        details = { raw: String(row.payload) }
       }
     }
+
+    const entityKey = row.entity_key ? String(row.entity_key) : undefined
+    const d = details || {}
+    const domainParts: string[] = []
+    if (typeof d.description === "string" && d.description.trim()) {
+      domainParts.push(d.description.trim())
+    } else {
+      const skip = new Set(["actor_role", "actor_name", "http_method", "endpoint", "user_agent", "request_id", "status", "device", "userId", "username"])
+      for (const [k, v] of Object.entries(d)) {
+        if (skip.has(k) || v === null || v === undefined || v === "") continue
+        const formattedVal = typeof v === "object" ? JSON.stringify(v) : String(v)
+        domainParts.push(`${k.replace(/_/g, " ")}: ${formattedVal}`)
+      }
+    }
+
+    const baseAction = `${row.action}${entityKey ? ` ${row.module_name} #${entityKey}` : ` ${row.module_name}`}`
+    const description = domainParts.length > 0 ? `${baseAction} — ${domainParts.join(" · ")}` : baseAction
+
+    const rawStatus = String(d.status || "").toLowerCase()
+    const actionL = String(row.action || "").toLowerCase()
+    const status: "Success" | "Failed" =
+      rawStatus === "failed" || actionL.includes("fail") || actionL.includes("denied") || actionL.includes("reject")
+        ? "Failed"
+        : "Success"
+
+    const ts = row.created_at || new Date().toISOString()
+    const isLogin = actionL.includes("login") || String(row.module_name || "").toLowerCase() === "auth"
+
     return {
       id: String(row.id),
       userId: row.actor_username || "",
-      username: row.actor_username || "system",
+      username: row.actor_username || String(d.username || "") || "system",
       action: row.action,
       module: row.module_name,
       description,
-      timestamp: row.created_at,
-      status: "Success",
+      timestamp: ts,
+      status,
+      entityKey,
+      ipAddress: row.ip_address || undefined,
+      actorRole: typeof d.actor_role === "string" ? d.actor_role : undefined,
+      actorName: typeof d.actor_name === "string" ? d.actor_name : undefined,
+      httpMethod: typeof d.http_method === "string" ? d.http_method : undefined,
+      endpoint: typeof d.endpoint === "string" ? d.endpoint : undefined,
+      userAgent: typeof d.user_agent === "string" ? d.user_agent : undefined,
+      requestId: typeof d.request_id === "string" ? d.request_id : undefined,
+      device: (typeof d.device === "string" && d.device) || parseUserAgentShort(typeof d.user_agent === "string" ? d.user_agent : undefined) || undefined,
+      loginTime: isLogin ? new Date(ts).toLocaleTimeString() : undefined,
+      logoutTime: isLogin ? (status === "Success" ? "Recorded" : "—") : "—",
+      duration: "—",
+      details,
+    }
+  }
+
+  const buildAuditQuery = (limit: number, offset: number) => {
+    const params = new URLSearchParams({ limit: String(limit), offset: String(offset) })
+    if (auditSearch.trim()) params.set("search", auditSearch.trim())
+    if (auditActionFilter !== "all") params.set("action", auditActionFilter)
+    if (auditUserFilter !== "all") params.set("actor", auditUserFilter)
+    if (auditDateFilter === "today") {
+      const today = new Date().toISOString().slice(0, 10)
+      params.set("from", today)
+      params.set("to", today)
+    } else if (auditDateFilter === "7days") {
+      const d = new Date()
+      d.setDate(d.getDate() - 7)
+      params.set("from", d.toISOString().slice(0, 10))
+      params.set("to", new Date().toISOString().slice(0, 10))
+    }
+    return params.toString()
+  }
+
+  const fetchAuditLogsFromServer = async (reset = true) => {
+    setAuditLoadingMore(true)
+    try {
+      const offset = reset ? 0 : auditLogs.length
+      const res = await apiFetch<{ logs: any[]; total: number }>(
+        `/api/audit/logs?${buildAuditQuery(AUDIT_PAGE_SIZE, offset)}`,
+      )
+      const mapped = (res.logs || []).map(mapAuditRow)
+      setAuditLogs((prev) => (reset ? mapped : [...prev, ...mapped]))
+      setAuditTotal(res.total || mapped.length)
+    } catch {
+      if (reset) {
+        setAuditLogs(AuditDatabase.getLogs())
+      }
+    } finally {
+      setAuditLoadingMore(false)
     }
   }
 
   useEffect(() => {
-    setAuditLogs(AuditDatabase.getLogs())
-  }, [activeTab])
+    if (activeTab === "audit" || activeTab === "overview") {
+      void fetchAuditLogsFromServer(true)
+    }
+  }, [activeTab, auditActionFilter, auditUserFilter, auditDateFilter])
 
   const loadMoreAuditLogs = async () => {
-    setAuditLoadingMore(true)
+    await fetchAuditLogsFromServer(false)
+  }
+
+  const handleExportAuditCsv = async () => {
     try {
-      const res = await apiFetch<{ logs: any[] ;total: number }>(
-        `/api/audit/logs?limit=${AUDIT_PAGE_SIZE}&offset=${auditLogs.length}`,
-      )
-      setAuditLogs((prev) => [...prev, ...(res.logs || []).map(mapAuditRow)])
-      setAuditTotal(res.total || 0)
-    } catch {
-      // Leave the already-loaded page in place on failure.
-    } finally {
-      setAuditLoadingMore(false)
+      const res = await apiFetch<{ logs: any[] }>(`/api/audit/logs?${buildAuditQuery(2000, 0)}`)
+      const rows = (res.logs || []).map(mapAuditRow)
+      const headers = [
+        "ID",
+        "Timestamp",
+        "Username",
+        "Actor Name",
+        "Role",
+        "Action",
+        "Module",
+        "Entity Key",
+        "Status",
+        "IP Address",
+        "HTTP Method",
+        "Endpoint",
+        "Device",
+        "Request ID",
+        "Description",
+        "Full Payload JSON",
+      ]
+      const lines = [
+        headers.map(csvEscapeCell).join(","),
+        ...rows.map((r) =>
+          [
+            r.id,
+            r.timestamp,
+            r.username,
+            r.actorName || "",
+            r.actorRole || "",
+            r.action,
+            r.module,
+            r.entityKey || "",
+            r.status,
+            r.ipAddress || "",
+            r.httpMethod || "",
+            r.endpoint || "",
+            r.device || "",
+            r.requestId || "",
+            r.description,
+            r.details ? JSON.stringify(r.details) : "",
+          ]
+            .map(csvEscapeCell)
+            .join(","),
+        ),
+      ]
+      const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement("a")
+      a.href = url
+      a.download = `audit-logs-${new Date().toISOString().slice(0, 10)}.csv`
+      a.click()
+      URL.revokeObjectURL(url)
+      toast.success(`Exported ${rows.length} detailed audit log records to CSV.`)
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to export audit logs.")
     }
   }
 
@@ -3879,8 +4033,17 @@ export default function Administration({
 
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => alert("Audit log report exported to CSV.")}
-                  className="bg-white hover:bg-gray-50 text-[#334155] text-[12.5px] font-semibold px-3 py-1.5 border border-[#CBD5E1] transition-colors shadow-sm cursor-pointer"
+                  type="button"
+                  onClick={() => void fetchAuditLogsFromServer(true)}
+                  disabled={auditLoadingMore}
+                  className="bg-white hover:bg-gray-50 text-[#1B4FD8] text-[12.5px] font-semibold px-3 py-1.5 border border-[#CBD5E1] transition-colors shadow-sm cursor-pointer"
+                >
+                  {auditLoadingMore ? "Refreshing…" : "↻ Refresh"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleExportAuditCsv()}
+                  className="bg-[#1B4FD8] hover:bg-[#1740B4] text-white text-[12.5px] font-semibold px-3 py-1.5 transition-colors shadow-sm cursor-pointer"
                 >
                   Export Audit CSV
                 </button>
@@ -3892,97 +4055,79 @@ export default function Administration({
                 <thead>
                   <tr className="bg-[#F1F5F9] border-b border-[#DDE2EC] text-[11.5px] text-[#475569] uppercase font-mono tracking-wider whitespace-nowrap">
                     <th className="px-4 py-3">Timestamp</th>
-                    <th className="px-4 py-3">User</th>
+                    <th className="px-4 py-3">User &amp; Role</th>
                     <th className="px-4 py-3">Action Event</th>
-                    <th className="px-4 py-3">Module</th>
-                    <th className="px-4 py-3">Description</th>
-                    <th className="px-4 py-3">Device</th>
-                    <th className="px-4 py-3">Login Time</th>
-                    <th className="px-4 py-3">Logout Time</th>
-                    <th className="px-4 py-3">Duration</th>
+                    <th className="px-4 py-3">Module / Entity</th>
+                    <th className="px-4 py-3">Detailed Description</th>
+                    <th className="px-4 py-3">IP &amp; Device</th>
+                    <th className="px-4 py-3">Endpoint</th>
                     <th className="px-4 py-3 text-right">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#F1F5F9] text-[13px] text-[#334155]">
                   {filteredAuditLogs.length === 0 ? (
                     <tr>
-                      <td colSpan={10} className="px-4 py-12 text-center text-[#64748B]">
+                      <td colSpan={8} className="px-4 py-12 text-center text-[#64748B]">
                         No audit log records match the selected search criteria.
                       </td>
                     </tr>
                   ) : (
-                    filteredAuditLogs.map((log) => {
-                      const isLoginSession =
-                        log.action.toLowerCase().includes("login") || log.module === "Authentication"
+                    filteredAuditLogs.map((log) => (
+                      <tr
+                        key={log.id}
+                        onClick={() => setSelectedAuditLog(log)}
+                        className="hover:bg-[#F8FAFC] cursor-pointer transition-colors text-[12.5px]"
+                      >
+                        <td className="px-4 py-3 font-mono text-[11.5px] text-[#64748B] whitespace-nowrap">
+                          {new Date(log.timestamp).toLocaleString()}
+                        </td>
 
-                      return (
-                        <tr 
-                          key={log.id} 
-                          onClick={() => setSelectedAuditLog(log)}
-                          className="hover:bg-[#F8FAFC] cursor-pointer transition-colors text-[12.5px]"
-                        >
-                          <td className="px-4 py-3 font-mono text-[11.5px] text-[#64748B] whitespace-nowrap">
-                            {new Date(log.timestamp).toLocaleString()}
-                          </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <div className="font-bold text-[#0F172A]">{log.username}</div>
+                          {log.actorRole && (
+                            <div className="text-[10.5px] text-[#64748B]">{log.actorRole}</div>
+                          )}
+                        </td>
 
-                          <td className="px-4 py-3 font-bold text-[#0F172A] whitespace-nowrap">
-                            {log.username}
-                          </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <span className="text-[11.5px] bg-blue-50 text-[#1B4FD8] px-2 py-0.5 border border-blue-200 font-semibold">
+                            {log.action}
+                          </span>
+                        </td>
 
-                          <td className="px-4 py-3 whitespace-nowrap">
-                            <span className="text-[11.5px] bg-blue-50 text-[#1B4FD8] px-2 py-0.5 border border-blue-200 font-semibold">
-                              {log.action}
-                            </span>
-                          </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <div className="text-[#334155] font-semibold">{log.module}</div>
+                          {log.entityKey && (
+                            <div className="font-mono text-[10.5px] text-[#64748B]">#{log.entityKey}</div>
+                          )}
+                        </td>
 
-                          <td className="px-4 py-3 text-[#64748B] font-medium whitespace-nowrap">
-                            {log.module}
-                          </td>
+                        <td className="px-4 py-3 text-[#334155] max-w-md truncate" title={log.description}>
+                          {log.description}
+                        </td>
 
-                          <td className="px-4 py-3 text-[#334155] max-w-xs truncate">
-                            {log.description}
-                          </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <div className="font-mono text-[11.5px] text-[#0F172A]">{log.ipAddress || "—"}</div>
+                          <div className="text-[10.5px] text-[#64748B]">{log.device || "—"}</div>
+                        </td>
 
-                          <td className="px-4 py-3 font-medium text-[#0F172A] whitespace-nowrap">
-                            {log.device || detectDevice()}
-                          </td>
+                        <td className="px-4 py-3 font-mono text-[11px] text-[#64748B] whitespace-nowrap">
+                          {log.httpMethod && log.endpoint ? `${log.httpMethod} ${log.endpoint}` : "—"}
+                        </td>
 
-                          <td className="px-4 py-3 font-mono text-[12px] text-[#334155] whitespace-nowrap">
-                            {log.loginTime || "—"}
-                          </td>
-
-                          <td className="px-4 py-3 font-mono text-[12px] whitespace-nowrap">
-                            {log.logoutTime === "Active" ? (
-                              <span className="text-emerald-700 bg-emerald-50 px-2 py-0.5 border border-emerald-200 font-bold rounded">
-                                Active
-                              </span>
-                            ) : log.logoutTime === "Session Expired" ? (
-                              <span className="text-amber-800 bg-amber-50 px-2 py-0.5 border border-amber-200 font-semibold rounded">
-                                Session Expired
-                              </span>
-                            ) : (
-                              log.logoutTime || "—"
-                            )}
-                          </td>
-
-                          <td className="px-4 py-3 font-mono font-bold text-[#1B4FD8] whitespace-nowrap">
-                            {log.duration || "—"}
-                          </td>
-
-                          <td className="px-4 py-3 text-right whitespace-nowrap">
-                            <span
-                              className={`text-[11px] font-bold px-2 py-0.5 border ${
-                                log.status === "Success"
-                                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                  : "bg-red-50 text-red-700 border-red-200"
-                              }`}
-                            >
-                              {log.status}
-                            </span>
-                          </td>
-                        </tr>
-                      );
-                    })
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          <span
+                            className={`text-[11px] font-bold px-2 py-0.5 border ${
+                              log.status === "Success"
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                : "bg-red-50 text-red-700 border-red-200"
+                            }`}
+                          >
+                            {log.status}
+                          </span>
+                        </td>
+                      </tr>
+                    ))
                   )}
                 </tbody>
               </table>
@@ -5369,108 +5514,105 @@ export default function Administration({
       {/* 7. Audit Detail Modal */}
       {selectedAuditLog && (
         <div className="fixed inset-0 bg-gray-900/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-[#DDE2EC] shadow-xl w-full max-w-lg overflow-hidden">
+          <div className="bg-white border border-[#DDE2EC] shadow-xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
             <div className="px-6 py-4 bg-[#F8FAFC] border-b border-[#DDE2EC] flex items-center justify-between">
               <h3 className="text-base font-bold text-[#0F172A]">
                 Security Event Log Inspector
               </h3>
               <button
                 onClick={() => setSelectedAuditLog(null)}
-                className="text-[#64748B] hover:text-black"
+                className="text-[#64748B] hover:text-black cursor-pointer"
               >
                 ✕
               </button>
             </div>
 
-            <div className="p-6 space-y-4 text-[13px]">
-              <div className="grid grid-cols-2 gap-4 bg-[#F8FAFC] p-4 border border-[#E2E8F0]">
+            <div className="p-6 space-y-4 text-[13px] overflow-y-auto">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 bg-[#F8FAFC] p-4 border border-[#E2E8F0]">
                 <div>
-                  <div className="text-[11px] text-[#64748B] uppercase font-mono">
-                    Event ID
-                  </div>
-                  <div className="font-mono text-[#0F172A] text-[12px]">
-                    {selectedAuditLog.id}
-                  </div>
+                  <div className="text-[11px] text-[#64748B] uppercase font-mono">Event ID</div>
+                  <div className="font-mono text-[#0F172A] text-[12px]">{selectedAuditLog.id}</div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-[#64748B] uppercase font-mono">
-                    Timestamp
-                  </div>
+                  <div className="text-[11px] text-[#64748B] uppercase font-mono">Timestamp</div>
                   <div className="font-mono text-[#0F172A] text-[12px]">
                     {new Date(selectedAuditLog.timestamp).toLocaleString()}
                   </div>
                 </div>
+                <div>
+                  <div className="text-[11px] text-[#64748B] uppercase font-mono">Status</div>
+                  <div className={`font-bold text-[12px] ${selectedAuditLog.status === "Success" ? "text-emerald-700" : "text-red-700"}`}>
+                    {selectedAuditLog.status}
+                  </div>
+                </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
                 <div>
-                  <div className="text-[11px] text-[#64748B] uppercase font-mono">
-                    Executing User
-                  </div>
+                  <div className="text-[11px] text-[#64748B] uppercase font-mono">Executing User</div>
                   <div className="font-bold text-[#0F172A]">
                     {selectedAuditLog.username}
+                    {selectedAuditLog.actorName ? ` (${selectedAuditLog.actorName})` : ""}
+                  </div>
+                  {selectedAuditLog.actorRole && (
+                    <div className="text-[11px] text-[#64748B]">{selectedAuditLog.actorRole}</div>
+                  )}
+                </div>
+                <div>
+                  <div className="text-[11px] text-[#64748B] uppercase font-mono">Event Action</div>
+                  <div className="font-semibold text-[#1B4FD8]">{selectedAuditLog.action}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-[#64748B] uppercase font-mono">Module / Entity</div>
+                  <div className="text-[#0F172A] font-mono">
+                    {selectedAuditLog.module}
+                    {selectedAuditLog.entityKey ? ` #${selectedAuditLog.entityKey}` : ""}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4 bg-[#F8FAFC] p-3.5 border border-[#E2E8F0]">
+                <div>
+                  <div className="text-[11px] text-[#64748B] uppercase font-mono mb-0.5">IP Address</div>
+                  <div className="font-mono text-[#0F172A] text-[12px]">{selectedAuditLog.ipAddress || "—"}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-[#64748B] uppercase font-mono mb-0.5">Device / Client</div>
+                  <div className="font-bold text-[#0F172A] text-[12px]">{selectedAuditLog.device || "—"}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-[#64748B] uppercase font-mono mb-0.5">HTTP Request</div>
+                  <div className="font-mono text-[#0F172A] text-[12px]">
+                    {selectedAuditLog.httpMethod && selectedAuditLog.endpoint
+                      ? `${selectedAuditLog.httpMethod} ${selectedAuditLog.endpoint}`
+                      : "—"}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-[#64748B] uppercase font-mono">
-                    Event Action
-                  </div>
-                  <div className="font-semibold text-[#1B4FD8]">
-                    {selectedAuditLog.action}
-                  </div>
+                  <div className="text-[11px] text-[#64748B] uppercase font-mono mb-0.5">Request ID</div>
+                  <div className="font-mono text-[#0F172A] text-[12px]">{selectedAuditLog.requestId || "—"}</div>
                 </div>
               </div>
-
-              <div>
-                <div className="text-[11px] text-[#64748B] uppercase font-mono mb-1">
-                  Target Module
-                </div>
-                <div className="text-[#0F172A] font-mono">
-                  {selectedAuditLog.module}
-                </div>
-              </div>
-
-              {(selectedAuditLog.device || selectedAuditLog.action.toLowerCase().includes("login") || selectedAuditLog.module === "Authentication") && (
-                <div className="grid grid-cols-2 gap-4 bg-[#F8FAFC] p-3.5 border border-[#E2E8F0]">
-                  <div>
-                    <div className="text-[11px] text-[#64748B] uppercase font-mono mb-0.5">Device</div>
-                    <div className="font-bold text-[#0F172A]">{selectedAuditLog.device || detectDevice()}</div>
-                  </div>
-                  <div>
-                    <div className="text-[11px] text-[#64748B] uppercase font-mono mb-0.5">Session Duration</div>
-                    <div className="font-mono text-[#1B4FD8] font-bold text-[12px]">{selectedAuditLog.duration || "—"}</div>
-                  </div>
-                  <div>
-                    <div className="text-[11px] text-[#64748B] uppercase font-mono mb-0.5">Login Time</div>
-                    <div className="font-mono text-[#0F172A] text-[12px]">{selectedAuditLog.loginTime || "—"}</div>
-                  </div>
-                  <div>
-                    <div className="text-[11px] text-[#64748B] uppercase font-mono mb-0.5">Logout Time</div>
-                    <div className="font-mono text-[#0F172A] text-[12px]">
-                      {selectedAuditLog.logoutTime === "Active" ? (
-                        <span className="text-emerald-700 bg-emerald-50 px-1.5 py-0.5 border border-emerald-200 font-bold rounded">
-                          Active
-                        </span>
-                      ) : selectedAuditLog.logoutTime === "Session Expired" ? (
-                        <span className="text-amber-800 bg-amber-50 px-1.5 py-0.5 border border-amber-200 font-semibold rounded">
-                          Session Expired
-                        </span>
-                      ) : (
-                        selectedAuditLog.logoutTime || "—"
-                      )}
-                    </div>
-                  </div>
-                </div>
-              )}
 
               <div>
                 <div className="text-[11px] text-[#64748B] uppercase font-mono mb-1">
                   Event Description
                 </div>
-                <div className="bg-[#F8FAFC] p-3 border border-[#E2E8F0] text-[#334155] font-mono text-[12px]">
+                <div className="bg-[#F8FAFC] p-3 border border-[#E2E8F0] text-[#334155] text-[12.5px]">
                   {selectedAuditLog.description}
                 </div>
               </div>
+
+              {selectedAuditLog.details && (
+                <div>
+                  <div className="text-[11px] text-[#64748B] uppercase font-mono mb-1">
+                    Full Structured Payload
+                  </div>
+                  <pre className="bg-[#0F172A] text-[#E2E8F0] p-3 text-[11.5px] font-mono overflow-x-auto max-h-48">
+                    {JSON.stringify(selectedAuditLog.details, null, 2)}
+                  </pre>
+                </div>
+              )}
 
               <div className="flex justify-end pt-3 border-t border-[#E2E8F0]">
                 <button

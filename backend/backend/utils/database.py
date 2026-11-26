@@ -11975,16 +11975,44 @@ def add_audit_log(data):
         return log_id
 
 
-def get_audit_logs(module_name=None, limit=100, offset=0, hospital_id=None):
+def get_audit_logs(
+    module_name=None,
+    limit=100,
+    offset=0,
+    hospital_id=None,
+    action=None,
+    actor=None,
+    search=None,
+    date_from=None,
+    date_to=None,
+):
     with get_connection() as conn:
         cursor = conn.cursor()
-        safe_limit = max(1, min(int(limit), 1000))
+        safe_limit = max(1, min(int(limit), 2000))
         safe_offset = max(0, int(offset))
         clauses = []
         params = []
         if module_name:
-            clauses.append("module_name = ?")
+            clauses.append("LOWER(module_name) = LOWER(?)")
             params.append(module_name)
+        if action:
+            clauses.append("LOWER(action) = LOWER(?)")
+            params.append(action)
+        if actor:
+            clauses.append("LOWER(actor_username) = LOWER(?)")
+            params.append(actor)
+        if search:
+            like = f"%{search.strip()}%"
+            clauses.append(
+                "(COALESCE(actor_username, '') ILIKE ? OR COALESCE(action, '') ILIKE ? OR COALESCE(module_name, '') ILIKE ? OR COALESCE(entity_key, '') ILIKE ? OR COALESCE(payload, '') ILIKE ? OR COALESCE(ip_address, '') ILIKE ?)"
+            )
+            params.extend([like, like, like, like, like, like])
+        if date_from:
+            clauses.append("created_at >= ?")
+            params.append(date_from)
+        if date_to:
+            clauses.append("created_at < (?::date + INTERVAL '1 day')")
+            params.append(date_to)
         if hospital_id:
             clauses.append("hospital_id = ?")
             params.append(hospital_id)
@@ -11992,7 +12020,7 @@ def get_audit_logs(module_name=None, limit=100, offset=0, hospital_id=None):
         cursor.execute(
             f"""
             SELECT * FROM audit_logs{where_clause}
-            ORDER BY created_at DESC
+            ORDER BY created_at DESC, id DESC
             LIMIT {safe_limit} OFFSET {safe_offset}
             """,
             tuple(params),
