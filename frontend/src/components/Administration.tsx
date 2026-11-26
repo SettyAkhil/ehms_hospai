@@ -818,6 +818,10 @@ export default function Administration({
 
   const handleExportAuditCsv = async () => {
     try {
+      const csvEscapeCell = (v: unknown) => {
+        const s = String(v ?? "")
+        return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+      }
       const res = await apiFetch<{ logs: any[] }>(`/api/audit/logs?${buildAuditQuery(2000, 0)}`)
       const rows = (res.logs || []).map(mapAuditRow)
       const headers = [

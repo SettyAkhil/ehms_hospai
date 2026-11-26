@@ -98,6 +98,15 @@ const patientCache = new Map<string, { at: number ;patient: ServerPatient | null
 const PATIENT_TTL_MS = 5 * 60_000
 let inflight: Promise<boolean> | null = null
 let lastSignature = ""
+let lastForbiddenToken: string | null = null
+
+function currentAuthToken(): string {
+  try {
+    return typeof window !== "undefined" ? (window.localStorage.getItem("ehms_auth_token") || "cookie") : ""
+  } catch {
+    return "cookie"
+  }
+}
 
 const listeners = new Set<() => void>()
 /** Called after every sync that changed the server bills or the sync state. */
@@ -409,17 +418,14 @@ function toRunningClaim(bed: BedRecord): ClaimRecord {
 
 /** Pull the server's invoices. Resolves true if the bill list changed. */
 export function syncServerBilling(): Promise<boolean> {
+  if (lastForbiddenToken && lastForbiddenToken === currentAuthToken()) return Promise.resolve(false)
   if (inflight) return inflight
   inflight = (async () => {
     const prevStatus = state.status
     if (state.status === "idle") state = { ...state, status: "syncing" }
-    const [res, payRes, bedRes, insRes] = await Promise.all([
-      getJson<{ invoices: ServerInvoice[] }>("/api/billing/invoices?include=items"),
-      getJson<{ payments: ServerPayment[] }>("/api/billing/payments"),
-      getJson<{ beds: BedRecord[] }>("/api/beds"),
-      getJson<{ claims: ServerInsuranceClaim[] }>("/api/billing/claims"),
-    ])
+    const res = await getJson<{ invoices: ServerInvoice[] }>("/api/billing/invoices?include=items")
     if (!res.ok || !res.data) {
+      if (res.status === 403) lastForbiddenToken = currentAuthToken()
       state = {
         ...state,
         status: res.status === 401 || res.status === 403 ? "signin" : "offline",
@@ -428,6 +434,12 @@ export function syncServerBilling(): Promise<boolean> {
       if (state.status !== prevStatus) emit()
       return false
     }
+    lastForbiddenToken = null
+    const [payRes, bedRes, insRes] = await Promise.all([
+      getJson<{ payments: ServerPayment[] }>("/api/billing/payments"),
+      getJson<{ beds: BedRecord[] }>("/api/beds"),
+      getJson<{ claims: ServerInsuranceClaim[] }>("/api/billing/claims"),
+    ])
     const invoices = (res.data.invoices ?? []).filter((i) => i && i.id != null && i.patient_id)
     const ids = Array.from(new Set(invoices.map((i) => i.patient_id)))
     // Bounded parallelism: look up only patients not already cached.

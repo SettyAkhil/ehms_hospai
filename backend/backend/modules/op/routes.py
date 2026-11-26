@@ -134,7 +134,7 @@ def op_visit_symptoms_update(appointment_id):
 
 
 @op_bp.post("/api/op/visits/<int:appointment_id>/assign")
-@require_any_permission("op.schedules.write", "patients.registration.write", "patients.appointments.write")
+@require_any_permission("op.schedules.write", "patients.registration.write", "patients.appointments.write", "patients.clinical.write")
 def op_visit_assign_doctor(appointment_id):
     payload = request.get_json(force=True) or {}
     doctor_name = payload.get("doctor_name")

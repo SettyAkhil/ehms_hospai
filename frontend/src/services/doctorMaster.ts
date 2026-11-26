@@ -225,7 +225,7 @@ export function deleteDoctorMaster(id: string, syncBackend = true): MasterDoctor
 
 export async function syncDoctorMasterFromBackend(): Promise<MasterDoctor[]> {
   try {
-    const res = await apiFetch<{ success: boolean; doctors: any[] }>("/api/admin/doctors")
+    const res = await apiFetch<{ success?: boolean; doctors: any[] }>("/api/op/doctors")
     if (res && Array.isArray(res.doctors)) {
       const mapped: MasterDoctor[] = res.doctors.map((d) => ({
         id: String(d.staff_id || d.id),

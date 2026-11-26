@@ -3910,6 +3910,7 @@ export class BillingDatabase {
         ) || (updatedClaim.encounterId ? db.getEncounterById(updatedClaim.encounterId) : undefined) || _byUmr[0];
         if (enc) {
           db.updateEncounter(enc.id, {
+            ...(newBalanceDue === 0 ? { paymentHold: false } : {}),
             billing: {
               ...enc.billing,
               status: newBalanceDue === 0 ? "Paid" : "Pending",

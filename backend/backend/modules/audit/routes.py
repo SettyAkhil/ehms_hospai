@@ -4,7 +4,7 @@ missing read side, previously living oddly under modules/hr/routes.py."""
 from flask import Blueprint, request, jsonify
 
 from shared.audit import log_audit_event
-from shared.session_auth import login_required, require_permissions
+from shared.session_auth import require_session, require_permissions
 from shared.responses import rows_to_dicts
 from shared.hospital import current_hospital_id
 from utils.database import get_audit_logs
@@ -43,7 +43,7 @@ def audit_logs_list():
 
 
 @audit_bp.post("/api/audit/logs")
-@login_required
+@require_session
 def audit_logs_create():
     payload = request.get_json(silent=True) or {}
     action = str(payload.get("action") or "event").strip()[:120]

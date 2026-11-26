@@ -428,15 +428,35 @@ export default function NurseStation({
     }
 
     if (chosenDoctor) {
-      db.updateEncounter(selected.id, {
-        assignedDoctor: docObj?.name || chosenDoctor,
-        doctorAssigned: docObj?.name || chosenDoctor,
-        assignedDoctorId: docObj?.id,
-        doctorId: docObj?.id,
-        dept: docObj?.specialty || selected.dept || "General Medicine",
-        room: docObj?.room || selected.room || "Room 101",
-        status: "In Queue",
-      } as any)
+      const doctorChanged =
+        chosenDoctor.toLowerCase() !== (selected.assignedDoctor || "").trim().toLowerCase()
+      if (doctorChanged) {
+        try {
+          await db.reassignDoctor(selected.id, docObj?.name || chosenDoctor, {
+            doctorId: docObj?.id,
+            department: docObj?.specialty || selected.dept || "General Medicine",
+            room: docObj?.room || selected.room || "Room 101",
+            status: "In Queue",
+          })
+        } catch (error) {
+          alert(
+            `Doctor reassignment was NOT accepted by the server.\n\n${
+              error instanceof Error ? error.message : "Please retry."
+            }`,
+          )
+          return
+        }
+      } else {
+        db.updateEncounter(selected.id, {
+          assignedDoctor: docObj?.name || chosenDoctor,
+          doctorAssigned: docObj?.name || chosenDoctor,
+          assignedDoctorId: docObj?.id,
+          doctorId: docObj?.id,
+          dept: docObj?.specialty || selected.dept || "General Medicine",
+          room: docObj?.room || selected.room || "Room 101",
+          status: "In Queue",
+        } as any)
+      }
     }
 
     setSent({

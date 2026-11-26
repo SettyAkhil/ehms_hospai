@@ -188,9 +188,10 @@ export function AppointmentBookingModal({
   const [isAnalyzing, setIsAnalyzing] = useState(false)
 
   // Direct Doctor & Specialty Selection
+  const allRosterDoctors = getDoctorMaster()
   const allDoctors = getBookableDoctors()
   const allSpecialties = Array.from(
-    new Set(allDoctors.map((d) => d.specialty).filter(Boolean)),
+    new Set(allRosterDoctors.map((d) => d.specialty).filter(Boolean)),
   ) as string[]
 
   const [selectedSpecialty, setSelectedSpecialty] = useState<string>(
@@ -201,6 +202,10 @@ export function AppointmentBookingModal({
   const [selectedDoctorName, setSelectedDoctorName] = useState<string>("")
 
   const doctorsForSelectedDept = doctorsForSpecialty(selectedSpecialty)
+  const unavailableDoctorsInDept = allRosterDoctors
+    .filter((d) => d.specialty === selectedSpecialty)
+    .map((d) => ({ doc: d, avail: availabilityOf(d) }))
+    .filter(({ avail }) => !avail.bookable)
 
   useEffect(() => {
     if (doctorsForSelectedDept.length > 0) {
@@ -487,15 +492,32 @@ export function AppointmentBookingModal({
                     onChange={(e) => setSelectedDoctorName(e.target.value)}
                     className="w-full h-10 bg-white border border-[#DDE2EC] rounded-none px-3 text-[13px] font-semibold focus:outline-none focus:border-[#1B4FD8] cursor-pointer"
                   >
+                    {doctorsForSelectedDept.length === 0 && (
+                      <option value="">No bookable doctors in {selectedSpecialty}</option>
+                    )}
                     {doctorsForSelectedDept.map((doc) => (
                       <option key={doc.id} value={doc.name}>
                         {doc.name} ({doc.qualification}) — {doc.room} [
                         {doc.section}]
                       </option>
                     ))}
+                    {unavailableDoctorsInDept.map(({ doc, avail }) => (
+                      <option key={doc.id} value={doc.name} disabled>
+                        {doc.name} — Unavailable ({avail.label})
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
+
+              {unavailableDoctorsInDept.length > 0 && (
+                <div className="bg-amber-50 border border-amber-200 px-3 py-2 text-[11.5px] text-amber-900">
+                  <span className="font-semibold">Unavailable in {selectedSpecialty}:</span>{" "}
+                  {unavailableDoctorsInDept
+                    .map(({ doc, avail }) => `${doc.name} (${avail.label})`)
+                    .join(" · ")}
+                </div>
+              )}
 
               {/* Selected Doctor Summary Pill */}
               {selectedDoctorName && (

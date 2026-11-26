@@ -1599,6 +1599,41 @@ class HospitalDatabase {
     return updated
   }
 
+  /**
+   * Reassign the attending doctor for a visit on the server first (when linked to a server appointment)
+   * and update the local encounter only if the server accepts.
+   */
+  public async reassignDoctor(
+    id: string,
+    doctorName: string,
+    details?: { doctorId?: string; department?: string; room?: string; status?: DBOPEncounter["status"] },
+  ): Promise<DBOPEncounter> {
+    const existing = this.getEncounters().find((e) => e.id === id)
+    const serverVisitId = (existing as any)?.dbAppointmentId
+    if (serverVisitId != null) {
+      try {
+        await apiFetch(`/api/op/visits/${encodeURIComponent(String(serverVisitId))}/assign`, {
+          method: "POST",
+          body: JSON.stringify({
+            doctor_name: doctorName,
+            department: details?.department || existing?.dept,
+          }),
+        })
+      } catch (error: any) {
+        throw new Error(error?.payload?.error || error?.payload?.message || error?.message || "The server did not accept the doctor reassignment.")
+      }
+    }
+
+    return this.updateEncounter(id, {
+      assignedDoctor: doctorName,
+      doctorAssigned: doctorName,
+      ...(details?.doctorId ? { assignedDoctorId: details.doctorId, doctorId: details.doctorId } : {}),
+      ...(details?.department ? { dept: details.department } : {}),
+      ...(details?.room ? { room: details.room } : {}),
+      ...(details?.status ? { status: details.status } : {}),
+    } as any)
+  }
+
   public updateEncounter(
     id: string,
     updates: Partial<DBOPEncounter>,
