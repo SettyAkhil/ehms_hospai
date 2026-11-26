@@ -37,6 +37,7 @@ from utils.database import (
     list_appointments,
     update_op_symptoms,
     transition_op_status,
+    release_op_payment_hold,
     save_op_consultation,
     add_op_vitals,
     check_patient_match,
@@ -169,6 +170,8 @@ def op_visit_status_update(appointment_id):
         return jsonify({"error": "OP visit not found"}), 404
     if result == "invalid_transition":
         return jsonify({"error": "Invalid OP status transition"}), 409
+    if result == "payment_pending":
+        return jsonify({"error": "payment_pending", "message": "The consultation bill is unpaid; the visit cannot proceed yet"}), 409
     log_audit_event("update", "op_status", str(appointment_id), {"status": status})
     return jsonify({"status": "ok", "op_status": status})
 
@@ -188,6 +191,8 @@ def op_visit_consultation(appointment_id):
         return jsonify({"error": "OP visit not found"}), 404
     if result == "invalid_status":
         return jsonify({"error": "OP visit must be checked in or under consultation"}), 409
+    if result == "payment_pending":
+        return jsonify({"error": "payment_pending", "message": "The consultation bill is unpaid; the visit cannot proceed yet"}), 409
     log_audit_event("create", "op_consultation", str(appointment_id), {"diagnosis": payload.get("diagnosis")})
     return jsonify({"status": "ok", "op_status": "completed"})
 
@@ -206,8 +211,27 @@ def op_visit_vitals(appointment_id):
     )
     if vital_id is None:
         return jsonify({"error": "OP visit not found"}), 404
+    if vital_id == "payment_pending":
+        return jsonify({"error": "payment_pending", "message": "The consultation bill is unpaid; vitals cannot be taken yet"}), 409
     log_audit_event("create", "op_vitals", str(vital_id), {"appointment_id": appointment_id})
     return jsonify({"vital_id": vital_id}), 201
+
+
+@op_bp.post("/api/op/visits/<int:appointment_id>/release-hold")
+@require_permissions("billing.invoices.write")
+def op_visit_release_hold(appointment_id):
+    reason = (request.get_json(force=True) or {}).get("reason")
+    result = release_op_payment_hold(
+        appointment_id, reason, hospital_id=current_hospital_id(), actor=g.current_user.get("username")
+    )
+    if result == "not_found":
+        return jsonify({"error": "OP visit not found"}), 404
+    if result == "reason_required":
+        return jsonify({"error": "A reason of at least 5 characters is required to release a visit without payment"}), 422
+    if result == "no_hold":
+        return jsonify({"error": "This visit is not held for payment"}), 409
+    log_audit_event("update", "op_payment_hold_release", str(appointment_id), {"reason": reason})
+    return jsonify({"status": "ok"})
 
 
 @op_bp.post("/api/op/visits/<int:appointment_id>/further-action")

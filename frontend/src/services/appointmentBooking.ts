@@ -65,11 +65,34 @@ async function syncBookingToServer(encounterId: string, doctor: string, fee: num
     })
   } catch (error: any) {
     console.warn("The server did not record the booking for", encounterId, error?.message || error)
+    // Staff must see this: the patient is held here, but no other desk can bill or call them until the server has the booking.
+    // (Loaded on demand: the toast library needs a document, and this service is also run without one.)
+    void import("react-hot-toast")
+      .then((m) => m.default.error(`The server did not record this booking (${error?.message || "server unreachable"}). Book again, or tell billing.`, { duration: 8000 }))
+      .catch(() => undefined)
     try {
       window.dispatchEvent(new CustomEvent("hospai_booking_sync_failed", { detail: { encounterId, error: error?.message || "server unreachable" } }))
     } catch {
       /* not in a browser */
     }
+  }
+}
+
+/**
+ * Release a held visit without payment (an authorised exception). The server decides, records who and why, and refuses anyone
+ * without billing rights; the local hold is lifted only after it agrees. A visit the server never held has nothing to release there.
+ */
+export async function releaseVisitHold(encounterId: string, reason: string): Promise<void> {
+  const appointmentId = (db.getEncounterById(encounterId) as any)?.dbAppointmentId
+  if (appointmentId == null) return
+  try {
+    await apiFetch(`/api/op/visits/${encodeURIComponent(String(appointmentId))}/release-hold`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    })
+  } catch (error: any) {
+    if (error?.status === 409) return // the server was not holding it (already paid or released)
+    throw error
   }
 }
 

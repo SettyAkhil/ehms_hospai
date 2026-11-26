@@ -1892,6 +1892,23 @@ class HospitalDatabase {
               if (existing.address === "Main City") fix.address = ""
             }
 
+            // The server owns the payment hold: it sets it when the booking raises the bill and lifts it when the bill is
+            // paid (or someone authorised releases it with a reason). Another desk's payment reaches this browser here.
+            if (item.payment_hold_released_at && existing.paymentHold === true) {
+              fix.paymentHold = false
+              fix.paymentHoldReleasedBy = item.payment_hold_released_by === "payment" ? "Billing" : item.payment_hold_released_by || undefined
+              fix.paymentHoldReleaseReason = item.payment_hold_release_reason || undefined
+            } else if (
+              item.payment_hold &&
+              !item.payment_hold_released_at &&
+              existing.paymentHold !== true &&
+              existing.billing?.status !== "Paid" &&
+              !existing.timestamps?.consultationStart &&
+              !existing.timestamps?.consultationEnd
+            ) {
+              fix.paymentHold = true
+            }
+
             if ((existing as any).assignedDoctor !== newDoc || existing.status !== newStatus || Object.keys(fix).length) {
               encounters[existingIndex] = {
                 ...existing,
@@ -1951,6 +1968,10 @@ class HospitalDatabase {
                 mode: "Cash",
               },
               furtherAction: "None",
+              // The server's appointment: what lets this desk release, bill or call the visit on the server.
+              ...(item.id || item.appointment_id ? { dbAppointmentId: item.id || item.appointment_id } : {}),
+              // Booked on another desk and still unpaid: held here too until the server lifts it.
+              paymentHold: !!item.payment_hold && !item.payment_hold_released_at,
               status:
                 item.status === "in_consultation"
                   ? "Under Consultation"
