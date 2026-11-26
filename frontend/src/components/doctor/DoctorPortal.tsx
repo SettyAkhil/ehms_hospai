@@ -16,6 +16,7 @@ import { Btn, StatusBadge } from "../shared"
 import ApplyLeaveModal from "../hrms/ApplyLeaveModal"
 import { db, DBOPEncounter } from "../../services/db"
 import {
+  ConsultationDispositionPayload,
   ConsultationRecord,
   DoctorAccount,
   DoctorNotification,
@@ -26,6 +27,7 @@ import {
   ParsedLabTest,
   ParsedMedication,
   readPrescriptionFile,
+  VisitTimelineEvent,
 } from "../../services/doctorPortalDb"
 import {
   dispatchableHalves,
@@ -108,7 +110,7 @@ import LiveBoard from "./LiveBoard"
  * -- it is what stops a misheard word in a recording from turning into a
  * dispensed drug.
  */
-type PortalTab = "patient" | "voice" | "sheet" | "review"
+type PortalTab = "patient" | "voice" | "sheet" | "review" | "timeline"
 type SheetMode = "type" | "write" | "upload"
 
 const TABS: {
@@ -145,6 +147,13 @@ const TABS: {
     short: "Review",
     label: "Review & Send",
     hint: "Check medicines and investigations before they leave the room",
+  },
+  {
+    key: "timeline",
+    stepNum: "5",
+    short: "Timeline",
+    label: "Unified Timeline",
+    hint: "Server-recorded journey events for this visit",
   },
 ]
 
@@ -251,6 +260,16 @@ export default function DoctorPortal({
   const [dispatchResult, setDispatchResult] = useState<DispatchResult | null>(
     null,
   )
+  const [disposition, setDisposition] = useState<ConsultationDispositionPayload>({
+    action: "discharge",
+    notes: "",
+  })
+  const [timelineEvents, setTimelineEvents] = useState<VisitTimelineEvent[]>([])
+  const [timelineLoading, setTimelineLoading] = useState(false)
+
+  useEffect(() => {
+    void DoctorPortalDatabase.migrateLocalConsultationsToServer()
+  }, [])
   // Whether server-side OCR is usable. A typed sheet falls back to the browser
   // splitter, but a photographed one cannot, so this is checked once up front
   // and shown on the sheet rather than discovered on a failed upload.
@@ -980,7 +999,7 @@ function rescueShortFormMedications(
         return
       }
     }
-    handleDispatch(targets, override)
+    await handleDispatch(targets, override)
   }
 
   const safetyPanel = (
@@ -1017,12 +1036,16 @@ function rescueShortFormMedications(
    * two go to different departments, so neither waits on the other: `targets`
    * picks a half, and omitting it sends whatever is still outstanding.
    */
-  const handleDispatch = (
+  const handleDispatch = async (
     targets: DispatchTargets = {},
     // Used by "Digitise & send both": the digitised lists are not in state yet in this same tick.
     override?: { medications: typeof medications; labTests: typeof labTests },
   ) => {
     if (!consultation || !selected) return
+    if (disposition.action === "admit" && !disposition.concern_doctor?.trim()) {
+      setError("Concern doctor is required when disposition is Admit to IPD.")
+      return
+    }
     const rawMedications = (override?.medications ?? medications).filter((m) => m.name.trim())
     const cleanedLabTests = (override?.labTests ?? labTests).filter((t) => t.name.trim())
 
@@ -1070,6 +1093,33 @@ function rescueShortFormMedications(
             }
           : consultation.voice,
     })
+
+    const currentEnc = db.getEncounters().find((e) => e.id === selected.encounterId)
+    const serverSyncRes = await DoctorPortalDatabase.syncConsultationToServer(saved, currentEnc, {
+      soap: {
+        subjective: selected.chiefComplaint || "",
+        objective: selected.vitals ? JSON.stringify(selected.vitals) : "",
+        assessment: diagnosis,
+        plan: advice,
+      },
+      smartrxChecked: smartRx.state.status === "ready",
+      smartrxAcks: acks,
+      disposition,
+    })
+    if (!serverSyncRes.ok) {
+      setError(serverSyncRes.error || "The server did not accept the consultation.")
+      return
+    }
+    if ((currentEnc as any)?.dbAppointmentId != null) {
+      const dispRes = await DoctorPortalDatabase.saveDispositionToServer(
+        (currentEnc as any).dbAppointmentId,
+        disposition,
+      )
+      if (!dispRes.ok) {
+        setError(dispRes.error || "The server did not accept the disposition.")
+        return
+      }
+    }
 
     const result = dispatchConsultation(saved, doctor, targets)
     setDispatchResult(result)
@@ -1414,7 +1464,112 @@ function rescueShortFormMedications(
                 )}
 
                 {tab === "review" && (
-                  <ReviewAndDispatch
+                  <div className="space-y-4">
+                    <div className="bg-white border border-[#E2E8F0] p-4 rounded-sm space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-[13px] font-bold text-[#0F172A]">
+                          Finish Consultation Disposition
+                        </h3>
+                        <select
+                          aria-label="Disposition action"
+                          value={disposition.action}
+                          onChange={(e) =>
+                            setDisposition((prev) => ({
+                              ...prev,
+                              action: e.target.value as ConsultationDispositionPayload["action"],
+                            }))
+                          }
+                          className="h-9 px-3 border border-[#CBD5E1] bg-white text-[13px] font-semibold"
+                        >
+                          <option value="discharge">Discharge Home</option>
+                          <option value="follow_up">Schedule Follow-up</option>
+                          <option value="admit">Admit to IPD</option>
+                          <option value="refer">Refer to Specialist</option>
+                        </select>
+                      </div>
+
+                      {disposition.action === "follow_up" && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <input
+                            type="date"
+                            value={disposition.follow_up_date || ""}
+                            onChange={(e) =>
+                              setDisposition((prev) => ({ ...prev, follow_up_date: e.target.value }))
+                            }
+                            className="h-9 px-3 border border-[#CBD5E1] text-[13px]"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Follow-up instructions"
+                            value={disposition.notes || ""}
+                            onChange={(e) =>
+                              setDisposition((prev) => ({ ...prev, notes: e.target.value }))
+                            }
+                            className="h-9 px-3 border border-[#CBD5E1] text-[13px]"
+                          />
+                        </div>
+                      )}
+
+                      {disposition.action === "admit" && (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <input
+                            type="text"
+                            placeholder="Concern Doctor*"
+                            value={disposition.concern_doctor || ""}
+                            onChange={(e) =>
+                              setDisposition((prev) => ({ ...prev, concern_doctor: e.target.value }))
+                            }
+                            className="h-9 px-3 border border-[#CBD5E1] text-[13px]"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Bed / Ward Request (e.g. General Ward, ICU)"
+                            value={disposition.bed_request?.ward || ""}
+                            onChange={(e) =>
+                              setDisposition((prev) => ({
+                                ...prev,
+                                bed_request: { ...prev.bed_request, ward: e.target.value },
+                              }))
+                            }
+                            className="h-9 px-3 border border-[#CBD5E1] text-[13px]"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Admission notes"
+                            value={disposition.notes || ""}
+                            onChange={(e) =>
+                              setDisposition((prev) => ({ ...prev, notes: e.target.value }))
+                            }
+                            className="h-9 px-3 border border-[#CBD5E1] text-[13px]"
+                          />
+                        </div>
+                      )}
+
+                      {disposition.action === "refer" && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <input
+                            type="text"
+                            placeholder="Referred Doctor / Department"
+                            value={disposition.referred_to || ""}
+                            onChange={(e) =>
+                              setDisposition((prev) => ({ ...prev, referred_to: e.target.value }))
+                            }
+                            className="h-9 px-3 border border-[#CBD5E1] text-[13px]"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Referral reason"
+                            value={disposition.notes || ""}
+                            onChange={(e) =>
+                              setDisposition((prev) => ({ ...prev, notes: e.target.value }))
+                            }
+                            className="h-9 px-3 border border-[#CBD5E1] text-[13px]"
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    <ReviewAndDispatch
                     split={split}
                     splitting={splitting}
                     diagnosis={diagnosis}
@@ -1447,6 +1602,55 @@ function rescueShortFormMedications(
                       }
                     }}
                   />
+                  </div>
+                )}
+
+                {tab === "timeline" && (
+                  <div className="bg-white border border-[#E2E8F0] p-5 rounded-sm space-y-4">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h3 className="text-[14px] font-bold text-[#0F172A]">
+                          Unified Visit Timeline
+                        </h3>
+                        <p className="text-[12px] text-[#64748B]">
+                          Server-recorded milestones from registration through consultation & disposition.
+                        </p>
+                      </div>
+                      <Btn
+                        size="sm"
+                        variant="secondary"
+                        onClick={async () => {
+                          const enc = db.getEncounters().find((e) => e.id === selected.encounterId)
+                          setTimelineLoading(true)
+                          const events = await DoctorPortalDatabase.fetchVisitTimeline((enc as any)?.dbAppointmentId)
+                          setTimelineEvents(events)
+                          setTimelineLoading(false)
+                        }}
+                      >
+                        {timelineLoading ? "Loading..." : "Refresh Timeline"}
+                      </Btn>
+                    </div>
+                    {timelineEvents.length === 0 ? (
+                      <div className="text-[12.5px] text-[#64748B] py-4 border border-dashed border-[#CBD5E1] px-4">
+                        {timelineLoading
+                          ? "Fetching server timeline..."
+                          : "Click Refresh Timeline (or open a server-linked visit) to load server events."}
+                      </div>
+                    ) : (
+                      <ol className="space-y-2.5 border-l-2 border-[#CBD5E1] pl-4">
+                        {timelineEvents.map((ev) => (
+                          <li key={String(ev.id)} className="text-[12.5px]">
+                            <div className="font-semibold text-[#0F172A]">{ev.event_type}</div>
+                            <div className="text-[#475569]">{ev.description}</div>
+                            <div className="text-[11px] text-[#94A3B8]">
+                              {ev.actor ? `${ev.actor} • ` : ""}
+                              {ev.created_at}
+                            </div>
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+                  </div>
                 )}
               </div>
             </>

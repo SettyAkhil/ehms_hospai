@@ -25,6 +25,7 @@ import { RoleDatabase } from "./roleDb"
 
 import { isHeldForPayment, db, DBOPEncounter, DBPatient } from "./db"
 import { encounterArrivalIso, encounterArrivalMs } from "./encounterTime"
+import { apiFetch } from "../lib/api"
 import type {
   ConsultationNoteSummary,
   TranscriptTurn,
@@ -573,7 +574,25 @@ export interface ConsultationRecord {
 const READ_NOTIFICATIONS_KEY = "hospai_doctor_portal_read_v1"
 const CONSULTATIONS_KEY = "hospai_doctor_consultations_v1"
 const ACKNOWLEDGED_ALERTS_KEY = "hospai_doctor_acked_alerts_v1"
+const CONSULTATIONS_MIGRATED_KEY = "hospai_doctor_consultations_migrated_v1"
 const CHANNEL_NAME = "hospai_doctor_portal"
+
+export interface VisitTimelineEvent {
+  id: number | string
+  event_type: string
+  description: string
+  actor?: string | null
+  created_at: string
+}
+
+export interface ConsultationDispositionPayload {
+  action: "discharge" | "follow_up" | "admit" | "refer" | "none"
+  notes?: string
+  follow_up_date?: string
+  concern_doctor?: string
+  bed_request?: { ward?: string; bedType?: string; priority?: string }
+  referred_to?: string
+}
 
 const listeners = new Set<() => void>()
 let channel: BroadcastChannel | null = null
@@ -1001,6 +1020,117 @@ export class DoctorPortalDatabase {
     for (const id of alertIds) merged[id] = now
     writeJson(ACKNOWLEDGED_ALERTS_KEY, merged)
     notify()
+  }
+
+  // ── Phase B: Server-backed Consultation, Disposition, Timeline & Migration ──
+
+  static async syncConsultationToServer(
+    record: ConsultationRecord,
+    encounter: { dbAppointmentId?: number; chiefComplaint?: string } | undefined,
+    options?: {
+      soap?: { subjective?: string; objective?: string; assessment?: string; plan?: string }
+      smartrxChecked?: boolean
+      smartrxAcks?: Record<string, unknown>
+      smartrxUnacknowledgedCriticals?: string[]
+      disposition?: ConsultationDispositionPayload
+    },
+  ): Promise<{ ok: boolean; consultationId?: number; prescriptionId?: number | null; error?: string }> {
+    const appointmentId = encounter?.dbAppointmentId
+    if (appointmentId == null) return { ok: true }
+    try {
+      const res = await apiFetch<{
+        status: string
+        consultation_id?: number
+        prescription_id?: number | null
+      }>(`/api/op/visits/${encodeURIComponent(String(appointmentId))}/consultation`, {
+        method: "PUT",
+        body: JSON.stringify({
+          chief_complaint: encounter?.chiefComplaint || "",
+          diagnosis: record.diagnosis || "",
+          advice: record.advice || "",
+          notes: record.advice || record.summary || "",
+          summary: record.summary || "",
+          raw_text: record.rawText || "",
+          soap: options?.soap,
+          follow_up: options?.disposition?.follow_up_date || undefined,
+          medicines: record.medications.filter((m) => m.name.trim()),
+          tests: record.labTests.filter((t) => t.name.trim()).map((t) => t.name.trim()),
+          smartrx_checked: options?.smartrxChecked ?? true,
+          smartrx_acks: options?.smartrxAcks,
+          smartrx_unacknowledged_criticals: options?.smartrxUnacknowledgedCriticals,
+          further_action: options?.disposition?.action || (record.labTests.length ? "laboratory" : record.medications.length ? "pharmacy" : "discharge"),
+          further_action_notes: options?.disposition?.notes || "",
+          disposition: options?.disposition,
+        }),
+      })
+      return { ok: true, consultationId: res.consultation_id, prescriptionId: res.prescription_id }
+    } catch (error: any) {
+      return {
+        ok: false,
+        error: error?.payload?.message || error?.payload?.error || error?.message || "Could not save consultation to server.",
+      }
+    }
+  }
+
+  static async saveDispositionToServer(
+    appointmentId: number | undefined,
+    payload: ConsultationDispositionPayload,
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (appointmentId == null) return { ok: true }
+    try {
+      await apiFetch(`/api/op/visits/${encodeURIComponent(String(appointmentId))}/further-action`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      })
+      return { ok: true }
+    } catch (error: any) {
+      return {
+        ok: false,
+        error: error?.payload?.message || error?.payload?.error || error?.message || "Could not save disposition to server.",
+      }
+    }
+  }
+
+  static async fetchVisitTimeline(appointmentId: number | undefined): Promise<VisitTimelineEvent[]> {
+    if (appointmentId == null) return []
+    try {
+      const res = await apiFetch<{ timeline: VisitTimelineEvent[] }>(
+        `/api/op/visits/${encodeURIComponent(String(appointmentId))}/timeline`,
+      )
+      return Array.isArray(res?.timeline) ? res.timeline : []
+    } catch {
+      return []
+    }
+  }
+
+  /**
+   * One-time migration: pushes any browser-only consultations that have a matching server appointment
+   * to `/api/op/visits/<id>/consultation`, then retires the legacy localStorage key.
+   */
+  static async migrateLocalConsultationsToServer(): Promise<{ migrated: number; retired: boolean }> {
+    if (typeof window === "undefined") return { migrated: 0, retired: false }
+    if (window.localStorage.getItem(CONSULTATIONS_MIGRATED_KEY) === "1") {
+      return { migrated: 0, retired: true }
+    }
+    const localRecords = this.getConsultations()
+    if (!localRecords.length) {
+      window.localStorage.setItem(CONSULTATIONS_MIGRATED_KEY, "1")
+      return { migrated: 0, retired: true }
+    }
+
+    const encounters = db.getEncounters()
+    let migrated = 0
+    for (const rec of localRecords) {
+      const enc = encounters.find((e) => e.id === rec.encounterId)
+      const appointmentId = (enc as any)?.dbAppointmentId
+      if (appointmentId == null) continue
+      const res = await this.syncConsultationToServer(rec, enc)
+      if (res.ok) migrated += 1
+    }
+
+    window.localStorage.setItem(CONSULTATIONS_MIGRATED_KEY, "1")
+    window.localStorage.removeItem(CONSULTATIONS_KEY)
+    return { migrated, retired: true }
   }
 }
 

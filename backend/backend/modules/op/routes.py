@@ -40,6 +40,7 @@ from utils.database import (
     call_op_visit_to_doctor,
     release_op_payment_hold,
     save_op_consultation,
+    get_op_consultation,
     add_op_vitals,
     check_patient_match,
     get_eligible_op_doctors,
@@ -177,12 +178,21 @@ def op_visit_status_update(appointment_id):
     return jsonify({"status": "ok", "op_status": status})
 
 
+@op_bp.get("/api/op/visits/<int:appointment_id>/consultation")
+@require_permissions("patients.read")
+def op_visit_consultation_get(appointment_id):
+    data = get_op_consultation(appointment_id, hospital_id=current_hospital_id())
+    if not data:
+        return jsonify({"error": "OP visit not found"}), 404
+    return jsonify(data)
+
+
 @op_bp.put("/api/op/visits/<int:appointment_id>/consultation")
 @require_any_permission("op.schedules.write", "patients.clinical.write")
 def op_visit_consultation(appointment_id):
     payload = request.get_json(force=True) or {}
-    if not payload.get("diagnosis") and not payload.get("advice") and not payload.get("medicines") and not payload.get("notes"):
-        return jsonify({"error": "Consultation requires diagnosis, advice, notes, or medicines"}), 400
+    if not payload.get("diagnosis") and not payload.get("advice") and not payload.get("medicines") and not payload.get("notes") and not payload.get("soap"):
+        return jsonify({"error": "Consultation requires diagnosis, advice, notes, SOAP, or medicines"}), 400
     result = save_op_consultation(
         appointment_id,
         {**payload, "doctor_username": g.current_user.get("username")},
@@ -194,7 +204,11 @@ def op_visit_consultation(appointment_id):
         return jsonify({"error": "OP visit must be checked in or under consultation"}), 409
     if result == "payment_pending":
         return jsonify({"error": "payment_pending", "message": "The consultation bill is unpaid; the visit cannot proceed yet"}), 409
+    if result == "smartrx_ack_required":
+        return jsonify({"error": "smartrx_ack_required", "message": "Critical SmartRx medication alerts must be acknowledged before sending"}), 409
     log_audit_event("create", "op_consultation", str(appointment_id), {"diagnosis": payload.get("diagnosis")})
+    if isinstance(result, dict):
+        return jsonify({"status": "ok", "op_status": "completed", **result})
     return jsonify({"status": "ok", "op_status": "completed"})
 
 
@@ -250,7 +264,7 @@ def op_visit_release_hold(appointment_id):
 
 
 @op_bp.post("/api/op/visits/<int:appointment_id>/further-action")
-@require_permissions("op.schedules.write")
+@require_any_permission("op.schedules.write", "patients.clinical.write")
 def op_visit_further_action(appointment_id):
     payload = request.get_json(force=True) or {}
     action = payload.get("action") or "none"
@@ -261,10 +275,15 @@ def op_visit_further_action(appointment_id):
         notes=notes,
         hospital_id=current_hospital_id(),
         actor=g.current_user.get("username"),
+        details=payload,
     )
     if result == "not_found":
         return jsonify({"error": "OP visit not found"}), 404
+    if result == "concern_doctor_required":
+        return jsonify({"error": "concern_doctor_required", "message": "Concern doctor is required when admitting a patient"}), 422
     log_audit_event("update", "op_further_action", str(appointment_id), {"action": action, "notes": notes})
+    if isinstance(result, dict):
+        return jsonify(result)
     return jsonify({"status": "ok", "further_action": action})
 
 

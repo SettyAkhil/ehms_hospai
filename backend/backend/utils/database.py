@@ -5343,30 +5343,47 @@ def transition_op_status(appointment_id, status, hospital_id=None, actor=None):
 def save_op_consultation(appointment_id, data, hospital_id=None):
     scoped_hospital_id = hospital_id or resolve_hospital_id()
     doctor_username = data.get("doctor_username") or "doctor"
+    medicines = data.get("medicines") or []
+    critical_unacked = data.get("smartrx_unacknowledged_criticals") or []
+    if medicines and critical_unacked:
+        return "smartrx_ack_required"
+
     with get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("SELECT * FROM appointments WHERE id = ? AND hospital_id = ? FOR UPDATE", (appointment_id, scoped_hospital_id))
         appointment = cursor.fetchone()
         if not appointment:
             return "not_found"
-        if appointment["status"] not in ("checked_in", "in_consultation", "scheduled"):
+        if appointment["status"] not in ("checked_in", "in_consultation", "scheduled", "completed"):
             return "invalid_status"
         if appointment.get("payment_hold"):
             return "payment_pending"
 
-        # Save Clinical Notes
+        soap = data.get("soap")
+        soap_json = json.dumps(soap) if isinstance(soap, dict) else (soap if isinstance(soap, str) else None)
+        summary = data.get("summary") or ""
+        raw_text = data.get("raw_text") or ""
+
+        # Save Clinical Notes (linked to both appointment_id and encounter_id)
         cursor.execute(
             """
-            INSERT INTO clinical_notes (encounter_id, patient_id, chief_complaint, notes, follow_up)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO clinical_notes (
+                encounter_id, appointment_id, patient_id, chief_complaint, notes, follow_up,
+                soap_json, summary, raw_text, doctor_username
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            RETURNING id
             """,
             (
-                appointment["encounter_id"], appointment["patient_id"],
+                appointment["encounter_id"], appointment_id, appointment["patient_id"],
                 data.get("chief_complaint") or appointment.get("chief_complaint") or "",
                 data.get("advice") or data.get("notes") or "",
-                data.get("follow_up")
+                data.get("follow_up"),
+                soap_json, summary, raw_text, doctor_username,
             ),
         )
+        note_row = cursor.fetchone()
+        consultation_id = note_row["id"] if isinstance(note_row, dict) else note_row[0]
 
         # Save Diagnosis Record
         diagnosis = (data.get("diagnosis") or "").strip()
@@ -5376,16 +5393,27 @@ def save_op_consultation(appointment_id, data, hospital_id=None):
                 (appointment["encounter_id"], appointment["patient_id"], diagnosis),
             )
 
-        # Save Prescriptions
-        medicines = data.get("medicines")
+        # Save Prescriptions with SmartRx audit metadata
+        prescription_id = None
         if medicines:
+            smartrx_checked = 1 if data.get("smartrx_checked", True) else 0
+            smartrx_acks = data.get("smartrx_acks")
+            smartrx_acks_json = json.dumps(smartrx_acks) if smartrx_acks is not None else None
             cursor.execute(
                 """
-                INSERT INTO pharmacy_prescriptions (hospital_id, patient_id, doctor_username, doc_id, medicines_json)
-                VALUES (?, ?, ?, ?, ?) RETURNING id
+                INSERT INTO pharmacy_prescriptions (
+                    hospital_id, patient_id, appointment_id, encounter_id,
+                    doctor_username, doc_id, medicines_json, smartrx_checked, smartrx_acks_json
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
                 """,
-                (scoped_hospital_id, appointment["patient_id"], doctor_username, None, json.dumps(medicines)),
+                (
+                    scoped_hospital_id, appointment["patient_id"], appointment_id, appointment["encounter_id"],
+                    doctor_username, None, json.dumps(medicines), smartrx_checked, smartrx_acks_json,
+                ),
             )
+            rx_row = cursor.fetchone()
+            prescription_id = rx_row["id"] if isinstance(rx_row, dict) else rx_row[0]
 
         # Save Lab / Diagnostic orders if any
         tests = data.get("tests") or []
@@ -5403,6 +5431,8 @@ def save_op_consultation(appointment_id, data, hospital_id=None):
 
         further_action = (data.get("further_action") or "none").lower()
         further_action_notes = data.get("further_action_notes") or ""
+        disposition = data.get("disposition")
+        disposition_json = json.dumps(disposition) if isinstance(disposition, dict) else None
 
         # Update appointment & encounter
         cursor.execute(
@@ -5412,10 +5442,11 @@ def save_op_consultation(appointment_id, data, hospital_id=None):
                 op_status = 'consultation_completed',
                 further_action = ?,
                 further_action_notes = ?,
+                disposition_data_json = COALESCE(?, disposition_data_json),
                 consultation_completed_at = COALESCE(consultation_completed_at, CURRENT_TIMESTAMP)
             WHERE id = ? AND hospital_id = ?
             """,
-            (further_action, further_action_notes, appointment_id, scoped_hospital_id),
+            (further_action, further_action_notes, disposition_json, appointment_id, scoped_hospital_id),
         )
         cursor.execute(
             "UPDATE encounters SET status = 'completed', further_action = ? WHERE id = ? AND hospital_id = ?",
@@ -5429,7 +5460,58 @@ def save_op_consultation(appointment_id, data, hospital_id=None):
         )
 
         conn.commit()
-        return "ok"
+        return {"status": "ok", "consultation_id": consultation_id, "prescription_id": prescription_id}
+
+
+def get_op_consultation(appointment_id, hospital_id=None):
+    scoped_hospital_id = hospital_id or resolve_hospital_id()
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT id, encounter_id, patient_id, doctor_name, further_action, further_action_notes, disposition_data_json FROM appointments WHERE id = ? AND hospital_id = ?",
+            (appointment_id, scoped_hospital_id),
+        )
+        appointment = cursor.fetchone()
+        if not appointment:
+            return None
+
+        cursor.execute(
+            """
+            SELECT * FROM clinical_notes
+            WHERE appointment_id = ? OR (appointment_id IS NULL AND encounter_id = ?)
+            ORDER BY id DESC LIMIT 1
+            """,
+            (appointment_id, appointment["encounter_id"]),
+        )
+        note = cursor.fetchone()
+
+        cursor.execute(
+            "SELECT diagnosis_name FROM diagnosis_records WHERE encounter_id = ? ORDER BY id DESC",
+            (appointment["encounter_id"],),
+        )
+        diagnoses = [r["diagnosis_name"] if isinstance(r, dict) else r[0] for r in cursor.fetchall()]
+
+        cursor.execute(
+            """
+            SELECT * FROM pharmacy_prescriptions
+            WHERE hospital_id = ? AND (appointment_id = ? OR (appointment_id IS NULL AND encounter_id = ?))
+            ORDER BY id DESC
+            """,
+            (scoped_hospital_id, appointment_id, appointment["encounter_id"]),
+        )
+        prescriptions = cursor.fetchall()
+
+        return {
+            "appointment_id": appointment_id,
+            "encounter_id": appointment["encounter_id"],
+            "patient_id": appointment["patient_id"],
+            "clinical_note": dict(note) if note else None,
+            "diagnoses": diagnoses,
+            "prescriptions": [dict(rx) for rx in prescriptions],
+            "further_action": appointment.get("further_action"),
+            "further_action_notes": appointment.get("further_action_notes"),
+            "disposition": json.loads(appointment["disposition_data_json"]) if appointment.get("disposition_data_json") else None,
+        }
 
 
 def add_op_vitals(appointment_id, data, hospital_id=None, actor=None):
@@ -5632,8 +5714,24 @@ def release_op_payment_hold(appointment_id, reason, hospital_id=None, actor=None
         return "ok"
 
 
-def set_op_further_action(appointment_id, action, notes=None, hospital_id=None, actor=None):
+def set_op_further_action(appointment_id, action, notes=None, hospital_id=None, actor=None, details=None):
     scoped_hospital_id = hospital_id or resolve_hospital_id()
+    clean_action = (action or "none").strip().lower()
+    details = details if isinstance(details, dict) else {}
+
+    if clean_action == "admit" and not (details.get("concern_doctor") or details.get("concernDoctor")):
+        return "concern_doctor_required"
+
+    disposition_payload = {
+        "action": clean_action,
+        "notes": notes or "",
+        "follow_up_date": details.get("follow_up_date") or details.get("followUpDate"),
+        "concern_doctor": details.get("concern_doctor") or details.get("concernDoctor"),
+        "bed_request": details.get("bed_request") or details.get("bedRequest"),
+        "referred_to": details.get("referred_to") or details.get("referredTo"),
+        "recorded_by": actor,
+    }
+
     with get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("SELECT * FROM appointments WHERE id = ? AND hospital_id = ? FOR UPDATE", (appointment_id, scoped_hospital_id))
@@ -5641,10 +5739,9 @@ def set_op_further_action(appointment_id, action, notes=None, hospital_id=None, 
         if not appointment:
             return "not_found"
 
-        clean_action = (action or "none").lower()
         cursor.execute(
-            "UPDATE appointments SET further_action = ?, further_action_notes = ? WHERE id = ? AND hospital_id = ?",
-            (clean_action, notes or "", appointment_id, scoped_hospital_id),
+            "UPDATE appointments SET further_action = ?, further_action_notes = ?, disposition_data_json = ? WHERE id = ? AND hospital_id = ?",
+            (clean_action, notes or "", json.dumps(disposition_payload), appointment_id, scoped_hospital_id),
         )
         if appointment.get("encounter_id"):
             cursor.execute(
@@ -5652,14 +5749,28 @@ def set_op_further_action(appointment_id, action, notes=None, hospital_id=None, 
                 (clean_action, appointment["encounter_id"], scoped_hospital_id),
             )
 
+        summary_parts = [f"Disposition: {clean_action.upper()}"]
+        if disposition_payload.get("concern_doctor"):
+            summary_parts.append(f"Concern Doctor: {disposition_payload['concern_doctor']}")
+        if disposition_payload.get("bed_request"):
+            bed = disposition_payload["bed_request"]
+            bed_desc = bed.get("ward") or bed.get("bedType") or str(bed) if isinstance(bed, dict) else str(bed)
+            summary_parts.append(f"Bed Request: {bed_desc}")
+        if disposition_payload.get("follow_up_date"):
+            summary_parts.append(f"Follow-up: {disposition_payload['follow_up_date']}")
+        if disposition_payload.get("referred_to"):
+            summary_parts.append(f"Referred To: {disposition_payload['referred_to']}")
+        if notes:
+            summary_parts.append(notes)
+
         record_op_timeline_event(
             appointment_id, "Further Action Routed",
-            f"Next Action: {clean_action.upper()}{' - ' + notes if notes else ''}",
+            " | ".join(summary_parts),
             actor=actor, hospital_id=scoped_hospital_id
         )
 
         conn.commit()
-        return "ok"
+        return {"status": "ok", "further_action": clean_action, "disposition": disposition_payload}
 
 
 def get_op_timeline(appointment_id, hospital_id=None):
@@ -7299,11 +7410,23 @@ def ensure_op_tables(conn):
     _ensure_column(cursor, "appointments", "payment_hold_release_reason", "TEXT")
     _ensure_column(cursor, "appointments", "called_at", "TIMESTAMP")
     _ensure_column(cursor, "appointments", "called_by", "TEXT")
+    _ensure_column(cursor, "appointments", "disposition_data_json", "TEXT")
 
     # Encounters schema
     _ensure_column(cursor, "encounters", "symptom_duration", "TEXT")
     _ensure_column(cursor, "encounters", "symptom_severity", "TEXT DEFAULT 'moderate'")
     _ensure_column(cursor, "encounters", "further_action", "TEXT")
+
+    # Clinical notes & prescriptions Phase B linkage
+    _ensure_column(cursor, "clinical_notes", "appointment_id", "INTEGER")
+    _ensure_column(cursor, "clinical_notes", "soap_json", "TEXT")
+    _ensure_column(cursor, "clinical_notes", "summary", "TEXT")
+    _ensure_column(cursor, "clinical_notes", "raw_text", "TEXT")
+    _ensure_column(cursor, "clinical_notes", "doctor_username", "TEXT")
+    _ensure_column(cursor, "pharmacy_prescriptions", "appointment_id", "INTEGER")
+    _ensure_column(cursor, "pharmacy_prescriptions", "encounter_id", "INTEGER")
+    _ensure_column(cursor, "pharmacy_prescriptions", "smartrx_checked", "INTEGER DEFAULT 0")
+    _ensure_column(cursor, "pharmacy_prescriptions", "smartrx_acks_json", "TEXT")
 
     # Patient vitals schema
     _ensure_column(cursor, "patient_vitals", "spo2", "TEXT")
