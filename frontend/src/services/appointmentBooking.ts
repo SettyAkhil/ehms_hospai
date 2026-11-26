@@ -2,6 +2,8 @@ import { db } from "./db"
 import { getDoctorByName, getDoctorConsultationFee } from "./doctorMaster"
 import { notifyAppointmentBooked } from "./patientMessaging"
 import { BillingDatabase } from "./billingDb"
+import { apiFetch } from "../lib/api"
+import { opRegistrationFee } from "./opFees"
 
 /**
  * Booking an outpatient appointment -- the one place that turns a booking into a
@@ -48,6 +50,52 @@ export interface BookedAppointment {
   consultationFee: number
 }
 
+/**
+ * Tell the server which doctor the visit is booked with and what the consultation costs. The server raises the
+ * consultation invoice (unpaid) from this, so every billing desk sees the patient -- not only this browser. Booking
+ * never fails because of it (the visit is already held at reception here), but a refusal is surfaced, not hidden.
+ */
+async function syncBookingToServer(encounterId: string, doctor: string, fee: number, registrationFee = 0, department?: string): Promise<void> {
+  const appointmentId = (db.getEncounterById(encounterId) as any)?.dbAppointmentId
+  if (appointmentId == null) return
+  try {
+    await apiFetch(`/api/op/visits/${encodeURIComponent(String(appointmentId))}/assign`, {
+      method: "POST",
+      body: JSON.stringify({ doctor_name: doctor, consultation_fee: fee, registration_fee: registrationFee, department }),
+    })
+  } catch (error: any) {
+    console.warn("The server did not record the booking for", encounterId, error?.message || error)
+    // Staff must see this: the patient is held here, but no other desk can bill or call them until the server has the booking.
+    // (Loaded on demand: the toast library needs a document, and this service is also run without one.)
+    void import("react-hot-toast")
+      .then((m) => m.default.error(`The server did not record this booking (${error?.message || "server unreachable"}). Book again, or tell billing.`, { duration: 8000 }))
+      .catch(() => undefined)
+    try {
+      window.dispatchEvent(new CustomEvent("hospai_booking_sync_failed", { detail: { encounterId, error: error?.message || "server unreachable" } }))
+    } catch {
+      /* not in a browser */
+    }
+  }
+}
+
+/**
+ * Release a held visit without payment (an authorised exception). The server decides, records who and why, and refuses anyone
+ * without billing rights; the local hold is lifted only after it agrees. A visit the server never held has nothing to release there.
+ */
+export async function releaseVisitHold(encounterId: string, reason: string): Promise<void> {
+  const appointmentId = (db.getEncounterById(encounterId) as any)?.dbAppointmentId
+  if (appointmentId == null) return
+  try {
+    await apiFetch(`/api/op/visits/${encodeURIComponent(String(appointmentId))}/release-hold`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    })
+  } catch (error: any) {
+    if (error?.status === 409) return // the server was not holding it (already paid or released)
+    throw error
+  }
+}
+
 /** Create the pending consultation bill at once, so Billing shows it the moment the appointment is booked. */
 function raiseConsultationBill(encounterId: string): void {
   try {
@@ -75,6 +123,9 @@ export async function bookAppointment(
     const existing = db.getEncounterById(booking.encounterId)
     const token = `${booking.dept.charAt(0).toUpperCase()}-${existing?.opNumber || "OP"}`
 
+    const fee = getDoctorConsultationFee(booking.doctor)
+    const regFee = existing?.billing?.registrationFee !== undefined ? existing.billing.registrationFee : (existing?.isNew !== false ? 100 : 0)
+
     db.updateEncounter(booking.encounterId, {
       dept: booking.dept,
       assignedDoctor: booking.doctor,
@@ -92,6 +143,14 @@ export async function bookAppointment(
         }),
         doctorAssigned: booking.time,
       },
+      billing: {
+        registrationFee: regFee,
+        consultationFee: fee,
+        labFee: existing?.billing?.labFee ?? 0,
+        total: (regFee || 0) + fee,
+        status: existing?.billing?.status === "Paid" ? "Paid" : "Pending",
+        mode: existing?.billing?.mode || "Cash",
+      },
     })
 
     const phone = existing?.phone || booking.phone
@@ -106,9 +165,10 @@ export async function bookAppointment(
       token,
       phone,
       time: booking.time,
-      consultationFee: getDoctorConsultationFee(booking.doctor),
+      consultationFee: fee,
     }
     raiseConsultationBill(booking.encounterId)
+    await syncBookingToServer(booking.encounterId, booking.doctor, booked.consultationFee, existing ? opRegistrationFee(existing as any) : 0, booking.dept)
     notifyAppointmentBooked(booked)
     return booked
   }
@@ -127,6 +187,9 @@ export async function bookAppointment(
   })
 
   const token = `${booking.dept.charAt(0).toUpperCase()}-${encounter.opNumber}`
+  const fee = getDoctorConsultationFee(booking.doctor)
+  const regFee = encounter.billing?.registrationFee !== undefined ? encounter.billing.registrationFee : (encounter.isNew !== false ? 100 : 0)
+
   db.updateEncounter(encounter.id, {
     dept: booking.dept,
     assignedDoctor: booking.doctor,
@@ -135,6 +198,14 @@ export async function bookAppointment(
     status: "Doctor Assigned",
     paymentHold: true,
     timestamps: { ...encounter.timestamps, doctorAssigned: booking.time },
+    billing: {
+      registrationFee: regFee,
+      consultationFee: fee,
+      labFee: 0,
+      total: (regFee || 0) + fee,
+      status: "Pending",
+      mode: "Cash",
+    },
   })
 
   const booked: BookedAppointment = {
@@ -148,9 +219,10 @@ export async function bookAppointment(
     token,
     phone: booking.phone,
     time: booking.time,
-    consultationFee: getDoctorConsultationFee(booking.doctor),
+    consultationFee: fee,
   }
   raiseConsultationBill(encounter.id)
+  await syncBookingToServer(encounter.id, booking.doctor, fee, regFee || 0, booking.dept)
   notifyAppointmentBooked(booked)
   return booked
 }

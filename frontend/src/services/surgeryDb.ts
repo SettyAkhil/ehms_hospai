@@ -514,51 +514,7 @@ export class OtGateError extends Error {
 const CACHE_KEY = "hospai_surgery_cases_cache_v1"
 const CHANNEL_NAME = "hospai_surgery_updates"
 
-const DEFAULT_SURGEON_CARDS: SurgeonPreferenceCard[] = [
-  {
-    id: "SPC-101",
-    surgeonName: "Dr. Adams",
-    specialty: "Orthopedics",
-    procedure: "Total Knee Replacement",
-    gloveSize: "7.5 Powder-Free",
-    preferredTrays: [
-      "Major Ortho Instrument Set #3",
-      "Stryker Power Tool Kit",
-      "Knee Trial Implants Set",
-    ],
-    suturePreferences: [
-      "Ethicon Vicryl 2-0",
-      "Monocryl 3-0 Cutting",
-      "Stapler 35 Wide",
-    ],
-    disposables: [
-      "Coban 4 inch",
-      "Aquacel Ag Surgical Dressing",
-      "Suction Tubing x2",
-    ],
-    specialInstructions:
-      "Tourniquet pressure 250mmHg right thigh. Prefers pulsatile lavage prior to cementation.",
-  },
-  {
-    id: "SPC-102",
-    surgeonName: "Dr. Vikram Seth",
-    specialty: "General & Laparoscopy",
-    procedure: "Laparoscopic Cholecystectomy",
-    gloveSize: "8.0 Micro-textured",
-    preferredTrays: [
-      "Karl Storz 4K Laparoscopic Tower Set",
-      "Veress Needle & Trocar Pack (10mm/5mm)",
-    ],
-    suturePreferences: ["Endoloop Vicryl 0", "PDS II 3-0 Subcuticular"],
-    disposables: [
-      "Endo Catch Bag 10mm",
-      "Harmonic Scalpel Shears",
-      "CO2 Insufflation Tubing",
-    ],
-    specialInstructions:
-      "Position patient in reverse Trendelenburg with left tilt. Keep cholangiography set on standby.",
-  },
-]
+const DEFAULT_SURGEON_CARDS: SurgeonPreferenceCard[] = []
 
 export const DEFAULT_SEED_CASES: SurgicalCase[] = []
 

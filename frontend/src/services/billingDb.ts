@@ -4081,15 +4081,8 @@ export class BillingDatabase {
       reason: `Payment receipt ${newPayment.receiptNo} of ₹${newPayment.amount.toLocaleString("en-IN")} collected via ${newPayment.paymentMethod} (Ref: ${newPayment.transactionRef}). Remaining due: ₹${newBalanceDue.toLocaleString("en-IN")}.`,
     })
 
-    const numericInvId = parseInt((claim.invoiceNo || invoiceId).replace(/\D/g, "")) || 1
-    apiFetch(`/api/billing/invoices/${numericInvId}/payments`, {
-      method: "POST",
-      body: JSON.stringify({
-        amount: payment.amount,
-        payment_mode: payment.paymentMethod ? payment.paymentMethod.toLowerCase() : "cash",
-        gateway_ref: payment.transactionRef || newPayment.transactionRef,
-      }),
-    }).catch(() => {})
+    // The server is told about a payment only through postServerPayment (a bill that lives on the server). This used to
+    // guess an invoice id from the digits of the invoice number and post there, which hit the wrong invoice or none.
 
     // Automatically dispatch financial clearance to Radiology & Laboratory ONLY when fully settled (newBalanceDue === 0)
     try {
@@ -6577,6 +6570,11 @@ export class BillingDatabase {
         window.sessionStorage.setItem(
           "hospai_billing_preselected_claim",
           idOrInvoiceNo,
+        )
+        window.dispatchEvent(
+          new CustomEvent("hospai_billing_preselected_claim_changed", {
+            detail: idOrInvoiceNo,
+          }),
         )
       }
     } catch {

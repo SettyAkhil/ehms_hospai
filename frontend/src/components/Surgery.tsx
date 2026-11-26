@@ -10,6 +10,7 @@ import OrLiveBoardView from "./surgery/OrLiveBoardView";
 import PatientJourneyKanbanView from "./surgery/PatientJourneyKanbanView";
 import LiveIntraOpMonitorView from "./surgery/LiveIntraOpMonitorView";
 import PacuRecoveryView from "./surgery/PacuRecoveryView";
+import { getDoctorMaster } from "../services/doctorMaster";
 import WardPostOpCareView from "./surgery/WardPostOpCareView";
 import ScheduleSurgeryModal from "./surgery/ScheduleSurgeryModal";
 import { StatEmergencyModal } from "./surgery/StatEmergencyModal";
@@ -552,21 +553,20 @@ export default function Surgery({ onOpenPatientRecord }: SurgeryProps = {}) {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 text-xs">
-              {[
-                { name: "Dr. Adams", specialty: "Orthopedic & Trauma", count: 42, onCall: true, room: "OR 3" },
-                { name: "Dr. Rodriguez", specialty: "Cardiothoracic Surgery", count: 38, onCall: true, room: "OR 1" },
-                { name: "Dr. Chen", specialty: "General & Laparoscopic", count: 56, onCall: false, room: "OR 2" },
-                { name: "Dr. Gupta", specialty: "Neurosurgery", count: 29, onCall: false, room: "OR 4" },
-                { name: "Dr. Williams", specialty: "Urology & Renal Transplant", count: 35, onCall: false, room: "OR 2" },
-                { name: "Dr. Shah", specialty: "ENT & Head-Neck Surgery", count: 48, onCall: false, room: "OR 3" },
-              ].map((s, i) => (
+              {getDoctorMaster().map((d) => ({
+                name: d.name,
+                specialty: d.specialty || "",
+                count: cases.filter((c) => c.surgeon === d.name).length,
+                onCall: false,
+                room: d.room || "",
+              })).map((s, i) => (
                 <div
                   key={i}
                   className="border border-[#DDE2EC] rounded-xl p-4 bg-[#F8FAFC] flex flex-col justify-between shadow-2xs hover:bg-white hover:border-blue-300 transition-all"
                 >
                   <div className="flex items-center gap-3">
                     <div className="w-10 h-10 rounded-full bg-[#1E3A6E] text-white font-bold text-xs flex items-center justify-center shadow-xs ring-2 ring-blue-100">
-                      {s.name.split(" ")[1][0]}
+                      {(s.name.replace(/^Dr\.?\s+/i, "")[0] || "?").toUpperCase()}
                     </div>
                     <div>
                       <div className="font-bold text-slate-900 text-sm flex items-center gap-1.5">
@@ -589,6 +589,11 @@ export default function Surgery({ onOpenPatientRecord }: SurgeryProps = {}) {
                   </div>
                 </div>
               ))}
+              {getDoctorMaster().length === 0 && (
+                <p className="text-xs text-slate-500 col-span-full" data-testid="surgeon-roster-empty">
+                  No doctors are registered yet. Add doctors under Administration and they will appear here.
+                </p>
+              )}
             </div>
           </div>
         )}

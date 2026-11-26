@@ -3,10 +3,14 @@ import React from "react"
 import { renderToString } from "react-dom/server"
 import SmartRxPanel from "../src/components/doctor/SmartRxPanel"
 import {
+  addAllergy,
+  allergyTexts,
   buildRequest,
   evaluatePrescription,
   explainPartialReason,
+  loadAllergies,
   medicationItems,
+  removeAllergy,
   reasonIsValid,
   requestSignature,
   sortAlerts,
@@ -99,6 +103,34 @@ async function main() {
   check("alert text is escaped, never injected as HTML", !/<script>alert/.test(hostile) && !/<img src=x/.test(hostile) && /&lt;script&gt;/.test(hostile))
   check("a change since the answer was computed is announced", /The prescription changed/.test(render({ status: "ready", outcome: ok([]) }, {}, { stale: true })))
   check("an audit-save failure is shown", /could not be saved/.test(render({ status: "ready", outcome: ok([alert()]) }, {}, { error: "The acknowledgement could not be saved (x)." })))
+
+  // ── allergies ────────────────────────────────────────────────────────────
+  const withAllergy = buildRequest({ ...patient, allergies: ["penicillin", "sulfa"] }, meds) as any
+  check("allergies on screen are sent with the check", withAllergy.patient_allergies === "penicillin; sulfa")
+  check("no allergy field is sent when none were entered", !("patient_allergies" in (buildRequest(patient, meds) as any)))
+  check("adding an allergy re-runs the check (the signature changes)",
+    requestSignature(patient, meds) !== requestSignature({ ...patient, allergies: ["penicillin"] }, meds))
+  check("allergy texts: entries win; 'no known allergy' only when nothing is entered",
+    allergyTexts([{ text: " penicillin ", saved: true }], true).join() === "penicillin" && allergyTexts([], true).join() === "NKDA" && allergyTexts([], false).length === 0)
+  const unsaved = await addAllergy("UMR-1", "  Penicillin  ", "severe")
+  check("an allergy that cannot be saved is kept on screen and says it was not saved",
+    unsaved.saved === false && unsaved.text === "Penicillin" && unsaved.severity === "severe" && /Not saved to the patient record/.test(unsaved.note || ""))
+  check("removing an on-screen-only allergy needs no server", (await removeAllergy("UMR-1", unsaved)) === true)
+  check("a record that cannot be read gives an empty list, not an error", (await loadAllergies("UMR-1")).length === 0)
+
+  const allergyProps = (over: any = {}) => ({ entries: [], noKnownAllergy: false, onAdd: () => {}, onRemove: () => {}, onNoKnownAllergy: () => {}, ...over })
+  const none = render({ status: "idle" }, {}, { allergies: allergyProps() })
+  check("no allergies recorded: the panel says the check cannot test for allergies", /smartrx-allergy-missing/.test(none) && /cannot test for allergies/.test(none))
+  check("the 'no known drug allergies' confirmation is offered only while the list is empty",
+    /No known drug allergies/.test(none) && !/No known drug allergies/.test(render({ status: "idle" }, {}, { allergies: allergyProps({ entries: [{ text: "Sulfa", saved: true, kind: "class" }] }) })))
+  check("a confirmed 'no known allergies' is shown as such", /confirmed on this screen/.test(render({ status: "idle" }, {}, { allergies: allergyProps({ noKnownAllergy: true }) })))
+  const listed = render({ status: "idle" }, {}, { allergies: allergyProps({ entries: [
+    { id: 1, text: "Penicillin", saved: true, kind: "class", severity: "severe" },
+    { text: "Peanuts", saved: true, kind: "unmapped", note: "Saved, but not recognised as a drug or drug class, so it will not be checked against prescriptions." },
+    { text: "Aspirin", saved: false, note: "Not saved to the patient record (offline)." }] }) })
+  check("recorded allergies show with severity and a remove control", /Penicillin/.test(listed) && /severe/.test(listed) && /Remove Penicillin/.test(listed))
+  check("an allergy the engine cannot check, and one that was not saved, are both called out", /will not be checked against prescriptions/.test(listed) && /Not saved to the patient record/.test(listed))
+  check("a failed allergy removal is reported", /could not be removed/.test(render({ status: "idle" }, {}, { allergies: allergyProps({ error: "Penicillin could not be removed from the record. Try again." }) })))
 
   console.log(results.join("\n"))
   console.log(failed ? `${failed} FAILED` : "ALL SMARTRX CHECKS PASSED")

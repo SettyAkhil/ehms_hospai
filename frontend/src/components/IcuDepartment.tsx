@@ -1172,7 +1172,7 @@ export default function ICU({
                             {
                               key: "consultant_name",
                               label: "Consultant",
-                              placeholder: "Dr. Rao",
+                              placeholder: "Doctor name",
                             },
                           ]}
                           onSubmit={async (v) => {

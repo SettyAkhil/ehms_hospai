@@ -19,64 +19,7 @@ import type {
 } from "./pharmacyDb"
 
 // ── Categories ─────────────────────────────────────────────────────────────
-export const SEED_CATEGORIES: AppCategory[] = [
-  {
-    id: "CAT-01",
-    categoryName: "Antibiotics & Antimicrobials",
-    description: "Broad & narrow spectrum systemic antibacterial agents and antivirals",
-    status: "Active",
-    createdAt: "2026-01-10T09:00:00.000Z",
-  },
-  {
-    id: "CAT-02",
-    categoryName: "Analgesics, Antipyretics & NSAIDs",
-    description: "Non-opioid and opioid analgesics, antipyretics, and anti-inflammatory drugs",
-    status: "Active",
-    createdAt: "2026-01-10T09:00:00.000Z",
-  },
-  {
-    id: "CAT-03",
-    categoryName: "Cardiovascular & Antihypertensives",
-    description: "Antihypertensives, statins, antiplatelet, and cardiac glycosides",
-    status: "Active",
-    createdAt: "2026-01-10T09:00:00.000Z",
-  },
-  {
-    id: "CAT-04",
-    categoryName: "Antidiabetic & Metabolic",
-    description: "Oral hypoglycemics, insulins, GLP-1 receptor agonists, and metabolic agents",
-    status: "Active",
-    createdAt: "2026-01-10T09:00:00.000Z",
-  },
-  {
-    id: "CAT-05",
-    categoryName: "Gastrointestinal & Antacids",
-    description: "Proton pump inhibitors, H2 blockers, antiemetics, and bowel regulators",
-    status: "Active",
-    createdAt: "2026-01-10T09:00:00.000Z",
-  },
-  {
-    id: "CAT-06",
-    categoryName: "Respiratory & Anti-Allergy",
-    description: "Bronchodilators, inhaled corticosteroids, antihistamines, and mucolytics",
-    status: "Active",
-    createdAt: "2026-01-10T09:00:00.000Z",
-  },
-  {
-    id: "CAT-07",
-    categoryName: "Critical Care & IV Fluids",
-    description: "Crystalloids, colloids, emergency injectables, and electrolyte concentrates",
-    status: "Active",
-    createdAt: "2026-01-10T09:00:00.000Z",
-  },
-  {
-    id: "CAT-08",
-    categoryName: "Vitamins, Minerals & Nutrients",
-    description: "Nutritional supplements, hematinics, calcium supplements, and electrolytes",
-    status: "Active",
-    createdAt: "2026-01-10T09:00:00.000Z",
-  },
-]
+export const SEED_CATEGORIES: AppCategory[] = []
 
 // ── Suppliers ──────────────────────────────────────────────────────────────
 export const SEED_SUPPLIERS: AppSupplier[] = []
@@ -91,27 +34,3 @@ export const SEED_GRNS: AppGRN[] = []
 export const SEED_RETURNS: AppPharmacyReturn[] = []
 export const SEED_AUDIT_LOGS: AppAuditLog[] = []
 export const SEED_NOTIFICATIONS: AppNotification[] = []
-
-// ── No-Op Helpers (Preserves Type Compatibility without Auto-Seeding) ───────
-
-export function seedPharmacyHospitalData(_force: boolean = false): void {
-  // Permanent no-op: Clean hospital database state without any mock data
-}
-
-export function seedTestPrescriptionForSelling(): void {
-  // Permanent no-op
-}
-
-export function createThreeScenarioPrescriptions(): AppPrescription[] {
-  // Return empty list to prevent injecting mock prescriptions
-  return []
-}
-
-export function seedThreeScenarioPrescriptions(): AppPrescription[] {
-  // Permanent no-op
-  return []
-}
-
-export function ensurePharmacyDataSeeded(): void {
-  // Permanent no-op: Real hospital operates exclusively on user data
-}

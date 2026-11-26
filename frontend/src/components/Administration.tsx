@@ -415,7 +415,7 @@ export default function Administration({
     variantProtocol: "Plain",
     hospitalAvailability: "Enabled",
     tariffReference: "Existing Billing tariff",
-    responsibleInCharge: "Dr. Sunita Rao (Senior Radiologist)",
+    responsibleInCharge: "",
     reportTemplate: "Approved CT Brain Plain Template",
     price: "",
     tat: "2 Hours",
@@ -2061,7 +2061,7 @@ export default function Administration({
       variantProtocol: "Plain",
       hospitalAvailability: "Enabled",
       tariffReference: "Existing Billing tariff",
-      responsibleInCharge: "Dr. Sunita Rao (Senior Radiologist)",
+      responsibleInCharge: "",
       reportTemplate: "Approved CT Brain Plain Template",
       price: "",
       tat: "2 Hours",
@@ -5833,7 +5833,7 @@ export default function Administration({
                   </label>
                   <input
                     type="text"
-                    placeholder="e.g. Dr. Sunita Rao (Senior Radiologist)"
+                    placeholder="Name and designation of the radiologist in charge"
                     value={newTariffForm.responsibleInCharge}
                     onChange={(e) =>
                       setNewTariffForm({

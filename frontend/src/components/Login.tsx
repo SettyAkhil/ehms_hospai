@@ -17,8 +17,8 @@ import {
   TriangleAlert,
   User,
 } from "lucide-react"
-import { apiFetch, LOCAL_MOCKS_ENABLED } from "../lib/api"
-import { RoleDatabase, ALL_SYSTEM_MODULES, type AppUser } from "../services/roleDb"
+import { apiFetch } from "../lib/api"
+import { RoleDatabase, ALL_SYSTEM_MODULES } from "../services/roleDb"
 import { HospAILogo } from "./HospAILogo"
 import { KalpraLogo } from "./KalpraLogo"
 import "./Login.css"
@@ -106,7 +106,7 @@ const NAVIGATION_MODULE_ALIASES: Record<string, string[]> = {
     "pharmacy", "pharmacy_dispensing", "pharmacy_rx", "pharmacy_returns",
     "pharmacy_medicine", "pharmacy_suppliers", "pharmacy_ocr",
     "pharmacy_supplier_returns", "pharmacy_ledger", "pharmacy_expiry",
-    "pharmacy_write_off", "pharmacy_analytics", "pharmacy_notifications", "pharmacy_audit"
+    "pharmacy_write_off", "pharmacy_analytics", "pharmacy_notifications", "pharmacy_audit", "pharmacy_smartrx"
   ],
   surgery: ["surgery"],
   symptom_ai: ["intelligence", "symptom_ai", "clinical_rag", "clinical_summaries", "bulk_ai", "nl_filtering"],
@@ -485,20 +485,6 @@ export default function Login({ onLogin }: LoginProps) {
     setError("")
     setLoading(true)
 
-    // Offline / standalone development only: a local account matched by the exact
-    // password the administrator stored for it, and by the selected role.
-    // Disabled in deployed builds, and never used to override the server.
-    let foundUser: AppUser | undefined
-    if (LOCAL_MOCKS_ENABLED) {
-      try {
-        const local = RoleDatabase.authenticate(username, password)?.user
-        const localIsAdmin = local?.roleId === "ROLE_ADMIN" || local?.username.toLowerCase() === "admin"
-        if (local && (localIsAdmin || local.roleId === roleIdToSend)) foundUser = local
-      } catch {
-        // ignore
-      }
-    }
-
     try {
       let authenticated: AuthenticatedUser | undefined
       try {
@@ -509,44 +495,15 @@ export default function Login({ onLogin }: LoginProps) {
             password,
             selected_role_id: roleIdToSend,
           }),
-          timeoutMs: LOCAL_MOCKS_ENABLED ? 1500 : 15000,
+          timeoutMs: 15000,
         })
         if (response?.error) {
           throw Object.assign(new Error(response.error), { status: 401 })
         }
         authenticated = response?.user
       } catch (backendErr: any) {
-        const status = backendErr?.status
-        if (typeof status === "number" && status < 500 && status !== 404) {
-          // The server answered (wrong credentials, inactive account, role
-          // mismatch, ...). Its decision is final.
-          throw backendErr
-        }
-        if (!foundUser) throw backendErr
-        console.warn("Backend authentication unreachable, using local development account", backendErr)
-      }
-
-      if (!authenticated?.username && foundUser) {
-        const roles = RoleDatabase.getRoles()
-        const userRole = roles.find((r) => r.id === foundUser.roleId)
-        const isSuperAdmin =
-          foundUser.username.toLowerCase() === "admin" ||
-          foundUser.roleId === "ROLE_ADMIN" ||
-          (userRole?.name || "").toLowerCase().includes("admin")
-
-        authenticated = {
-          username: foundUser.username,
-          role_key: isSuperAdmin ? "ROLE_ADMIN" : (foundUser.roleId || `ROLE_${foundUser.username.toUpperCase()}`),
-          user_type: isSuperAdmin ? "admin" : "staff",
-          full_name: foundUser.name,
-          employee_id: foundUser.staffId || foundUser.id,
-          department: foundUser.department || "Administration",
-          permissions: isSuperAdmin
-            ? [...ALL_SYSTEM_MODULES, "*", "admin"]
-            : (userRole?.allowedModules && userRole.allowedModules.length > 0
-                ? userRole.allowedModules
-                : ALL_SYSTEM_MODULES),
-        }
+        // The server's answer (or its absence) is final: there is no local sign-in.
+        throw backendErr
       }
 
       if (authenticated?.username) {

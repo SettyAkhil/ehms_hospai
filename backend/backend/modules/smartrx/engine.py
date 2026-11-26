@@ -14,6 +14,7 @@ from .context import PatientContext
 from .knowledge import KnowledgeBase
 
 _SEV_RANK = {"critical": 0, "warning": 1, "info": 2}
+_PROV_RANK = {"verified": 0, "hospital_policy": 0, "cited": 1}
 _PARENTERAL = {"iv", "im", "sc", "intravenous", "intramuscular", "subcutaneous", "parenteral", "injection", "infusion"}
 _ROUTE_ALIAS = {"intravenous": "iv", "intramuscular": "im", "subcutaneous": "sc", "subcut": "sc", "inj": "injection"}
 _LAB_PARAM = {"serum potassium": "potassium", "potassium": "potassium"}
@@ -153,14 +154,17 @@ def _rule_applies(rule, item, res, ctx: PatientContext, idx, state):
     return None
 
 
-def evaluate(cur, kb: KnowledgeBase, ctx: PatientContext, items: list, hospital_id=None) -> dict:
+FUZZY_BUDGET = 8   # typo-correction attempts per evaluation: unrecognised names must not make a request slow
+
+
+def evaluate(cur, kb: KnowledgeBase, ctx: PatientContext, items: list, hospital_id=None, mode: str = "live") -> dict:
     alerts, resolved, partial = [], [], []
     state = {"renal_unknown": {}, "not_evaluated": set()}
 
     # 1. resolve every prescribed line
     for idx, it in enumerate(items):
         name = (it.get("medicine") or it.get("name") or "").strip()
-        res = resolver_mod.resolve(cur, kb, name, it.get("strength"))
+        res = resolver_mod.resolve(cur, kb, name, it.get("strength"), allow_fuzzy=idx < FUZZY_BUDGET)
         resolved.append((idx, {**it, "name": name}, res))
 
     names_by_id = lambda moieties: ", ".join(kb.moiety_label(m) for m in moieties)  # noqa: E731
@@ -264,7 +268,8 @@ def evaluate(cur, kb: KnowledgeBase, ctx: PatientContext, items: list, hospital_
                     # A contraindication supersedes a milder dose-reduction rule for the same drug.
                     group = rule["drug_name"].lower()
                     best = renal_best.get(group)
-                    if best is None or _SEV_RANK[a["severity"]] < _SEV_RANK[best["severity"]]:
+                    # strictest severity wins; at equal severity the better-sourced rule is the one shown
+                    if best is None or (_SEV_RANK[a["severity"]], _PROV_RANK.get(a.get("provenance"), 2)) < (_SEV_RANK[best["severity"]], _PROV_RANK.get(best.get("provenance"), 2)):
                         renal_best[group] = a
                     continue
                 alerts.append(a)
@@ -274,7 +279,7 @@ def evaluate(cur, kb: KnowledgeBase, ctx: PatientContext, items: list, hospital_
     lines = [(idx, item, res, moieties_of(item, res)[0]) for idx, item, res in resolved]
     current = []
     for med in ctx.current_meds:
-        cres = resolver_mod.resolve(cur, kb, med["name"])
+        cres = resolver_mod.resolve(cur, kb, med["name"], allow_fuzzy=False)
         cing, _ = moieties_of({"name": med["name"]}, cres)
         if cing:
             current.append((med["name"], cing, med["source"]))
@@ -283,6 +288,7 @@ def evaluate(cur, kb: KnowledgeBase, ctx: PatientContext, items: list, hospital_
     alerts.extend(checks.interactions(kb, [(i, it["name"], ing) for i, it, _, ing in lines if ing], current))
     alerts.extend(checks.dose_limits(kb, ctx, [l for l in lines if l[3]], state["not_evaluated"]))
     alerts.extend(checks.reproductive(kb, ctx, [l for l in lines if l[3]], rule_covered["pregnancy"], state["not_evaluated"]))
+    alerts.extend(checks.hepatic(kb, ctx, [l for l in lines if l[3]], state["not_evaluated"]))
     alerts.extend(checks.policy_and_formulary(cur, kb, hospital_id, [l for l in lines if l[3]], rule_covered["stewardship"]))
 
     for idx, drug in state["renal_unknown"].items():
@@ -299,6 +305,7 @@ def evaluate(cur, kb: KnowledgeBase, ctx: PatientContext, items: list, hospital_
     alerts.sort(key=lambda a: (_SEV_RANK.get(a["severity"], 3), a["id"]))
     return {
         "engine_version": ENGINE_VERSION,
+        "mode": mode,
         "rule_set_version": kb.version,
         "check_status": "partial" if partial else "complete",
         "partial_reasons": sorted(set(partial)),

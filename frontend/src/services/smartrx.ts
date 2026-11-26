@@ -36,6 +36,7 @@ export interface SmartRxResult {
   evaluated_count?: number
   rule_set_version?: string
   engine_version?: string
+  mode?: string
   has_critical?: boolean
   has_warning?: boolean
   items?: { index: number; input: string; matched: boolean; ingredients: string[] }[]
@@ -47,12 +48,56 @@ export type SmartRxOutcome =
   | { kind: "ok"; result: SmartRxResult }
   | { kind: "unavailable"; message: string }
 
+/** Liver status as entered by the prescriber (never inferred): Child-Pugh class or none. */
+export type LiverDisease = "none" | "child_pugh_a" | "child_pugh_b" | "child_pugh_c"
+export const LIVER_OPTIONS: { value: LiverDisease; label: string }[] = [
+  { value: "none", label: "No known liver disease" },
+  { value: "child_pugh_a", label: "Child-Pugh A (mild)" },
+  { value: "child_pugh_b", label: "Child-Pugh B (moderate)" },
+  { value: "child_pugh_c", label: "Child-Pugh C (severe)" },
+]
+
 export interface SmartRxPatient {
   patientId: string
   encounterId?: string
   age?: number
   sex?: string
+  /** Allergies as the doctor sees them on screen (also sent when they could not be saved to the record). "NKDA" = none known. */
+  allergies?: string[]
+  /** Details entered on screen that the kidney, dose and pregnancy checks need (none of them are guessed). */
+  pregnant?: boolean
+  lactating?: boolean
+  liverDisease?: LiverDisease
+  raisedLiverEnzymes?: boolean
+  weightKg?: number
+  heightCm?: number
+  creatinineMgDl?: number
+  potassium?: number
 }
+
+export interface PatientDetails {
+  pregnant?: boolean
+  lactating?: boolean
+  liverDisease?: LiverDisease
+  raisedLiverEnzymes?: boolean
+  weightKg?: number
+  heightCm?: number
+  creatinineMgDl?: number
+  potassium?: number
+}
+
+/** Parses a typed number; undefined when empty or outside a plausible range (so a typo can never become a lab value). */
+export function parseDetail(text: string, min: number, max: number): number | undefined {
+  const n = Number(String(text).trim())
+  return text.trim() !== "" && Number.isFinite(n) && n >= min && n <= max ? n : undefined
+}
+
+export const DETAIL_LIMITS = {
+  weightKg: [0.3, 400],
+  heightCm: [30, 250],
+  creatinineMgDl: [0.1, 25],
+  potassium: [1, 10],
+} as const
 
 export interface MedicationLine {
   name: string
@@ -80,11 +125,27 @@ export function medicationItems(meds: MedicationLine[]) {
     })
 }
 
-export function buildRequest(patient: SmartRxPatient, meds: MedicationLine[]) {
+export function buildRequest(patient: SmartRxPatient, meds: MedicationLine[], options: { shadow?: boolean } = {}) {
   const request: Record<string, unknown> = { patient_id: patient.patientId, items: medicationItems(meds) }
+  if (options.shadow) request.shadow = true
   if (patient.encounterId) request.encounter_id = patient.encounterId
   if (Number.isFinite(patient.age)) request.patient_age = String(patient.age)
   if (patient.sex) request.patient_sex = patient.sex
+  if (patient.allergies?.length) request.patient_allergies = patient.allergies.join("; ").slice(0, 2000)
+  if (patient.pregnant !== undefined) request.pregnant = patient.pregnant
+  if (patient.lactating !== undefined) request.lactating = patient.lactating
+  if (patient.liverDisease !== undefined) request.liver_disease = patient.liverDisease
+  if (patient.raisedLiverEnzymes !== undefined) request.raised_liver_enzymes = patient.raisedLiverEnzymes
+  if (patient.weightKg !== undefined) request.patient_weight_kg = String(patient.weightKg)
+  if (patient.heightCm !== undefined) request.patient_height_cm = String(patient.heightCm)
+  const labs: Record<string, unknown> = {}
+  if (patient.creatinineMgDl !== undefined) {
+    labs.creatinine = patient.creatinineMgDl
+    labs.creatinine_unit = "mg/dL"
+  }
+  if (patient.potassium !== undefined) labs.potassium = patient.potassium
+  // A value typed in now is current; the date lets the engine tell a fresh result from an old one.
+  if (Object.keys(labs).length) request.labs = { ...labs, measured_at: new Date().toISOString().slice(0, 10) }
   return request
 }
 
@@ -101,11 +162,12 @@ export async function evaluatePrescription(
   patient: SmartRxPatient,
   meds: MedicationLine[],
   signal?: AbortSignal,
+  options: { shadow?: boolean } = {},
 ): Promise<SmartRxOutcome> {
   try {
     const result = await apiFetch<unknown>("/api/smartrx/evaluate", {
       method: "POST",
-      body: JSON.stringify(buildRequest(patient, meds)),
+      body: JSON.stringify(buildRequest(patient, meds, options)),
       signal,
       timeoutMs: 15000,
     })
@@ -220,5 +282,156 @@ export function explainPartialReason(code: string): string {
     default:
       if (kind.startsWith("egfr_not_computed")) return `kidney function could not be calculated (${detail || kind.split(":").pop()})`
       return code.replace(/_/g, " ")
+  }
+}
+
+// ── allergies ───────────────────────────────────────────────────────────────────────────────
+
+export type AllergySeverity = "mild" | "moderate" | "severe" | "unknown"
+
+export interface AllergyEntry {
+  /** Server row id; absent for an entry that only exists on this screen. */
+  id?: number
+  text: string
+  severity?: AllergySeverity
+  /** substance / class: the server understood it; unmapped: stored as text but NOT checked against prescriptions. */
+  kind?: "substance" | "class" | "unmapped"
+  /** True when it is saved on the patient's record; false = this screen only (lost on reload). */
+  saved: boolean
+  note?: string
+}
+
+export const NO_KNOWN_ALLERGY = "NKDA"
+
+/** The allergy strings to send with a check. */
+export function allergyTexts(entries: AllergyEntry[], noKnownAllergy: boolean): string[] {
+  const texts = entries.map((e) => e.text.trim()).filter(Boolean)
+  return texts.length ? texts : noKnownAllergy ? [NO_KNOWN_ALLERGY] : []
+}
+
+export async function loadAllergies(patientId: string): Promise<AllergyEntry[]> {
+  try {
+    const data = await apiFetch<{ items?: { id: number; kind: AllergyEntry["kind"]; text: string; severity?: AllergySeverity }[] }>(
+      `/api/smartrx/patients/${encodeURIComponent(patientId)}/allergies`,
+    )
+    return (data.items || []).map((r) => ({ id: r.id, text: r.text, kind: r.kind, severity: r.severity, saved: true }))
+  } catch {
+    return []
+  }
+}
+
+/** Saves an allergy to the record. On any failure the caller keeps it on screen (saved: false) so the check still uses it. */
+export async function addAllergy(patientId: string, text: string, severity: AllergySeverity): Promise<AllergyEntry> {
+  const clean = text.trim().slice(0, 300)
+  try {
+    const row = await apiFetch<{ id: number; kind: AllergyEntry["kind"]; text: string; severity?: AllergySeverity; matched?: boolean }>(
+      `/api/smartrx/patients/${encodeURIComponent(patientId)}/allergies`,
+      { method: "POST", body: JSON.stringify({ text: clean, severity }) },
+    )
+    return {
+      id: row.id,
+      text: row.text || clean,
+      kind: row.kind,
+      severity: row.severity || severity,
+      saved: true,
+      note: row.kind === "unmapped" ? "Saved, but not recognised as a drug or drug class, so it will not be checked against prescriptions." : undefined,
+    }
+  } catch (error) {
+    const why = error instanceof Error && error.message ? error.message : "the server could not be reached"
+    return { text: clean, severity, saved: false, note: `Not saved to the patient record (${why}). It is used for this check only and will be lost on reload.` }
+  }
+}
+
+export async function removeAllergy(patientId: string, entry: AllergyEntry): Promise<boolean> {
+  if (!entry.saved || entry.id === undefined) return true
+  try {
+    await apiFetch(`/api/smartrx/patients/${encodeURIComponent(patientId)}/allergies/${entry.id}`, { method: "DELETE" })
+    return true
+  } catch {
+    return false
+  }
+}
+
+// ── guideline lookup by diagnosis (Indian sources first) ──────────────────────────────────────
+
+export interface GuidelineHit {
+  source_id: string
+  source_name: string
+  jurisdiction: string
+  page: string
+  method: string
+  verifiable: boolean
+  /** Match markers are [[ ]]: never HTML. */
+  snippet: string
+  rank?: number
+}
+
+export type GuidelineOutcome = { kind: "ok"; items: GuidelineHit[]; scope: "India" | "all" } | { kind: "unavailable"; message: string }
+
+export const MIN_GUIDELINE_QUERY = 4
+
+export async function searchGuidelines(query: string, scope: "India" | "all" = "India", limit = 6): Promise<GuidelineOutcome> {
+  const q = query.trim().slice(0, 200)
+  if (q.length < MIN_GUIDELINE_QUERY) return { kind: "ok", items: [], scope }
+  try {
+    const data = await apiFetch<{ items?: GuidelineHit[] }>(
+      `/api/smartrx/guidelines/search?${new URLSearchParams({ q, jurisdiction: scope, limit: String(limit) }).toString()}`,
+    )
+    return { kind: "ok", items: Array.isArray(data.items) ? data.items : [], scope }
+  } catch (error) {
+    return { kind: "unavailable", message: error instanceof Error && error.message ? error.message : "The guideline library could not be reached." }
+  }
+}
+
+/** Splits a snippet on its [[ ]] markers so a screen can highlight matches without ever rendering document text as HTML. */
+export function splitHighlights(snippet: string): { text: string; hit: boolean }[] {
+  const parts: { text: string; hit: boolean }[] = []
+  const pattern = /\[\[(.*?)\]\]/gs
+  let last = 0
+  for (const m of snippet.matchAll(pattern)) {
+    if (m.index! > last) parts.push({ text: snippet.slice(last, m.index), hit: false })
+    parts.push({ text: m[1], hit: true })
+    last = m.index! + m[0].length
+  }
+  if (last < snippet.length) parts.push({ text: snippet.slice(last), hit: false })
+  return parts
+}
+
+// ── medicines a national guideline lists for a diagnosis (approved, cited, two-person reviewed) ──────
+
+export type TreatmentRole = "first_line" | "alternative" | "adjunct" | "avoid"
+
+export interface TreatmentOption {
+  drug: string
+  role: TreatmentRole
+  diagnosis: string
+  applies_to: "any" | "adult" | "child"
+  note?: string | null
+  source_id: string
+  source_name?: string | null
+  source_page: string
+  provenance: string
+}
+
+export type TreatmentOutcome = { kind: "ok"; items: TreatmentOption[]; disclaimer: string } | { kind: "unavailable"; message: string }
+
+export const ROLE_LABELS: Record<TreatmentRole, string> = {
+  first_line: "First-line",
+  alternative: "Alternative",
+  adjunct: "Add-on",
+  avoid: "Guideline advises against",
+}
+export const ROLE_ORDER: TreatmentRole[] = ["first_line", "alternative", "adjunct", "avoid"]
+
+export const TREATMENT_DISCLAIMER = "Listed in the cited national guideline. This is reference material, not a prescription or a recommendation for this patient."
+
+export async function fetchTreatmentOptions(diagnosis: string): Promise<TreatmentOutcome> {
+  const q = diagnosis.trim().slice(0, 200)
+  if (q.length < MIN_GUIDELINE_QUERY) return { kind: "ok", items: [], disclaimer: TREATMENT_DISCLAIMER }
+  try {
+    const data = await apiFetch<{ items?: TreatmentOption[]; disclaimer?: string }>(`/api/smartrx/treatment-options?${new URLSearchParams({ diagnosis: q }).toString()}`)
+    return { kind: "ok", items: Array.isArray(data.items) ? data.items : [], disclaimer: data.disclaimer || TREATMENT_DISCLAIMER }
+  } catch (error) {
+    return { kind: "unavailable", message: error instanceof Error && error.message ? error.message : "The treatment listings could not be reached." }
   }
 }

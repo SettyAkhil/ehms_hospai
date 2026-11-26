@@ -34,6 +34,51 @@ checks did NOT run and the UI must say so.
 Rules and classes carry `status` (`draft`/`approved`/`retired`), `reviewed_by`, `reviewed_at`. The engine loads only `approved`
 unless `SMARTRX_INCLUDE_DRAFT` is set. The `rule_set_version` (date + content hash) is returned on every evaluation.
 
+## Running SmartRx in production (Phase 4)
+**Shadow mode (rule reviewers only).** `POST /api/smartrx/evaluate` with `"shadow": true` also applies *draft* rules (never unsourced ones), so a
+reviewer can see what an extracted rule would say before it is approved. It needs `pharmacy.inventory.write`; prescribers get 403. The answer is labelled
+`mode: "shadow"`, uses its own cache (a preview can never leak into the live snapshot) and is logged separately.
+
+**Monitoring.** `GET /api/smartrx/metrics?days=30` (reviewers) returns counts and timings only, no patient content: evaluations and prescriptions
+checked, latency p50/p95/slowest, alerts by check and severity, the most frequent alerts, **drugs the catalogue did not recognise** (your data-quality
+worklist: add synonyms or fix the catalogue), which knowledge (verified / cited / draft) is behind the alerts doctors see, how many critical alerts were
+shown versus acknowledged, and the reasons given. Watch the unrecognised-drug list and the acknowledgement rate first.
+
+**Retention.** `python smartrx_pipeline/audit_retention.py --days 730 [--apply]` trims `smartrx.evaluation_log` (a technical record). Documented overrides
+(`smartrx.alert_override`) are close to clinical records: they are never purged unless `--overrides-days` is given explicitly, and that number should come from
+your medical-records policy. Both refuse dangerously short periods. Schedule it once the periods are decided.
+
+**Limits that protect the service.** Rate limits are per login session (not per IP, so workstations behind one NAT address do not throttle each other);
+SmartRx request bodies are capped at 256 KB; typo-correction for unrecognised names runs for at most 8 lines per check (the rest are still reported as
+unrecognised); each check and its audit record share one database connection. Set `REDIS_URL` in production: with the default in-memory limiter each
+worker process counts separately.
+
+**CI.** The `smartrx` job starts PostgreSQL, applies all migrations, loads the knowledge, validates provenance and runs the SmartRx tests, including
+latency budgets (evaluate p95 under 300 ms; override with `SMARTRX_PERF_BUDGET_MS`).
+
+### Security and privacy review (Phase 4)
+Scope: every `/api/smartrx/*` route, the audit tables, the knowledge loaders, the fetch tool and the doctor-portal panel.
+
+| Finding | Status |
+|---|---|
+| Rate limits keyed by IP address: one prescriber's typing could be throttled by colleagues behind the same NAT address, making the check show "did not run" | Fixed: keyed by login session |
+| Request bodies up to the app-wide 200 MB were parsed by SmartRx endpoints | Fixed: 256 KB cap, answered 413 before parsing |
+| Typo-correction ran for every unrecognised name: a page of unknown names could make one request slow | Fixed: budget of 8 per check |
+| Each evaluation used two database connections (check, then audit), doubling pool pressure | Fixed: one connection |
+| Draft rules could only be previewed by switching the whole server to draft mode | Fixed: per-request shadow mode for reviewers, separate cache |
+
+Checked and sound: every SQL statement is parameterised (table names in f-strings are fixed constants); every route has authentication and a permission;
+patient reads and all writes are scoped to the caller's hospital; full-text queries are built from sanitised tokens; error responses never include database
+text; the panel renders alert text through React's escaping (tested with hostile input); state-changing routes sit behind the app's CSRF check; the audit
+tables hold identifiers and alert metadata only (no allergy text, lab values or prescription free text); `fetch_source.py` is a command-line tool and is
+not reachable over HTTP.
+
+Accepted, for your decision:
+- Acknowledging a critical alert needs `patients.read` (any prescriber), and any user with `patients.read` can read acknowledgements for patients in their hospital: the same exposure as other patient data.
+- The free-text part of an acknowledgement (up to 500 characters) can contain whatever a doctor types: treat `alert_override` as part of the clinical record.
+- `evaluation_log` keeps the patient identifier: use the retention tool and restrict direct database access.
+- The panel is covered by rendering tests and a visual check in a real browser (`frontend/tests/preview/`), but there is no automated end-to-end test of the whole portal workflow.
+
 ## Adding sources, and the doctor-workspace alert panel
 ```
 python smartrx_pipeline/fetch_source.py smartrx_data/source_manifest_2026-11_india.csv --dry-run   # then without --dry-run
@@ -53,7 +98,29 @@ The panel (`frontend/src/components/doctor/SmartRxPanel.tsx`, hook `useSmartRx`,
 - `smartrx.evaluation_log` records each evaluation (alert ids, severities, rule-set version, input hash) with no free-text or clinical values.
 - Frontend tests: `cd frontend && npm run test:smartrx`.
 
-## Reviewer workflow (Step 3): from guideline to live rule
+## Review workflow in the app (Pharmacy > Medication Safety)
+Reviewers no longer need CSV files or the command line. In the app, under **Pharmacy > Medication Safety (SmartRx)**:
+
+| Screen | What it is for |
+|---|---|
+| Monitoring | traffic, response time, unrecognised medicines (your data-quality to-do list), acknowledgement rate, knowledge behind alerts |
+| Find in guidelines | search the indexed guidelines (Indian sources by default), read the full page, start a rule from a passage |
+| Submit a rule | pick the kind of rule, enter the values, cite guideline + page + exact words; "Check the quote" verifies it against the page before submitting |
+| Approvals | pending / approved / rejected / retired; approve, reject (with a reason) or retire; **name the approvers** (administrators) |
+| Rules in use | what is live, how well each rule is sourced, who approved it |
+| Formulary & antibiotic policy | this hospital's own formulary status and stewardship tiers |
+| Preview draft rules | run a made-up patient through the checks *including draft rules* (shadow mode); prescribers never see this |
+
+Rules of the workflow (enforced by the server, not just the screen):
+- submitting needs `pharmacy.inventory.write`; **approving, rejecting and retiring need an administrator or a named approver**, and nobody can approve a rule they submitted (checked on the account id, so two people with the same display name are still two people);
+- the quote must still be on the cited page at approval time; treatment content (clinical rules, antibiotic policy) must cite an Indian source; a rule already live for the same subject is refused;
+- approval writes the live rule and gives it a new rule-set version immediately; retiring withdraws it and keeps its history;
+- approved submissions are stored in `smartrx.rule_submission` and **re-applied by every ingest**, so rebuilding the knowledge tables from the CSVs never loses a web-approved rule (the CSVs still carry the legacy and seed rules; `knowledge_review.py` remains for batch work);
+- knowledge is **global**: in a multi-hospital deployment a rule approved here applies to every hospital, so name approvers accordingly. Formulary and antibiotic-tier overrides are per hospital.
+
+What doctors get on the prescription sheet, beyond the alert panel: **patient details** (pregnant, breastfeeding, weight, height for children, creatinine, potassium: nothing is assumed when blank, and the check says what is missing) and a **guideline reference** for the diagnosis they type (Indian guidelines first, with source and page; other countries' sources are opt-in). The guideline reference is deliberately not a drug suggester: treatment content comes from Indian guidelines only, so it shows passages, not recommendations.
+
+## Reviewer workflow (Step 3, command line): from guideline to live rule
 ```
 python smartrx_pipeline/step5_build_worklist.py --drug metformin --drug "valproic acid"     # or no args: every drug the seed rules mention
    -> <knowledge root>/08_Reviewer_Worklists/<date>/worklist.html   (read this), worklist.csv, coverage.csv, missing_sources.csv
@@ -131,6 +198,14 @@ frequency, so "current" is a recency heuristic.
 Known limits: dose checks apply only to single-ingredient lines with a mass strength (mg/g/mcg) and need the patient's age;
 combination products, liquids (mg/5 ml) and bare numbers ("500") are reported as "not checked", never guessed. Hepatic-impairment
 rules are not implemented: there is no structured liver-function source.
+
+## Treatment options and liver rules (migration 011)
+Two more kinds go through the same submit, cite, two-person-approval workflow. Neither has seed data or a CSV: **a fresh install lists nothing and applies no liver rule until people have cited and approved some**.
+
+- **Treatment option** (diagnosis, optional alternative names and ICD-10, medicine, role: first-line / alternative / add-on / avoid, adults or children, note). Must cite an **Indian** source, like every treatment rule. Doctors see approved options for the diagnosis they type, grouped by role with source and page, labelled "listed in the national guideline, not a prescription". There is no button to add one to a prescription. Matching is by whole words (label, listed alternative names, ICD-10), so "diabetes" alone does not match "Type 2 diabetes mellitus".
+- **Reviewer aid**: in *Find in guidelines*, "Medicines named with this" lists medicines that appear in the same sentence as the diagnosis in Indian text (`GET /api/smartrx/guidelines/drug-mentions`). They are candidates with the exact sentence; a mention is not a recommendation (it may say to avoid the medicine), so the reviewer reads the page and chooses the role. Prescribers cannot call it.
+- **Liver rule** (medicine, condition: any impairment / moderate or severe / severe / raised enzymes, severity, message). Any registered source may support it, like dose limits. The doctor enters **liver status on the sheet** (none, or Child-Pugh A/B/C; liver enzymes above 3x normal). Nothing is inferred from lab data. If a liver rule exists for a prescribed medicine and status was not entered, the check says so in "rules not evaluated" instead of staying silent.
+- Approved rows are stored in `smartrx.treatment_option` / `smartrx.hepatic_rule` and re-applied by every ingest (the tables are emptied and rebuilt only from approvals).
 
 ## Tests
 `python -m pytest tests/test_smartrx_api.py` — pure tests always run; database tests skip unless the knowledge is loaded.

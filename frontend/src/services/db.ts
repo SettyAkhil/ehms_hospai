@@ -40,6 +40,9 @@ export interface DBPatient {
 export interface DBOPEncounter {
   id: string // Primary Key: e.g. ENC-101
 
+  /** The server's appointment row for this visit (set when the visit was registered on the server). */
+  dbAppointmentId?: string | number
+
   umr: string // Foreign Key to DBPatient
 
   date?: string // Immutable calendar date of visit: YYYY-MM-DD
@@ -191,6 +194,12 @@ export interface DBOPEncounter {
 
 
 const CROSS_TAB_CHANNEL = "hospai_db_v1"
+
+/** How far along the OP journey a local status is, so a server update can move a visit forward but never back. */
+const VISIT_STEP_RANK: Record<string, number> = {
+  Registered: 0, "Symptoms Captured": 0, "AI Recommended": 0, "Awaiting Doctor": 0,
+  "Doctor Assigned": 1, "In Queue": 2, "Vitals Recorded": 2, "Awaiting Consultation": 3, "Under Consultation": 4,
+}
 
 /** Raised (detail: the DBOPEncounter) when an OP registration is complete. */
 export const OP_REGISTERED_EVENT = "hms:op-registered"
@@ -1009,6 +1018,8 @@ class HospitalDatabase {
 
       aiDoctor: "",
 
+      ...(serverVisit?.appointment_id != null ? { dbAppointmentId: serverVisit.appointment_id } : {}),
+
       aiConfidence: 0,
 
       doctorGenderPref: data.sex === "Female" ? "Female" : "Male",
@@ -1194,7 +1205,7 @@ class HospitalDatabase {
   public createRevisitEncounter(
     umr: string,
     data: { dept?: string ;chiefComplaint?: string } | undefined,
-    serverVisit: { encounter_id?: string | number ;op_number?: string | number },
+    serverVisit: { encounter_id?: string | number ;appointment_id?: string | number ;op_number?: string | number },
   ): DBOPEncounter {
     const patient = this.getPatientByUmr(umr)
 
@@ -1263,6 +1274,8 @@ class HospitalDatabase {
       aiSpecialty: "",
 
       aiDoctor: "",
+
+      ...(serverVisit?.appointment_id != null ? { dbAppointmentId: serverVisit.appointment_id } : {}),
 
       aiConfidence: 0,
 
@@ -1463,6 +1476,7 @@ class HospitalDatabase {
     const existing = this.getEncounters().find((e) => e.id === id)
     if (!existing) return undefined
     if (isHeldForPayment(existing)) return existing // consultation fee not paid yet
+    this.tellServerVisitStep(existing, "call")
     const now = new Date().toLocaleTimeString([], {
       hour: "2-digit",
       minute: "2-digit",
@@ -1548,6 +1562,21 @@ class HospitalDatabase {
     const hasReading = [payload.bp, payload.pulse, payload.temperature, payload.spo2, payload.respiratory_rate, payload.weight]
       .some((v) => v !== undefined)
 
+    // A visit the server knows is saved there first, and the server refuses it while the bill is unpaid; nothing changes here
+    // unless it accepts. (A visit that never reached the server keeps the older patient-level save below.)
+    const serverVisitId = (existing as any)?.dbAppointmentId
+    if (serverVisitId != null && hasReading) {
+      try {
+        await apiFetch(`/api/op/visits/${encodeURIComponent(String(serverVisitId))}/vitals`, {
+          method: "POST",
+          body: JSON.stringify(payload),
+        })
+      } catch (error: any) {
+        // The server's own sentence ("the consultation bill is unpaid ...") is what the nurse should read, not its error code.
+        throw new Error(error?.payload?.message || error?.message || "The server did not accept the vitals.")
+      }
+    }
+
     const updated = this.updateEncounter(id, {
       vitals,
       status: "In Queue",
@@ -1558,7 +1587,7 @@ class HospitalDatabase {
       },
     })
 
-    if (existing?.umr && hasReading) {
+    if (existing?.umr && hasReading && serverVisitId == null) {
       apiFetch(`/api/patients/${encodeURIComponent(existing.umr)}/vitals`, {
         method: "POST",
         body: JSON.stringify(payload),
@@ -1650,7 +1679,31 @@ class HospitalDatabase {
 
     this.notify()
 
+    // Whichever screen starts or finishes a consultation, the server is told, so every other desk follows it.
+    if (targetEnc && updates.status && updates.status !== targetEnc.status) {
+      if (updates.status === "Under Consultation") this.tellServerVisitStep(targetEnc, "in_consultation")
+      else if (updates.status === "Consultation Completed") this.tellServerVisitStep(targetEnc, "completed")
+    }
+
     return updated
+  }
+
+  /**
+   * Tell the server a visit has moved on. The server is the authority: a refusal (the bill is unpaid, the step is out of
+   * order) is logged here and the next queue pull brings this browser back in line, so it never throws into the screen
+   * that raised it. A visit that never reached the server has nothing to tell.
+   */
+  private tellServerVisitStep(enc: DBOPEncounter | undefined, step: "call" | "in_consultation" | "completed"): void {
+    const appointmentId = (enc as any)?.dbAppointmentId
+    if (appointmentId == null) return
+    const base = `/api/op/visits/${encodeURIComponent(String(appointmentId))}`
+    const request =
+      step === "call"
+        ? apiFetch(`${base}/call`, { method: "POST", body: JSON.stringify({}) })
+        : apiFetch(`${base}/status`, { method: "POST", body: JSON.stringify({ status: step }) })
+    Promise.resolve(request).catch((error: any) => {
+      if (error?.status !== 409) console.warn(`The server did not record "${step}" for`, enc?.id, error?.message || error)
+    })
   }
 
   /**
@@ -1853,12 +1906,23 @@ class HospitalDatabase {
             // says "checked_in" or "in_consultation" -- must never pull it back into
             // the waiting list. That is what made finished patients reappear on the
             // doctor's screen again and again.
+            // Where the server says the visit is (booked, vitals done, called ...). It only ever moves a visit forward.
+            const serverStep = String(item.op_status || "")
+            const serverTarget =
+              serverStep === "called" ? "Awaiting Consultation"
+                : serverStep === "vitals_done" ? "In Queue"
+                  : serverStep === "doctor_assigned" || serverStep === "paid" || serverStep === "awaiting_payment" ? "Doctor Assigned"
+                    : undefined
+            const raisedStatus =
+              serverTarget && (VISIT_STEP_RANK[serverTarget] ?? 0) > (VISIT_STEP_RANK[existing.status as string] ?? 0)
+                ? serverTarget
+                : existing.status
             const newStatus = FINISHED.includes(existing.status as string)
               ? existing.status
               : item.status === "in_consultation"
                 ? "Under Consultation"
                 : item.status === "checked_in"
-                  ? "In Queue"
+                  ? raisedStatus
                   : item.status === "completed" || item.status === "discharged" || item.status === "cancelled"
                     ? "Consultation Completed"
                     : existing.status
@@ -1883,6 +1947,23 @@ class HospitalDatabase {
               if (demo.sex && demo.sex !== existing.sex) fix.sex = demo.sex
               if (demo.bloodGroup !== (existing.bloodGroup || "")) fix.bloodGroup = demo.bloodGroup
               if (existing.address === "Main City") fix.address = ""
+            }
+
+            // The server owns the payment hold: it sets it when the booking raises the bill and lifts it when the bill is
+            // paid (or someone authorised releases it with a reason). Another desk's payment reaches this browser here.
+            if (item.payment_hold_released_at && existing.paymentHold === true) {
+              fix.paymentHold = false
+              fix.paymentHoldReleasedBy = item.payment_hold_released_by === "payment" ? "Billing" : item.payment_hold_released_by || undefined
+              fix.paymentHoldReleaseReason = item.payment_hold_release_reason || undefined
+            } else if (
+              item.payment_hold &&
+              !item.payment_hold_released_at &&
+              existing.paymentHold !== true &&
+              existing.billing?.status !== "Paid" &&
+              !existing.timestamps?.consultationStart &&
+              !existing.timestamps?.consultationEnd
+            ) {
+              fix.paymentHold = true
             }
 
             if ((existing as any).assignedDoctor !== newDoc || existing.status !== newStatus || Object.keys(fix).length) {
@@ -1944,6 +2025,10 @@ class HospitalDatabase {
                 mode: "Cash",
               },
               furtherAction: "None",
+              // The server's appointment: what lets this desk release, bill or call the visit on the server.
+              ...(item.id || item.appointment_id ? { dbAppointmentId: item.id || item.appointment_id } : {}),
+              // Booked on another desk and still unpaid: held here too until the server lifts it.
+              paymentHold: !!item.payment_hold && !item.payment_hold_released_at,
               status:
                 item.status === "in_consultation"
                   ? "Under Consultation"

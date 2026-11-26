@@ -2222,16 +2222,6 @@ ${receiptRows ? `<table><tr><th>Receipt no.</th><th>Date</th><th>Mode</th><th cl
     }
   }
 
-  /** Resets the insurance database — clears all cases and policies */
-  public static resetAndSeedDemoData() {
-    this.need("insurance.master.manage")
-    // Clear all existing cases and policies
-    localStorage.removeItem(STORAGE_KEY_CASES)
-    localStorage.removeItem(STORAGE_KEY_POLICIES)
-    this.setItem(STORAGE_KEY_CASES, [])
-    this.setItem(STORAGE_KEY_POLICIES, [])
-    listeners.forEach((l) => l())
-  }
 }
 
 // Billing asks the engine before handing a bill to insurance: the case must be at discharge

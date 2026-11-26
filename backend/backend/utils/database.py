@@ -5268,6 +5268,39 @@ def update_op_symptoms(appointment_id, data, hospital_id=None):
         return cursor.rowcount > 0
 
 
+# Where the visit is in the OP journey, as the server records it (op_status), for each appointment status it moves to.
+_OP_STEP_FOR_STATUS = {
+    "in_consultation": "in_consultation",
+    "post_consultation": "post_consultation",
+    "completed": "consultation_completed",
+    "cancelled": "cancelled",
+}
+
+
+def call_op_visit_to_doctor(appointment_id, hospital_id=None, actor=None):
+    """The queue desk or nurse sends a booked, paid visit through to the consulting room. Idempotent."""
+    scoped_hospital_id = hospital_id or resolve_hospital_id()
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT status, op_status, payment_hold FROM appointments WHERE id = ? AND hospital_id = ? FOR UPDATE", (appointment_id, scoped_hospital_id))
+        row = cursor.fetchone()
+        if not row:
+            return "not_found"
+        if row.get("payment_hold"):
+            return "payment_pending"
+        # Only a visit with a doctor booked (and paid for) can be called; a freshly registered one is also "checked_in".
+        if row["status"] != "checked_in" or row.get("op_status") not in ("doctor_assigned", "paid", "vitals_done", "called"):
+            return "invalid_transition"
+        if row.get("op_status") != "called":
+            cursor.execute(
+                "UPDATE appointments SET op_status = 'called', called_at = COALESCE(called_at, CURRENT_TIMESTAMP), called_by = ? WHERE id = ? AND hospital_id = ?",
+                (actor or "unknown", appointment_id, scoped_hospital_id),
+            )
+            _op_event(cursor, scoped_hospital_id, appointment_id, "Called To Doctor", "Sent through to the consulting room", actor)
+        conn.commit()
+        return "ok"
+
+
 def transition_op_status(appointment_id, status, hospital_id=None, actor=None):
     allowed = {
         "scheduled": {"checked_in", "in_consultation", "cancelled"},
@@ -5280,18 +5313,23 @@ def transition_op_status(appointment_id, status, hospital_id=None, actor=None):
     scoped_hospital_id = hospital_id or resolve_hospital_id()
     with get_connection() as conn:
         cursor = conn.cursor()
-        cursor.execute("SELECT status, doctor_name FROM appointments WHERE id = ? AND hospital_id = ? FOR UPDATE", (appointment_id, scoped_hospital_id))
+        cursor.execute("SELECT status, doctor_name, payment_hold FROM appointments WHERE id = ? AND hospital_id = ? FOR UPDATE", (appointment_id, scoped_hospital_id))
         row = cursor.fetchone()
         if not row:
             return "not_found"
         if status not in allowed.get(row["status"], set()):
             return "invalid_transition"
+        if row.get("payment_hold") and status in ("in_consultation", "post_consultation", "completed"):
+            return "payment_pending"
         timestamp_column = _APPOINTMENT_STATUS_TIMESTAMP_COLUMNS.get(status)
         if timestamp_column:
             cursor.execute(f"UPDATE appointments SET status = ?, {timestamp_column} = COALESCE({timestamp_column}, CURRENT_TIMESTAMP) WHERE id = ? AND hospital_id = ?", (status, appointment_id, scoped_hospital_id))
         else:
             cursor.execute("UPDATE appointments SET status = ? WHERE id = ? AND hospital_id = ?", (status, appointment_id, scoped_hospital_id))
         cursor.execute("UPDATE encounters SET status = ? WHERE appointment_id = ? AND hospital_id = ?", (status, appointment_id, scoped_hospital_id))
+        step = _OP_STEP_FOR_STATUS.get(status)
+        if step:
+            cursor.execute("UPDATE appointments SET op_status = ? WHERE id = ? AND hospital_id = ?", (step, appointment_id, scoped_hospital_id))
 
         record_op_timeline_event(
             appointment_id, f"Status: {status.replace('_', ' ').title()}",
@@ -5313,6 +5351,8 @@ def save_op_consultation(appointment_id, data, hospital_id=None):
             return "not_found"
         if appointment["status"] not in ("checked_in", "in_consultation", "scheduled"):
             return "invalid_status"
+        if appointment.get("payment_hold"):
+            return "payment_pending"
 
         # Save Clinical Notes
         cursor.execute(
@@ -5396,10 +5436,12 @@ def add_op_vitals(appointment_id, data, hospital_id=None, actor=None):
     scoped_hospital_id = hospital_id or resolve_hospital_id()
     with get_connection() as conn:
         cursor = conn.cursor()
-        cursor.execute("SELECT patient_id, encounter_id FROM appointments WHERE id = ? AND hospital_id = ?", (appointment_id, scoped_hospital_id))
+        cursor.execute("SELECT patient_id, encounter_id, payment_hold FROM appointments WHERE id = ? AND hospital_id = ?", (appointment_id, scoped_hospital_id))
         appointment = cursor.fetchone()
         if not appointment:
             return None
+        if appointment.get("payment_hold"):
+            return "payment_pending"
 
         bp = data.get("bp") or data.get("blood_pressure")
         pulse = data.get("pulse") or data.get("heart_rate")
@@ -5424,6 +5466,10 @@ def add_op_vitals(appointment_id, data, hospital_id=None, actor=None):
             ),
         )
         vital_id = cursor.fetchone()[0]
+        cursor.execute(
+            "UPDATE appointments SET op_status = 'vitals_done' WHERE id = ? AND hospital_id = ? AND op_status IN ('registered', 'doctor_assigned', 'paid', 'vitals_done')",
+            (appointment_id, scoped_hospital_id),
+        )
 
         summary_parts = []
         if bp: summary_parts.append(f"BP: {bp}")
@@ -5442,7 +5488,7 @@ def add_op_vitals(appointment_id, data, hospital_id=None, actor=None):
         return vital_id
 
 
-def assign_op_doctor(appointment_id, doctor_name, hospital_id=None, actor=None):
+def assign_op_doctor(appointment_id, doctor_name, hospital_id=None, actor=None, consultation_fee=None, registration_fee=None, department=None):
     scoped_hospital_id = hospital_id or resolve_hospital_id()
     from services.doctor_availability_service import is_doctor_eligible_for_assignment
 
@@ -5453,7 +5499,11 @@ def assign_op_doctor(appointment_id, doctor_name, hospital_id=None, actor=None):
         if not appointment:
             return "not_found"
 
-        target_dept = appointment.get("department") or "General Medicine"
+        # The booking chooses the department (a visit registered at the front desk is still "Awaiting Triage").
+        requested_dept = str(department or "").strip()
+        target_dept = requested_dept or appointment.get("department") or "General Medicine"
+        if target_dept == "Awaiting Triage":
+            target_dept = "General Medicine"
         is_ok, reason, doc_details = is_doctor_eligible_for_assignment(
             doctor_name, department=target_dept, hospital_id=scoped_hospital_id
         )
@@ -5478,6 +5528,106 @@ def assign_op_doctor(appointment_id, doctor_name, hospital_id=None, actor=None):
             actor=actor, hospital_id=scoped_hospital_id
         )
 
+        # Booking a doctor is what makes the visit billable: raise the consultation invoice (unpaid) so every billing
+        # desk sees the patient. Idempotent: a visit that already has an invoice (re-assignment, retry) gets no second one.
+        try:
+            consult = max(0.0, min(float(consultation_fee or 0), 1_000_000.0))
+            registration = max(0.0, min(float(registration_fee or 0), 1_000_000.0))
+        except (TypeError, ValueError):
+            consult = registration = 0.0
+        total = consult + registration
+        if total > 0:
+            cursor.execute(
+                "SELECT id FROM invoices WHERE appointment_id = ? AND hospital_id = ? AND UPPER(module) = 'OP' AND deleted_at IS NULL LIMIT 1",
+                (appointment_id, scoped_hospital_id),
+            )
+            if not cursor.fetchone():
+                cursor.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM invoices")
+                invoice_no = f"INV-OP-{cursor.fetchone()[0]:05d}"
+                cursor.execute(
+                    """
+                    INSERT INTO invoices (
+                        invoice_no, patient_id, module, doctor_name, subtotal, tax, discount,
+                        total_amount, paid_amount, due_amount, payment_status, created_by,
+                        hospital_id, appointment_id, encounter_id
+                    ) VALUES (?, ?, 'OP', ?, ?, 0, 0, ?, 0, ?, 'due', ?, ?, ?, ?)
+                    RETURNING id
+                    """,
+                    (invoice_no, appointment.get("patient_id"), final_doctor_name, total, total, total, actor,
+                     scoped_hospital_id, appointment_id, appointment.get("encounter_id")),
+                )
+                inv_id = cursor.fetchone()[0]
+                lines = []
+                if registration > 0:
+                    lines.append(("Patient Registration Fee", "Registration", "99201", registration))
+                if consult > 0:
+                    lines.append((f"Physician Consultation Fee (Dr. {final_doctor_name})", "Consultation", "99205", consult))
+                for description, category, cpt, amount in lines:
+                    cursor.execute(
+                        """
+                        INSERT INTO invoice_items (invoice_id, description, category, cpt_code, quantity, unit_price, total, insurance_covered, patient_payable)
+                        VALUES (?, ?, ?, ?, 1, ?, ?, 0, ?)
+                        """,
+                        (inv_id, description, category, cpt, amount, amount, amount),
+                    )
+
+        # The visit waits at reception while its OP bill is owed. A visit already paid, or already released by an
+        # authorised person, is never held again by a re-assignment.
+        cursor.execute(
+            "SELECT COALESCE(SUM(due_amount), 0) FROM invoices WHERE appointment_id = ? AND hospital_id = ? AND UPPER(module) = 'OP' AND deleted_at IS NULL",
+            (appointment_id, scoped_hospital_id),
+        )
+        owing = float(cursor.fetchone()[0] or 0)
+        if owing > 0.005 and not appointment.get("payment_hold_released_at"):
+            cursor.execute(
+                "UPDATE appointments SET payment_hold = 1, op_status = 'awaiting_payment' WHERE id = ? AND hospital_id = ?",
+                (appointment_id, scoped_hospital_id),
+            )
+            _op_event(cursor, scoped_hospital_id, appointment_id, "Payment Pending", f"Consultation bill of {owing:.2f} must be paid before the visit proceeds", actor)
+
+        conn.commit()
+        return "ok"
+
+
+def _op_event(cursor, hospital_id, appointment_id, name, description, actor=None):
+    """Timeline entry written inside the caller's transaction, so a state change and its record commit together.
+
+    Stamped with the real time (clock_timestamp), not the transaction's start: the timeline is read in time order, and other
+    events written during the same transaction would otherwise sort after it.
+    """
+    cursor.execute(
+        """
+        INSERT INTO op_timeline (hospital_id, appointment_id, encounter_id, patient_id, event_name, event_description, actor, created_at)
+        SELECT hospital_id, id, encounter_id, COALESCE(patient_id, 'UNKNOWN'), ?, ?, ?, clock_timestamp() FROM appointments WHERE id = ? AND hospital_id = ?
+        """,
+        (name, description, actor or "system", appointment_id, hospital_id),
+    )
+
+
+def release_op_payment_hold(appointment_id, reason, hospital_id=None, actor=None):
+    """An authorised exception: let a booked visit proceed without payment. The reason is required and kept on the visit."""
+    reason = (reason or "").strip()
+    if len(reason) < 5:
+        return "reason_required"
+    scoped_hospital_id = hospital_id or resolve_hospital_id()
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT payment_hold FROM appointments WHERE id = ? AND hospital_id = ? FOR UPDATE", (appointment_id, scoped_hospital_id))
+        row = cursor.fetchone()
+        if not row:
+            return "not_found"
+        if not row.get("payment_hold"):
+            return "no_hold"
+        cursor.execute(
+            """
+            UPDATE appointments
+            SET payment_hold = 0, op_status = 'doctor_assigned', payment_hold_released_at = CURRENT_TIMESTAMP,
+                payment_hold_released_by = ?, payment_hold_release_reason = ?
+            WHERE id = ? AND hospital_id = ?
+            """,
+            (actor or "unknown", reason, appointment_id, scoped_hospital_id),
+        )
+        _op_event(cursor, scoped_hospital_id, appointment_id, "Payment Hold Released (exception)", f"Released without payment: {reason}", actor)
         conn.commit()
         return "ok"
 
@@ -7142,6 +7292,13 @@ def ensure_op_tables(conn):
     _ensure_column(cursor, "appointments", "op_status", "TEXT DEFAULT 'registered'")
     _ensure_column(cursor, "appointments", "consultation_fee", "REAL DEFAULT 0")
     _ensure_column(cursor, "appointments", "payment_mode", "TEXT DEFAULT 'cash'")
+    # A booked visit stays at reception until its consultation bill is paid (or someone authorised waives it with a reason).
+    _ensure_column(cursor, "appointments", "payment_hold", "INTEGER DEFAULT 0")
+    _ensure_column(cursor, "appointments", "payment_hold_released_at", "TIMESTAMP")
+    _ensure_column(cursor, "appointments", "payment_hold_released_by", "TEXT")
+    _ensure_column(cursor, "appointments", "payment_hold_release_reason", "TEXT")
+    _ensure_column(cursor, "appointments", "called_at", "TIMESTAMP")
+    _ensure_column(cursor, "appointments", "called_by", "TEXT")
 
     # Encounters schema
     _ensure_column(cursor, "encounters", "symptom_duration", "TEXT")
@@ -10513,7 +10670,7 @@ def record_invoice_payment(invoice_id, data, hospital_id=None):
             clauses.append("hospital_id = ?")
             params.append(hospital_id)
         cursor.execute(
-            f"SELECT total_amount, paid_amount, advance_amount, refunded_amount, hospital_id "
+            f"SELECT total_amount, paid_amount, advance_amount, refunded_amount, hospital_id, module, appointment_id "
             f"FROM invoices WHERE {' AND '.join(clauses)} AND deleted_at IS NULL FOR UPDATE",
             tuple(params),
         )
@@ -10593,6 +10750,27 @@ def record_invoice_payment(invoice_id, data, hospital_id=None):
             """,
             (paid_total, due_total, status, invoice_id),
         )
+        # Paying the visit's OP bill is what lets the patient go on to the nurse and the doctor.
+        appt_id = invoice.get("appointment_id")
+        if appt_id and str(invoice.get("module") or "").upper() == "OP" and status == "paid":
+            cursor.execute(
+                "SELECT COALESCE(SUM(due_amount), 0) FROM invoices WHERE appointment_id = ? AND hospital_id = ? AND UPPER(module) = 'OP' AND deleted_at IS NULL",
+                (appt_id, invoice["hospital_id"]),
+            )
+            if float(cursor.fetchone()[0] or 0) <= 0.005:
+                cursor.execute("SELECT payment_hold FROM appointments WHERE id = ? AND hospital_id = ? FOR UPDATE", (appt_id, invoice["hospital_id"]))
+                held = cursor.fetchone()
+                if held and held.get("payment_hold"):
+                    cursor.execute(
+                        """
+                        UPDATE appointments
+                        SET payment_hold = 0, op_status = 'paid', payment_hold_released_at = CURRENT_TIMESTAMP,
+                            payment_hold_released_by = 'payment', payment_hold_release_reason = NULL
+                        WHERE id = ? AND hospital_id = ?
+                        """,
+                        (appt_id, invoice["hospital_id"]),
+                    )
+                    _op_event(cursor, invoice["hospital_id"], appt_id, "Consultation Bill Paid", "Payment received; visit released from reception", "billing")
         conn.commit()
         return payment_id
 

@@ -155,6 +155,53 @@ def reproductive(kb: KnowledgeBase, ctx, lines, existing_pregnancy_items, notes)
     return alerts
 
 
+# ---- liver impairment -----------------------------------------------------------------------------------
+
+LIVER_LABEL = {"none": "no known liver disease", "a": "Child-Pugh A (mild)", "b": "Child-Pugh B (moderate)", "c": "Child-Pugh C (severe)"}
+
+
+def liver_condition_met(condition, ctx):
+    """Does what the prescriber entered satisfy a rule's condition? Nothing is inferred from anything that was not entered."""
+    cls = ctx.liver_class
+    impaired = cls in ("a", "b", "c")
+    if condition == "any_impairment":
+        return impaired or ctx.raised_enzymes is True
+    if condition == "moderate_or_severe":
+        return cls in ("b", "c")
+    if condition == "severe":
+        return cls == "c"
+    if condition == "raised_enzymes":
+        return ctx.raised_enzymes is True
+    return False
+
+
+def describe_liver(ctx):
+    parts = [LIVER_LABEL[ctx.liver_class]] if ctx.liver_class in LIVER_LABEL else []
+    if ctx.raised_enzymes is True:
+        parts.append("liver enzymes above 3x normal")
+    return "; ".join(parts) or "not entered"
+
+
+def hepatic(kb: KnowledgeBase, ctx, lines, notes):
+    """Approved liver rules against the liver status the prescriber entered. If it was not entered the rule is not applied and that is said."""
+    alerts, seen = [], set()
+    known = ctx.liver_class is not None or ctx.raised_enzymes is not None
+    for idx, item, res, ing in lines:
+        for m in sorted(ing):
+            for r in kb.hepatic_rules.get(m, []):
+                if not known:
+                    notes.add(f"{item['name']}: a liver rule exists but liver status was not entered, so it was not applied")
+                    continue
+                if (r["id"], idx) in seen or not liver_condition_met(r["condition"], ctx):
+                    continue
+                seen.add((r["id"], idx))
+                label = kb.moiety_label(m)
+                alerts.append(_alert(f"hepatic-{r['id']}-{idx}", "hepatic", r["severity"], f"Liver Safety Alert: {label}",
+                                     f"{r['message']} (liver status entered: {describe_liver(ctx)})", r["recommendation"] or "", r["source"], item["name"],
+                                     condition=r["condition"], **_p(r)))
+    return alerts
+
+
 # ---- antibiotic stewardship policy + hospital formulary -------------------------------------------------
 
 def policy_and_formulary(cur, kb: KnowledgeBase, hospital_id, lines, stewardship_items):

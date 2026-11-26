@@ -65,6 +65,7 @@ def validate_evaluate(payload):
     return {
         "patient_id": _text(payload.get("patient_id"), "patient_id", limit=60),
         "encounter_id": _text(payload.get("encounter_id"), "encounter_id", limit=60),
+        "shadow": payload.get("shadow") is True,
         "patient_allergies": _text(payload.get("patient_allergies"), "patient_allergies", limit=2000),
         "patient_age": _text(payload.get("patient_age"), "patient_age", limit=10),
         "patient_sex": _text(payload.get("patient_sex"), "patient_sex", limit=10),
@@ -72,6 +73,8 @@ def validate_evaluate(payload):
         "patient_height_cm": _text(payload.get("patient_height_cm"), "patient_height_cm", limit=10),
         "pregnant": payload.get("pregnant") if isinstance(payload.get("pregnant"), bool) else None,
         "lactating": payload.get("lactating") if isinstance(payload.get("lactating"), bool) else None,
+        "liver_disease": payload.get("liver_disease") if payload.get("liver_disease") in ("none", "child_pugh_a", "child_pugh_b", "child_pugh_c") else None,
+        "raised_liver_enzymes": payload.get("raised_liver_enzymes") if isinstance(payload.get("raised_liver_enzymes"), bool) else None,
         "current_medications": current_meds,
         "labs": {k: labs.get(k) for k in ("egfr", "creatinine", "creatinine_unit", "potassium", "measured_at") if k in labs},
         "allergies_structured": structured,

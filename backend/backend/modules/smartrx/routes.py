@@ -6,24 +6,42 @@ import hashlib
 import json
 import logging
 import re
+import time
 
 import psycopg2
 from flask import Blueprint, g, jsonify, request
 
-from core.limiter import limiter
+from core.auth import SESSION_COOKIE_NAME, resolve_user_permissions
+from core.limiter import client_address, limiter
 from shared.hospital import current_hospital_id
 from shared.session_auth import require_permissions
 from utils.database import get_connection
 
 from . import allergy as allergy_mod
 from . import context as context_mod
-from . import engine
+from . import engine, guidelines, knowledge, quotes, review, treatment
 from .config import ENGINE_VERSION
 from .knowledge import KnowledgeUnavailable, get_knowledge
+from .review import ReviewError
 from .schemas import ValidationError, validate_allergy, validate_evaluate, validate_override
 
 logger = logging.getLogger(__name__)
 smartrx_bp = Blueprint("smartrx", __name__)
+
+MAX_REQUEST_BYTES = 256 * 1024   # a real evaluation is under 20 KB; the app-wide limit (200 MB) is far too generous for these endpoints
+
+
+def _session_key():
+    """Rate-limit per login session, not per IP address: workstations behind one NAT address must not throttle each other,
+    and a prescriber typing triggers about one check per second."""
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    return "smartrx-session:" + hashlib.sha256(token.encode()).hexdigest()[:24] if token else client_address()
+
+
+@smartrx_bp.before_request
+def _reject_oversized_bodies():
+    if request.content_length and request.content_length > MAX_REQUEST_BYTES:
+        return jsonify({"status": "invalid_request", "error": "Request body is too large."}), 413
 
 
 def _unavailable(exc):
@@ -41,7 +59,8 @@ def _bad_request(exc):
 def _knowledge_integrity(cur):
     """How much of the loaded clinical knowledge is actually sourced. `active_*` is what prescribers can see."""
     tables = {"clinical_rules": "clinical_rules", "interactions": "drug_interaction", "dose_limits": "dose_limit",
-              "reproductive_risk": "reproductive_risk", "cross_reactivity": "cross_reactivity", "antibiotic_policy": "antibiotic_policy"}
+              "reproductive_risk": "reproductive_risk", "cross_reactivity": "cross_reactivity", "antibiotic_policy": "antibiotic_policy",
+              "treatment_options": "treatment_option", "hepatic_rules": "hepatic_rule"}
     out = {}
     for label, table in tables.items():
         cur.execute(f"SELECT provenance, status, COUNT(*) FROM smartrx.{table} GROUP BY 1, 2")
@@ -79,7 +98,7 @@ def smartrx_health():
 
 @smartrx_bp.route("/api/smartrx/catalog/search", methods=["GET"])
 @require_permissions("patients.read")
-@limiter.limit("240 per minute")
+@limiter.limit("600 per minute", key_func=_session_key)
 def catalog_search():
     """Typeahead over the brand catalogue (full-text prefix search on a GIN index)."""
     query = (request.args.get("q") or "").strip()[:80]
@@ -113,54 +132,66 @@ def catalog_search():
 
 @smartrx_bp.route("/api/smartrx/evaluate", methods=["POST"])
 @require_permissions("patients.read")
-@limiter.limit("120 per minute")
+@limiter.limit("300 per minute", key_func=_session_key)
 def evaluate_prescription():
-    """Deterministic safety evaluation of a prescription (see engine.py). Never blocks signing."""
+    """Deterministic safety evaluation of a prescription (see engine.py). Never blocks signing.
+
+    `shadow: true` (reviewers only) also applies DRAFT rules, to preview what a rule under review would say. Shadow answers are
+    labelled `mode: shadow`, are logged separately, and are never what prescribers see."""
     try:
         payload = validate_evaluate(request.get_json(silent=True))
     except ValidationError as exc:
         return _bad_request(exc)
+    shadow = payload["shadow"]
+    if shadow and not _is_rule_reviewer():
+        return jsonify({"status": "forbidden", "error": "Shadow mode previews draft rules and is limited to rule reviewers."}), 403
 
     hospital_id = current_hospital_id()
-    with get_connection(autocommit=True) as conn:
+    started = time.perf_counter()
+    with get_connection(autocommit=True) as conn:   # one connection for the check and its audit record
         cur = conn.cursor()
         try:
-            kb = get_knowledge(cur)
+            kb = get_knowledge(cur, include_draft=shadow)
             ctx = context_mod.build(cur, kb, payload, hospital_id)
-            result = engine.evaluate(cur, kb, ctx, payload["items"], hospital_id)
+            result = engine.evaluate(cur, kb, ctx, payload["items"], hospital_id, mode="shadow" if shadow else "live")
         except (KnowledgeUnavailable, psycopg2.errors.UndefinedTable) as exc:
             return _unavailable(exc)
         except psycopg2.Error as exc:
             logger.exception("SmartRx evaluation failed")
             return _unavailable(exc)
-    result["status"] = "ok"
-    result["patient_id"] = payload["patient_id"]
-    _log_evaluation(hospital_id, payload, result)
+        result["status"] = "ok"
+        result["patient_id"] = payload["patient_id"]
+        _log_evaluation(cur, hospital_id, payload, result, int((time.perf_counter() - started) * 1000))
     return jsonify(result)
 
 
-def _log_evaluation(hospital_id, payload, result):
+def _is_rule_reviewer():
+    """Rule reviewers are the people who manage the hospital's formulary and policy (pharmacy managers, administrators)."""
+    return "pharmacy.inventory.write" in resolve_user_permissions(g.current_user)
+
+
+def _log_evaluation(cur, hospital_id, payload, result, duration_ms):
     """Audit trail of what was shown. Best effort: a logging failure must never hide the safety result."""
     try:
         user = getattr(g, "current_user", None) or {}
         digest = hashlib.sha256(json.dumps({"p": payload.get("patient_id"), "i": payload.get("items")}, sort_keys=True).encode()).hexdigest()
         alerts = [{"id": a["id"], "check": a["check"], "severity": a["severity"], "drug_name": a.get("drug_name"),
                    "provenance": a.get("provenance"), "source_ref": a.get("source_ref")} for a in result.get("alerts", [])]
-        with get_connection(autocommit=True) as conn:
-            conn.cursor().execute(
-                """INSERT INTO smartrx.evaluation_log (hospital_id, user_id, patient_id, encounter_id, rule_set_version, engine_version,
-                       check_status, item_count, alert_count, critical_count, warning_count, alerts, input_sha256)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s)""",
-                (hospital_id, str(user.get("username") or user.get("id") or ""), payload.get("patient_id"), payload.get("encounter_id"),
-                 result.get("rule_set_version"), result.get("engine_version"), result.get("check_status"), result.get("evaluated_count", 0),
-                 len(alerts), sum(a["severity"] == "critical" for a in alerts), sum(a["severity"] == "warning" for a in alerts),
-                 json.dumps(alerts), digest))
+        cur.execute(
+            """INSERT INTO smartrx.evaluation_log (hospital_id, user_id, patient_id, encounter_id, rule_set_version, engine_version,
+                   check_status, item_count, alert_count, critical_count, warning_count, alerts, input_sha256, duration_ms, mode)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s)""",
+            (hospital_id, str(user.get("username") or user.get("id") or ""), payload.get("patient_id"), payload.get("encounter_id"),
+             result.get("rule_set_version"), result.get("engine_version"), result.get("check_status"), result.get("evaluated_count", 0),
+             len(alerts), sum(a["severity"] == "critical" for a in alerts), sum(a["severity"] == "warning" for a in alerts),
+             json.dumps(alerts), digest, duration_ms, result.get("mode", "live")))
     except Exception:  # noqa: BLE001
         logger.warning("SmartRx evaluation log write failed", exc_info=True)
 
 
 @smartrx_bp.route("/api/smartrx/overrides", methods=["POST"])
 @require_permissions("patients.read")
+@limiter.limit("60 per minute", key_func=_session_key)
 def record_override():
     """A prescriber acknowledges a critical alert with a reason. Audit only: it never changes what the engine reports."""
     try:
@@ -231,6 +262,7 @@ def list_allergies(patient_id):
 
 @smartrx_bp.route("/api/smartrx/patients/<patient_id>/allergies", methods=["POST"])
 @require_permissions("patients.clinical.write")
+@limiter.limit("60 per minute", key_func=_session_key)
 def add_allergy(patient_id):
     """Add one allergen. Free text is resolved to a drug or class; unresolved text is stored as 'unmapped'."""
     try:
@@ -396,3 +428,363 @@ def set_antibiotic_policy():
                      str(g.current_user.get("username") or "")))
         conn.commit()
     return jsonify({"drug": kb.moiety_label(moiety), "tier": data["tier"]})
+
+
+# ---- monitoring --------------------------------------------------------------------------------------------
+
+@smartrx_bp.route("/api/smartrx/metrics", methods=["GET"])
+@require_permissions("pharmacy.inventory.write")
+def metrics():
+    """How SmartRx is behaving in this hospital over the last N days (default 30). Counts and timings only: no patient content."""
+    try:
+        days = max(1, min(int(request.args.get("days", 30)), 365))
+    except ValueError:
+        return _bad_request(ValidationError("days must be a number", "days"))
+    hospital_id = current_hospital_id()
+    window = "COALESCE(l.hospital_id,0) = COALESCE(%(h)s,0) AND l.evaluated_at >= NOW() - make_interval(days => %(d)s)"
+    params = {"h": hospital_id, "d": days}
+    with get_connection(autocommit=True) as conn:
+        cur = conn.cursor()
+        try:
+            cur.execute(f"""SELECT COUNT(*), COUNT(*) FILTER (WHERE l.mode = 'live'), COUNT(*) FILTER (WHERE l.mode = 'shadow'),
+                                   COUNT(DISTINCT (l.patient_id, l.encounter_id)) FILTER (WHERE l.mode = 'live'),
+                                   COUNT(*) FILTER (WHERE l.critical_count > 0 AND l.mode = 'live'),
+                                   COUNT(*) FILTER (WHERE l.warning_count > 0 AND l.mode = 'live'),
+                                   COUNT(*) FILTER (WHERE l.check_status = 'partial' AND l.mode = 'live'),
+                                   percentile_cont(0.5) WITHIN GROUP (ORDER BY l.duration_ms),
+                                   percentile_cont(0.95) WITHIN GROUP (ORDER BY l.duration_ms), MAX(l.duration_ms)
+                            FROM smartrx.evaluation_log l WHERE {window}""", params)
+            (total, live, shadow, prescriptions, with_critical, with_warning, partial, p50, p95, slowest) = cur.fetchone()
+
+            def table(sql):
+                cur.execute(sql, params)
+                return cur.fetchall()
+
+            by_check = table(f"""SELECT a->>'check', a->>'severity', COUNT(*) FROM smartrx.evaluation_log l, jsonb_array_elements(l.alerts) a
+                                 WHERE {window} AND l.mode = 'live' GROUP BY 1, 2 ORDER BY 3 DESC""")
+            top = table(f"""SELECT a->>'check', a->>'severity', a->>'drug_name', COUNT(*) FROM smartrx.evaluation_log l, jsonb_array_elements(l.alerts) a
+                            WHERE {window} AND l.mode = 'live' AND a->>'check' <> 'coverage' GROUP BY 1, 2, 3 ORDER BY 4 DESC LIMIT 15""")
+            unknown = table(f"""SELECT a->>'drug_name', COUNT(*) FROM smartrx.evaluation_log l, jsonb_array_elements(l.alerts) a
+                                WHERE {window} AND l.mode = 'live' AND a->>'id' LIKE 'unmapped-%%' GROUP BY 1 ORDER BY 2 DESC LIMIT 20""")
+            provenance = table(f"""SELECT COALESCE(a->>'provenance', 'none'), COUNT(*) FROM smartrx.evaluation_log l, jsonb_array_elements(l.alerts) a
+                                   WHERE {window} AND l.mode = 'live' AND a->>'severity' IN ('critical', 'warning') GROUP BY 1 ORDER BY 2 DESC""")
+            shown = table(f"""SELECT COUNT(DISTINCT (l.patient_id, l.encounter_id, a->>'id')) FROM smartrx.evaluation_log l, jsonb_array_elements(l.alerts) a
+                              WHERE {window} AND l.mode = 'live' AND a->>'severity' = 'critical'""")[0][0]
+            acked = table("""SELECT COUNT(DISTINCT (patient_id, encounter_id, alert_id)) FROM smartrx.alert_override l
+                             WHERE COALESCE(l.hospital_id,0) = COALESCE(%(h)s,0) AND l.created_at >= NOW() - make_interval(days => %(d)s)
+                               AND l.severity = 'critical'""")[0][0]
+            reasons = table("""SELECT reason_code, COUNT(*) FROM smartrx.alert_override l
+                               WHERE COALESCE(l.hospital_id,0) = COALESCE(%(h)s,0) AND l.created_at >= NOW() - make_interval(days => %(d)s)
+                               GROUP BY 1 ORDER BY 2 DESC""")
+        except psycopg2.Error as exc:
+            return _unavailable(exc)
+    rnd = lambda v: None if v is None else round(float(v), 1)  # noqa: E731
+    return jsonify({
+        "window_days": days,
+        "evaluations": {"total": total, "live": live, "shadow": shadow, "prescriptions_checked": prescriptions,
+                        "with_critical": with_critical, "with_warning": with_warning, "partially_checked": partial},
+        "latency_ms": {"p50": rnd(p50), "p95": rnd(p95), "slowest": slowest},
+        "alerts_by_check": [{"check": c, "severity": s, "count": n} for c, s, n in by_check],
+        "top_alerts": [{"check": c, "severity": s, "drug": d, "count": n} for c, s, d, n in top],
+        "unrecognised_drugs": [{"drug": d, "count": n} for d, n in unknown],
+        "knowledge_behind_alerts": {p: n for p, n in provenance},
+        "critical_alerts": {"distinct_shown": shown, "distinct_acknowledged": acked,
+                            "acknowledgement_rate": None if not shown else round(min(1.0, acked / shown), 3)},
+        "override_reasons": {r: n for r, n in reasons},
+    })
+
+
+# ---- who can do what ---------------------------------------------------------------------------------------
+
+def _is_admin():
+    return "admin.use" in resolve_user_permissions(g.current_user)
+
+
+def _can_approve(cur):
+    """Administrators, plus clinical approvers an administrator has named in the app."""
+    if _is_admin():
+        return True
+    cur.execute("SELECT 1 FROM smartrx.rule_approver WHERE username = %s", (str(g.current_user.get("username") or ""),))
+    return cur.fetchone() is not None
+
+
+@smartrx_bp.route("/api/smartrx/me", methods=["GET"])
+@require_permissions("patients.read")
+def whoami():
+    """What the signed-in user may do in SmartRx, so screens show only the controls that will work."""
+    with get_connection(autocommit=True) as conn:
+        try:
+            approve = _can_approve(conn.cursor())
+        except psycopg2.Error:
+            approve = _is_admin()
+    return jsonify({"can_review": _is_rule_reviewer(), "can_approve": approve, "is_admin": _is_admin()})
+
+
+# ---- guideline library (read) ------------------------------------------------------------------------------
+
+@smartrx_bp.route("/api/smartrx/guidelines/sources", methods=["GET"])
+@require_permissions("patients.read")
+def guideline_sources():
+    jurisdiction = request.args.get("jurisdiction")
+    if jurisdiction not in (None, "", "India", "WHO", "International", "US"):
+        return _bad_request(ValidationError("unknown jurisdiction", "jurisdiction"))
+    with get_connection(autocommit=True) as conn:
+        try:
+            items = guidelines.list_sources(conn.cursor(), request.args.get("q"), jurisdiction or None)
+        except psycopg2.Error as exc:
+            return _unavailable(exc)
+    return jsonify({"items": items})
+
+
+@smartrx_bp.route("/api/smartrx/guidelines/search", methods=["GET"])
+@require_permissions("patients.read")
+@limiter.limit("300 per minute", key_func=_session_key)
+def guideline_search():
+    """Passages from the guideline library. `jurisdiction=India` (default) or `all`."""
+    scope = request.args.get("jurisdiction", "India")
+    if scope not in ("India", "all"):
+        return _bad_request(ValidationError("jurisdiction must be India or all", "jurisdiction"))
+    try:
+        limit = int(request.args.get("limit", 10))
+    except ValueError:
+        return _bad_request(ValidationError("limit must be a number", "limit"))
+    sources = [x for x in request.args.getlist("source") if re.fullmatch(r"[A-Za-z0-9_\-]{1,40}", x)] or None
+    with get_connection(autocommit=True) as conn:
+        try:
+            items = guidelines.search(conn.cursor(), request.args.get("q"), ["India"] if scope == "India" else None, sources,
+                                      request.args.get("exclude_ocr") == "1", min(limit, 20))
+        except psycopg2.Error as exc:
+            return _unavailable(exc)
+    return jsonify({"items": items, "scope": scope})
+
+
+@smartrx_bp.route("/api/smartrx/treatment-options", methods=["GET"])
+@require_permissions("patients.read")
+@limiter.limit("300 per minute", key_func=_session_key)
+def treatment_options():
+    """Medicines that an approved, cited Indian guideline listing names for the typed diagnosis. Reference only; nothing is prescribed from here."""
+    diagnosis = (request.args.get("diagnosis") or "").strip()[:200]
+    with get_connection(autocommit=True) as conn:
+        try:
+            kb = get_knowledge(conn.cursor())
+        except (KnowledgeUnavailable, psycopg2.Error) as exc:
+            return _unavailable(exc)
+    items = [{"drug": o["drug"], "role": o["role"], "diagnosis": o["diagnosis"], "applies_to": o["applies_to"], "note": o["note"],
+              "source_id": o["source_id"], "source_name": o.get("source_name"), "source_page": o["source_page"], "provenance": o["provenance"]}
+             for o in (treatment.match_options(kb, diagnosis) if diagnosis else [])]
+    return jsonify({"diagnosis": diagnosis, "items": items,
+                    "disclaimer": "Listed in the cited national guideline. This is reference material, not a prescription or a recommendation for this patient."})
+
+
+@smartrx_bp.route("/api/smartrx/guidelines/drug-mentions", methods=["GET"])
+@require_permissions("pharmacy.inventory.write")
+@limiter.limit("60 per minute", key_func=_session_key)
+def guideline_drug_mentions():
+    """For reviewers: medicines named beside a diagnosis in Indian guideline text, to read and cite. Not shown to prescribers."""
+    with get_connection(autocommit=True) as conn:
+        cur = conn.cursor()
+        try:
+            kb = get_knowledge(cur)
+            sources = [x for x in request.args.getlist("source") if re.fullmatch(r"[A-Za-z0-9_\-]{1,40}", x)] or None
+            items = guidelines.drug_mentions(cur, kb, request.args.get("q", ""), sources)
+        except (KnowledgeUnavailable, psycopg2.Error) as exc:
+            return _unavailable(exc)
+    return jsonify({"items": items})
+
+
+@smartrx_bp.route("/api/smartrx/guidelines/passage", methods=["GET"])
+@require_permissions("pharmacy.inventory.write")
+def guideline_passage():
+    with get_connection(autocommit=True) as conn:
+        found = guidelines.get_passage(conn.cursor(), request.args.get("source_id", ""), request.args.get("page", ""))
+    return (jsonify(found), 200) if found else (jsonify({"error": "Page not found in the index"}), 404)
+
+
+# ---- rule review workflow ----------------------------------------------------------------------------------
+
+@smartrx_bp.route("/api/smartrx/review/schema", methods=["GET"])
+@require_permissions("pharmacy.inventory.write")
+def review_schema():
+    return jsonify(review.describe_schema())
+
+
+@smartrx_bp.route("/api/smartrx/review/verify-quote", methods=["POST"])
+@require_permissions("pharmacy.inventory.write")
+@limiter.limit("120 per minute", key_func=_session_key)
+def verify_quote_endpoint():
+    data = request.get_json(silent=True) or {}
+    with get_connection(autocommit=True) as conn:
+        ok, reason = quotes.verify_quote(conn.cursor(), str(data.get("source_id") or "")[:40], str(data.get("source_page") or "")[:60],
+                                         str(data.get("source_quote") or "")[:2000])
+    return jsonify({"ok": ok, "reason": reason})
+
+
+@smartrx_bp.route("/api/smartrx/review/submissions", methods=["POST"])
+@require_permissions("pharmacy.inventory.write")
+@limiter.limit("60 per minute", key_func=_session_key)
+def create_submission():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get("fields"), dict) or not isinstance(data.get("citation"), dict):
+        return _bad_request(ValidationError("kind, fields and citation are required"))
+    hospital_id = current_hospital_id()
+    with get_connection() as conn:
+        cur = conn.cursor()
+        try:
+            kb = get_knowledge(cur)
+            new_id, problems = review.submit(cur, kb, g.current_user, hospital_id, str(data.get("kind") or ""), data["fields"], data["citation"])
+        except KnowledgeUnavailable as exc:
+            return _unavailable(exc)
+        except ReviewError as exc:
+            conn.rollback()
+            return jsonify({"status": "refused", "error": str(exc)}), 409
+        if problems:
+            conn.rollback()
+            return jsonify({"status": "rejected", "problems": problems}), 422
+        conn.commit()
+    return jsonify({"status": "submitted", "id": new_id}), 201
+
+
+@smartrx_bp.route("/api/smartrx/review/submissions", methods=["GET"])
+@require_permissions("pharmacy.inventory.write")
+def list_submissions():
+    status = request.args.get("status", "pending")
+    if status not in ("pending", "approved", "rejected", "retired", "all"):
+        return _bad_request(ValidationError("unknown status", "status"))
+    with get_connection(autocommit=True) as conn:
+        cur = conn.cursor()
+        me = str(g.current_user.get("id") or g.current_user.get("username") or "")
+        cur.execute("""SELECT id, kind, payload, source_id, source_page, source_quote, jurisdiction, status, submitted_by, submitted_by_id, submitted_at,
+                              approved_by, approved_at, decided_by, decided_at, decision_note
+                       FROM smartrx.rule_submission WHERE (%s = 'all' OR status = %s) ORDER BY id DESC LIMIT 200""", (status, status))
+        rows = cur.fetchall()
+        items = []
+        for (sid, kind, payload, src, page, quote, jur, st, by, by_id, at, appr, appr_at, dec, dec_at, note) in rows:
+            ok, reason = (quotes.verify_quote(cur, src, page, quote) if st == "pending" else (None, None))
+            items.append({"id": sid, "kind": kind, "fields": payload, "citation": {"source_id": src, "source_page": page, "source_quote": quote},
+                          "jurisdiction": jur, "status": st, "submitted_by": by, "submitted_at": at.isoformat(), "mine": by_id == me,
+                          "approved_by": appr, "approved_at": appr_at.isoformat() if appr_at else None, "decided_by": dec,
+                          "decided_at": dec_at.isoformat() if dec_at else None, "decision_note": note,
+                          "citation_still_verifies": ok, "citation_problem": None if ok else reason})
+    return jsonify({"items": items})
+
+
+def _decide(action, submission_id, note=None):
+    with get_connection() as conn:
+        cur = conn.cursor()
+        if not _can_approve(cur):
+            return jsonify({"error": "Approving, rejecting or retiring rules is limited to administrators and named approvers."}), 403
+        try:
+            kb = get_knowledge(cur)
+            if action == "approve":
+                review.approve(cur, kb, submission_id, g.current_user)
+            elif action == "reject":
+                review.reject(cur, submission_id, g.current_user, note)
+            else:
+                review.retire(cur, submission_id, g.current_user, note)
+        except KnowledgeUnavailable as exc:
+            return _unavailable(exc)
+        except ReviewError as exc:
+            conn.rollback()
+            return jsonify({"status": "refused", "error": str(exc)}), 409
+        conn.commit()
+    knowledge.reset_cache()    # this process sees the change at once; other workers pick it up when the rule-set version changes
+    return jsonify({"status": action + ("d" if action.endswith("e") else "ed"), "id": submission_id})
+
+
+@smartrx_bp.route("/api/smartrx/review/submissions/<int:submission_id>/approve", methods=["POST"])
+@require_permissions("patients.read")
+@limiter.limit("60 per minute", key_func=_session_key)
+def approve_submission(submission_id):
+    return _decide("approve", submission_id)
+
+
+@smartrx_bp.route("/api/smartrx/review/submissions/<int:submission_id>/reject", methods=["POST"])
+@require_permissions("patients.read")
+@limiter.limit("60 per minute", key_func=_session_key)
+def reject_submission(submission_id):
+    return _decide("reject", submission_id, str((request.get_json(silent=True) or {}).get("note") or ""))
+
+
+@smartrx_bp.route("/api/smartrx/review/submissions/<int:submission_id>/retire", methods=["POST"])
+@require_permissions("patients.read")
+@limiter.limit("60 per minute", key_func=_session_key)
+def retire_submission(submission_id):
+    return _decide("retire", submission_id, str((request.get_json(silent=True) or {}).get("note") or ""))
+
+
+# ---- approvers (administrators only) -----------------------------------------------------------------------
+
+@smartrx_bp.route("/api/smartrx/review/approvers", methods=["GET"])
+@require_permissions("pharmacy.inventory.write")
+def list_approvers():
+    with get_connection(autocommit=True) as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT username, display_name, added_by, added_at, note FROM smartrx.rule_approver ORDER BY username")
+        return jsonify({"items": [{"username": u, "display_name": d, "added_by": a, "added_at": t.isoformat(), "note": n} for u, d, a, t, n in cur.fetchall()],
+                        "administrators_can_always_approve": True})
+
+
+@smartrx_bp.route("/api/smartrx/review/approvers", methods=["POST"])
+@require_permissions("patients.read")
+def add_approver():
+    if not _is_admin():
+        return jsonify({"error": "Only administrators can name approvers."}), 403
+    data = request.get_json(silent=True) or {}
+    username = str(data.get("username") or "").strip()[:120]
+    if len(username) < 2:
+        return _bad_request(ValidationError("username is required", "username"))
+    with get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute("""INSERT INTO smartrx.rule_approver (username, display_name, added_by, note) VALUES (%s,%s,%s,%s)
+                       ON CONFLICT (username) DO UPDATE SET display_name = EXCLUDED.display_name, note = EXCLUDED.note""",
+                    (username, str(data.get("display_name") or "")[:120] or None, str(g.current_user.get("username") or ""), str(data.get("note") or "")[:300] or None))
+        conn.commit()
+    return jsonify({"username": username}), 201
+
+
+@smartrx_bp.route("/api/smartrx/review/approvers/<username>", methods=["DELETE"])
+@require_permissions("patients.read")
+def remove_approver(username):
+    if not _is_admin():
+        return jsonify({"error": "Only administrators can remove approvers."}), 403
+    with get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute("DELETE FROM smartrx.rule_approver WHERE username = %s", (username[:120],))
+        removed = cur.rowcount
+        conn.commit()
+    return (jsonify({"removed": True}), 200) if removed else (jsonify({"error": "Not an approver"}), 404)
+
+
+# ---- what is live ------------------------------------------------------------------------------------------
+
+@smartrx_bp.route("/api/smartrx/review/knowledge", methods=["GET"])
+@require_permissions("pharmacy.inventory.write")
+def live_knowledge():
+    """Integrity summary and the rules currently approved and live (the ones prescribers' alerts can come from)."""
+    with get_connection(autocommit=True) as conn:
+        cur = conn.cursor()
+        try:
+            kb = get_knowledge(cur)
+            integrity = _knowledge_integrity(cur)
+        except (KnowledgeUnavailable, psycopg2.Error) as exc:
+            return _unavailable(exc)
+
+        def label(kind, ref):
+            return kb.moiety_label(ref) if kind == "substance" else (kb.classes.get(ref, {}).get("name") or ref)
+
+        rules = []
+        cur.execute("SELECT id, moiety_identifier, population, provenance, source_id, source_page, approved_by, submission_id FROM smartrx.dose_limit WHERE status = 'approved' ORDER BY id DESC LIMIT 100")
+        rules += [{"kind": "dose_limit", "id": r[0], "subject": f"{label('substance', r[1])} ({r[2]})", "provenance": r[3], "source_ref": f"{r[4]}, p.{r[5]}" if r[4] else None, "approved_by": r[6], "submission_id": r[7]} for r in cur.fetchall()]
+        cur.execute("SELECT id, a_kind, a_ref, b_kind, b_ref, severity, provenance, source_id, source_page, approved_by, submission_id FROM smartrx.drug_interaction WHERE status = 'approved' AND evidence = 'curated' ORDER BY id DESC LIMIT 100")
+        rules += [{"kind": "interaction", "id": r[0], "subject": f"{label(r[1], r[2])} + {label(r[3], r[4])}", "severity": r[5], "provenance": r[6], "source_ref": f"{r[7]}, p.{r[8]}" if r[7] else None, "approved_by": r[9], "submission_id": r[10]} for r in cur.fetchall()]
+        cur.execute("SELECT id, target_kind, target_ref, context, severity, provenance, source_id, source_page, approved_by, submission_id FROM smartrx.reproductive_risk WHERE status = 'approved' ORDER BY id DESC LIMIT 100")
+        rules += [{"kind": "reproductive_risk", "id": r[0], "subject": f"{label(r[1], r[2])} ({r[3]})", "severity": r[4], "provenance": r[5], "source_ref": f"{r[6]}, p.{r[7]}" if r[6] else None, "approved_by": r[8], "submission_id": r[9]} for r in cur.fetchall()]
+        cur.execute("SELECT id, moiety_identifier, tier, provenance, source_id, source_page, approved_by, submission_id FROM smartrx.antibiotic_policy WHERE status = 'approved' AND hospital_id IS NULL ORDER BY id DESC LIMIT 100")
+        rules += [{"kind": "antibiotic_policy", "id": r[0], "subject": f"{label('substance', r[1])} ({r[2]})", "provenance": r[3], "source_ref": f"{r[4]}, p.{r[5]}" if r[4] else None, "approved_by": r[6], "submission_id": r[7]} for r in cur.fetchall()]
+        cur.execute("SELECT id, drug_name, category, parameter, severity, provenance, source_id, source_page, approved_by, submission_id FROM smartrx.clinical_rules WHERE status = 'approved' ORDER BY id DESC LIMIT 100")
+        rules += [{"kind": "clinical_rule", "id": r[0], "subject": f"{r[1]}: {r[2].replace('_', ' ').title()} ({r[3]})", "severity": r[4], "provenance": r[5], "source_ref": f"{r[6]}, p.{r[7]}" if r[6] else None, "approved_by": r[8], "submission_id": r[9]} for r in cur.fetchall()]
+        cur.execute("SELECT id, diagnosis, moiety_identifier, role, provenance, source_id, source_page, approved_by, submission_id FROM smartrx.treatment_option WHERE status = 'approved' ORDER BY id DESC LIMIT 100")
+        rules += [{"kind": "treatment_option", "id": r[0], "subject": f"{r[1]}: {label('substance', r[2])} ({r[3].replace('_', ' ')})", "provenance": r[4], "source_ref": f"{r[5]}, p.{r[6]}" if r[5] else None, "approved_by": r[7], "submission_id": r[8]} for r in cur.fetchall()]
+        cur.execute("SELECT id, moiety_identifier, condition, severity, provenance, source_id, source_page, approved_by, submission_id FROM smartrx.hepatic_rule WHERE status = 'approved' ORDER BY id DESC LIMIT 100")
+        rules += [{"kind": "hepatic_rule", "id": r[0], "subject": f"{label('substance', r[1])} ({r[2].replace('_', ' ')})", "severity": r[3], "provenance": r[4], "source_ref": f"{r[5]}, p.{r[6]}" if r[5] else None, "approved_by": r[7], "submission_id": r[8]} for r in cur.fetchall()]
+    return jsonify({"integrity": integrity, "rule_set_version": kb.version, "rules": rules})

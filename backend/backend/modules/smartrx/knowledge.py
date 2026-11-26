@@ -28,6 +28,8 @@ class KnowledgeBase:
     dose_limits: dict = field(default_factory=dict)       # moiety -> [limit dicts]
     repro: list = field(default_factory=list)             # {moieties:set,context,severity,...}
     policy: dict = field(default_factory=dict)            # moiety -> global antibiotic policy row
+    treatment_options: list = field(default_factory=list) # approved, cited diagnosis -> medicine listings
+    hepatic_rules: dict = field(default_factory=dict)     # moiety -> [rule]
     loaded_at: float = 0.0
 
     def moiety_for_name(self, text):
@@ -45,10 +47,10 @@ class KnowledgeBase:
 
 
 _lock = threading.Lock()
-_cache = {"kb": None}
+_cache = {"live": None, "shadow": None}
 
 
-def _load(cur, version) -> KnowledgeBase:
+def _load(cur, version, statuses=None) -> KnowledgeBase:
     kb = KnowledgeBase(version=version)
     cur.execute("SELECT identifier, substance_name, moiety_identifier FROM smartrx.substance_master")
     for ident, name, moiety in cur.fetchall():
@@ -58,7 +60,7 @@ def _load(cur, version) -> KnowledgeBase:
         if ident == moiety:
             kb.moiety_name[moiety] = name
 
-    statuses = list(ACTIVE_STATUSES)
+    statuses = list(statuses or ACTIVE_STATUSES)
     cur.execute("SELECT class_code, class_name, status FROM smartrx.drug_class WHERE status = ANY(%s)", (statuses,))
     for code, name, status in cur.fetchall():
         kb.classes[code] = {"name": name, "status": status, "members": set()}
@@ -103,9 +105,14 @@ def _load(cur, version) -> KnowledgeBase:
 
 def _attach_jurisdiction(cur, kb):
     """Stamp each knowledge row with the jurisdiction (India/WHO/US/International) of the guideline it cites."""
-    cur.execute("SELECT source_id, jurisdiction FROM smartrx.guideline_source")
-    jur = dict(cur.fetchall())
-    rows = list(kb.rules) + list(kb.cross) + list(kb.interactions) + list(kb.repro) + list(kb.policy.values())
+    cur.execute("SELECT source_id, jurisdiction, source_name FROM smartrx.guideline_source")
+    info = {sid: (j, name) for sid, j, name in cur.fetchall()}
+    jur = {sid: v[0] for sid, v in info.items()}
+    rows = list(kb.rules) + list(kb.cross) + list(kb.interactions) + list(kb.repro) + list(kb.policy.values()) + list(kb.treatment_options)
+    for lst in kb.hepatic_rules.values():
+        rows.extend(lst)
+    for o in kb.treatment_options:
+        o["source_name"] = info.get(o.get("source_id"), (None, None))[1]
     for limits in kb.dose_limits.values():
         rows.extend(limits)
     for d in rows:
@@ -158,10 +165,27 @@ def _load_phase2(cur, kb, statuses):
         kb.policy[m] = {"tier": tier, "restricted_to": restricted_to, "requires_justification": needs, "message": message,
                         "source": source, "status": status, "provenance": prov, "source_id": sid, "source_page": spage}
 
+    cur.execute("""SELECT id, diagnosis, keywords, icd10, moiety_identifier, role, applies_to, note, source, status, provenance, source_id, source_page, approved_by
+                   FROM smartrx.treatment_option WHERE status = ANY(%s) AND (provenance <> 'unsourced' OR %s) ORDER BY id""", (statuses, ALLOW_UNSOURCED))
+    for (oid, diagnosis, keywords, icd10, moiety, role, applies_to, note, source, status, prov, sid, spage, approver) in cur.fetchall():
+        kb.treatment_options.append({"id": oid, "diagnosis": diagnosis, "keywords": keywords, "icd10": icd10, "moiety": moiety,
+                                     "drug": kb.moiety_label(moiety), "role": role, "applies_to": applies_to, "note": note, "source": source,
+                                     "status": status, "provenance": prov, "source_id": sid, "source_page": spage, "approved_by": approver})
 
-def get_knowledge(cur) -> KnowledgeBase:
-    """Return the cached snapshot, reloading when the rule-set version changed (checked at most every N s)."""
-    kb = _cache["kb"]
+    cur.execute("""SELECT id, moiety_identifier, condition, severity, message, recommendation, source, status, provenance, source_id, source_page
+                   FROM smartrx.hepatic_rule WHERE status = ANY(%s) AND (provenance <> 'unsourced' OR %s) ORDER BY id""", (statuses, ALLOW_UNSOURCED))
+    for (rid, moiety, condition, severity, message, rec, source, status, prov, sid, spage) in cur.fetchall():
+        kb.hepatic_rules.setdefault(moiety, []).append({"id": rid, "condition": condition, "severity": severity, "message": message, "recommendation": rec,
+                                                        "source": source, "status": status, "provenance": prov, "source_id": sid, "source_page": spage})
+
+
+def get_knowledge(cur, include_draft=False) -> KnowledgeBase:
+    """Return the cached snapshot, reloading when the rule-set version changed (checked at most every N s).
+
+    `include_draft=True` is the reviewers' shadow view: approved AND draft rules (never unsourced ones). It is a separate
+    snapshot, so previewing drafts can never leak into what prescribers see."""
+    key = "shadow" if include_draft else "live"
+    kb = _cache[key]
     if kb is not None and time.monotonic() - kb.loaded_at < RULE_CACHE_SECONDS:
         return kb
     with _lock:
@@ -172,14 +196,15 @@ def get_knowledge(cur) -> KnowledgeBase:
             raise KnowledgeUnavailable(str(exc)) from exc
         if not row:
             raise KnowledgeUnavailable("smartrx knowledge has not been loaded (run the ingest pipeline)")
-        kb = _cache["kb"]
-        if kb is not None and kb.version == row[0]:
+        wanted = f"{row[0]}+shadow" if include_draft else row[0]
+        kb = _cache[key]
+        if kb is not None and kb.version == wanted:
             kb.loaded_at = time.monotonic()
             return kb
-        _cache["kb"] = _load(cur, row[0])
-        return _cache["kb"]
+        _cache[key] = _load(cur, wanted, statuses=("approved", "draft") if include_draft else None)
+        return _cache[key]
 
 
 def reset_cache():
     with _lock:
-        _cache["kb"] = None
+        _cache["live"] = _cache["shadow"] = None

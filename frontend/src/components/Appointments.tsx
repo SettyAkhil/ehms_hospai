@@ -7,6 +7,7 @@ import PhoneInput from "./ui/PhoneInput"
 import { db, DBOPEncounter, isHeldForPayment } from "../services/db"
 import {
   bookAppointment,
+  releaseVisitHold,
   type AppointmentBooking,
 } from "../services/appointmentBooking"
 import {
@@ -1013,9 +1014,19 @@ export default function Appointments({
                   )}
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={async () => {
                       const reason = (window.prompt(`Release ${enc.patientName} to the nurse and doctor WITHOUT payment?\n\nType the reason (it is recorded on the visit):`) || "").trim()
-                      if (reason.length < 3) return
+                      if (!reason) return
+                      if (reason.length < 5) {
+                        toast.error("Give a reason of at least 5 characters.")
+                        return
+                      }
+                      try {
+                        await releaseVisitHold(enc.id, reason)
+                      } catch (error: any) {
+                        toast.error(error?.status === 403 ? "Only billing staff can release a visit without payment." : `Not released: ${error?.message || "the server refused"}`)
+                        return
+                      }
                       db.releasePaymentHold(enc.id, "Reception", reason)
                       setEncounters(db.getEncounters())
                       toast.success(`${enc.patientName} released without payment. Reason recorded.`)

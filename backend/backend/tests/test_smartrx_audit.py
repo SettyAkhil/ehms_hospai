@@ -41,11 +41,13 @@ def test_every_evaluation_is_logged_with_alert_metadata_only(client, clean):
 
 def test_a_failing_log_write_never_hides_the_safety_result(client, clean, monkeypatch):
     import modules.smartrx.routes as routes
+    real = routes._log_evaluation
 
-    def boom(*a, **k):
-        raise RuntimeError("log table unavailable")
-    monkeypatch.setattr(routes, "get_connection", routes.get_connection)   # evaluate itself must still work
-    monkeypatch.setattr(routes.hashlib, "sha256", boom)                    # break only the logging step
+    class BrokenCursor:
+        def execute(self, *a, **k):
+            raise RuntimeError("log table unavailable")
+
+    monkeypatch.setattr(routes, "_log_evaluation", lambda cur, *a, **k: real(BrokenCursor(), *a, **k))   # only the audit insert fails
     res = authed(client).post("/api/smartrx/evaluate", json={"patient_id": PATIENT, "items": [{"medicine": "Paracetamol 500mg"}]})
     assert res.status_code == 200 and res.get_json()["status"] == "ok"
 

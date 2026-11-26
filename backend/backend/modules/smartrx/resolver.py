@@ -66,7 +66,7 @@ def _pick(cands, strengths):
     return pool[0], len(distinct) > 1, strength_matched
 
 
-def resolve(cur, kb: KnowledgeBase, text: str, strength_hint: Optional[str] = None) -> Resolution:
+def resolve(cur, kb: KnowledgeBase, text: str, strength_hint: Optional[str] = None, allow_fuzzy: bool = True) -> Resolution:
     text = (text or "").strip()
     res = Resolution(input=text)
     full_norm = normalize_text(text)
@@ -133,7 +133,9 @@ def resolve(cur, kb: KnowledgeBase, text: str, strength_hint: Optional[str] = No
         fill(best, "brand_prefix", 0.6 if ambiguous else (0.95 if (strength_matched or not strengths) else 0.85), ambiguous)
         return res
 
-    # 4. last resort: typo tolerance on the leading word
+    # 4. last resort: typo tolerance on the leading word (the slow path: callers budget how often it runs)
+    if not allow_fuzzy:
+        return res
     head = core.split()[0]
     pool = difflib.get_close_matches(head, _brand_heads(cur, kb), n=3, cutoff=FUZZY_MIN_RATIO)
     names = difflib.get_close_matches(head, [n for n in kb.name_to_moiety if " " not in n], n=1, cutoff=FUZZY_MIN_RATIO)

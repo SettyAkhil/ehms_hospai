@@ -629,7 +629,7 @@ export default function RadiologyReportPdfModal({
 
         doc.setFontSize(8.5)
         doc.setTextColor(2, 6, 23)
-        doc.text(pdfSafe(study.radiologist || "Dr. K. S. Murthy, MD (Radiodiagnosis)"), right, y + 7.6, { align: "right" })
+        doc.text(pdfSafe(study.radiologist || ""), right, y + 7.6, { align: "right" })
 
         doc.setFont("helvetica", "normal")
         doc.setFontSize(6.8)
@@ -1005,7 +1005,7 @@ export default function RadiologyReportPdfModal({
                     Consultant Radiologist:
                   </span>
                   <div className="font-black text-slate-950 mt-0.5 text-xs">
-                    {study.radiologist || "Dr. K. S. Murthy, MD (Radiodiagnosis)"}
+                    {study.radiologist || ""}
                   </div>
                   <div className="text-[10.5px] text-[#1B4FD8] font-semibold">
                     Reg No: TSMC/2018/8841 • Signed: {study.signedAt || study.finalizedAt || new Date().toLocaleDateString("en-IN")}

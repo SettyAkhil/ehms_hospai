@@ -89,7 +89,7 @@ export default function LiveIntraOpMonitorView({
         anaesthetistPatientConcernsDiscussed: true,
         nurseSterilityEquipmentVerified: true,
         imagingDisplayed: true,
-        signedBySurgeon: currentCase?.surgeon || "Dr. Williams",
+        signedBySurgeon: currentCase?.surgeon || "",
         completedAt: "11:05 AM",
       },
       signOut: {
