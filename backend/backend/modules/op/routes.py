@@ -37,6 +37,7 @@ from utils.database import (
     list_appointments,
     update_op_symptoms,
     transition_op_status,
+    call_op_visit_to_doctor,
     release_op_payment_hold,
     save_op_consultation,
     add_op_vitals,
@@ -157,7 +158,7 @@ def op_visit_assign_doctor(appointment_id):
 
 
 @op_bp.post("/api/op/visits/<int:appointment_id>/status")
-@require_permissions("op.schedules.write")
+@require_any_permission("op.schedules.write", "patients.clinical.write")
 def op_visit_status_update(appointment_id):
     status = (request.get_json(force=True) or {}).get("status")
     result = transition_op_status(
@@ -177,7 +178,7 @@ def op_visit_status_update(appointment_id):
 
 
 @op_bp.put("/api/op/visits/<int:appointment_id>/consultation")
-@require_permissions("op.schedules.write")
+@require_any_permission("op.schedules.write", "patients.clinical.write")
 def op_visit_consultation(appointment_id):
     payload = request.get_json(force=True) or {}
     if not payload.get("diagnosis") and not payload.get("advice") and not payload.get("medicines") and not payload.get("notes"):
@@ -198,7 +199,7 @@ def op_visit_consultation(appointment_id):
 
 
 @op_bp.post("/api/op/visits/<int:appointment_id>/vitals")
-@require_permissions("op.schedules.write")
+@require_any_permission("op.schedules.write", "patients.clinical.write")
 def op_visit_vitals(appointment_id):
     payload = request.get_json(force=True) or {}
     if not any(payload.get(key) for key in ("bp", "blood_pressure", "pulse", "heart_rate", "temperature", "spo2", "respiratory_rate", "weight", "blood_glucose")):
@@ -215,6 +216,20 @@ def op_visit_vitals(appointment_id):
         return jsonify({"error": "payment_pending", "message": "The consultation bill is unpaid; vitals cannot be taken yet"}), 409
     log_audit_event("create", "op_vitals", str(vital_id), {"appointment_id": appointment_id})
     return jsonify({"vital_id": vital_id}), 201
+
+
+@op_bp.post("/api/op/visits/<int:appointment_id>/call")
+@require_any_permission("op.schedules.write", "patients.appointments.write", "patients.clinical.write")
+def op_visit_call(appointment_id):
+    result = call_op_visit_to_doctor(appointment_id, hospital_id=current_hospital_id(), actor=g.current_user.get("username"))
+    if result == "not_found":
+        return jsonify({"error": "OP visit not found"}), 404
+    if result == "payment_pending":
+        return jsonify({"error": "payment_pending", "message": "The consultation bill is unpaid; the visit cannot be called yet"}), 409
+    if result != "ok":
+        return jsonify({"error": "This visit cannot be called to the doctor now"}), 409
+    log_audit_event("update", "op_call_to_doctor", str(appointment_id), {})
+    return jsonify({"status": "ok", "op_status": "called"})
 
 
 @op_bp.post("/api/op/visits/<int:appointment_id>/release-hold")

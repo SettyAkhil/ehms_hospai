@@ -81,7 +81,11 @@ def test_booking_with_a_fee_holds_the_visit_and_the_queue_says_so(client, monkey
     queue = authed(client).get("/api/queue").get_json()["queue"]
     mine = [q for q in queue if q["id"] == visit["appointment_id"]]
     assert mine and mine[0]["payment_hold"] == 1
-    assert "Payment Pending" in events(visit["appointment_id"])
+    names = events(visit["appointment_id"])
+    assert "Payment Pending" in names
+    from utils.database import get_op_timeline
+    ordered = [e["event_name"] for e in get_op_timeline(visit["appointment_id"], hospital_id=1)]
+    assert ordered.index("Doctor Assigned") < ordered.index("Payment Pending"), ordered      # read back in the order it happened
 
 
 def test_a_visit_with_nothing_to_pay_is_not_held(client, monkeypatch, visit):

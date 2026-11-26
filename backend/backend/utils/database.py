@@ -5268,6 +5268,39 @@ def update_op_symptoms(appointment_id, data, hospital_id=None):
         return cursor.rowcount > 0
 
 
+# Where the visit is in the OP journey, as the server records it (op_status), for each appointment status it moves to.
+_OP_STEP_FOR_STATUS = {
+    "in_consultation": "in_consultation",
+    "post_consultation": "post_consultation",
+    "completed": "consultation_completed",
+    "cancelled": "cancelled",
+}
+
+
+def call_op_visit_to_doctor(appointment_id, hospital_id=None, actor=None):
+    """The queue desk or nurse sends a booked, paid visit through to the consulting room. Idempotent."""
+    scoped_hospital_id = hospital_id or resolve_hospital_id()
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT status, op_status, payment_hold FROM appointments WHERE id = ? AND hospital_id = ? FOR UPDATE", (appointment_id, scoped_hospital_id))
+        row = cursor.fetchone()
+        if not row:
+            return "not_found"
+        if row.get("payment_hold"):
+            return "payment_pending"
+        # Only a visit with a doctor booked (and paid for) can be called; a freshly registered one is also "checked_in".
+        if row["status"] != "checked_in" or row.get("op_status") not in ("doctor_assigned", "paid", "vitals_done", "called"):
+            return "invalid_transition"
+        if row.get("op_status") != "called":
+            cursor.execute(
+                "UPDATE appointments SET op_status = 'called', called_at = COALESCE(called_at, CURRENT_TIMESTAMP), called_by = ? WHERE id = ? AND hospital_id = ?",
+                (actor or "unknown", appointment_id, scoped_hospital_id),
+            )
+            _op_event(cursor, scoped_hospital_id, appointment_id, "Called To Doctor", "Sent through to the consulting room", actor)
+        conn.commit()
+        return "ok"
+
+
 def transition_op_status(appointment_id, status, hospital_id=None, actor=None):
     allowed = {
         "scheduled": {"checked_in", "in_consultation", "cancelled"},
@@ -5294,6 +5327,9 @@ def transition_op_status(appointment_id, status, hospital_id=None, actor=None):
         else:
             cursor.execute("UPDATE appointments SET status = ? WHERE id = ? AND hospital_id = ?", (status, appointment_id, scoped_hospital_id))
         cursor.execute("UPDATE encounters SET status = ? WHERE appointment_id = ? AND hospital_id = ?", (status, appointment_id, scoped_hospital_id))
+        step = _OP_STEP_FOR_STATUS.get(status)
+        if step:
+            cursor.execute("UPDATE appointments SET op_status = ? WHERE id = ? AND hospital_id = ?", (step, appointment_id, scoped_hospital_id))
 
         record_op_timeline_event(
             appointment_id, f"Status: {status.replace('_', ' ').title()}",
@@ -5430,6 +5466,10 @@ def add_op_vitals(appointment_id, data, hospital_id=None, actor=None):
             ),
         )
         vital_id = cursor.fetchone()[0]
+        cursor.execute(
+            "UPDATE appointments SET op_status = 'vitals_done' WHERE id = ? AND hospital_id = ? AND op_status IN ('registered', 'doctor_assigned', 'paid', 'vitals_done')",
+            (appointment_id, scoped_hospital_id),
+        )
 
         summary_parts = []
         if bp: summary_parts.append(f"BP: {bp}")
@@ -5550,11 +5590,15 @@ def assign_op_doctor(appointment_id, doctor_name, hospital_id=None, actor=None, 
 
 
 def _op_event(cursor, hospital_id, appointment_id, name, description, actor=None):
-    """Timeline entry written inside the caller's transaction, so a state change and its record commit together."""
+    """Timeline entry written inside the caller's transaction, so a state change and its record commit together.
+
+    Stamped with the real time (clock_timestamp), not the transaction's start: the timeline is read in time order, and other
+    events written during the same transaction would otherwise sort after it.
+    """
     cursor.execute(
         """
-        INSERT INTO op_timeline (hospital_id, appointment_id, encounter_id, patient_id, event_name, event_description, actor)
-        SELECT hospital_id, id, encounter_id, COALESCE(patient_id, 'UNKNOWN'), ?, ?, ? FROM appointments WHERE id = ? AND hospital_id = ?
+        INSERT INTO op_timeline (hospital_id, appointment_id, encounter_id, patient_id, event_name, event_description, actor, created_at)
+        SELECT hospital_id, id, encounter_id, COALESCE(patient_id, 'UNKNOWN'), ?, ?, ?, clock_timestamp() FROM appointments WHERE id = ? AND hospital_id = ?
         """,
         (name, description, actor or "system", appointment_id, hospital_id),
     )
@@ -7253,6 +7297,8 @@ def ensure_op_tables(conn):
     _ensure_column(cursor, "appointments", "payment_hold_released_at", "TIMESTAMP")
     _ensure_column(cursor, "appointments", "payment_hold_released_by", "TEXT")
     _ensure_column(cursor, "appointments", "payment_hold_release_reason", "TEXT")
+    _ensure_column(cursor, "appointments", "called_at", "TIMESTAMP")
+    _ensure_column(cursor, "appointments", "called_by", "TEXT")
 
     # Encounters schema
     _ensure_column(cursor, "encounters", "symptom_duration", "TEXT")
