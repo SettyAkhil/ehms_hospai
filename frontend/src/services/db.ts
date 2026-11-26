@@ -1835,14 +1835,16 @@ class HospitalDatabase {
           // to agree before treating a UMR-only match as the same patient.
           const sameFirstName = (a: unknown, b: unknown) =>
             String(a || "").trim().toLowerCase().split(/\s+/)[0] === String(b || "").trim().toLowerCase().split(/\s+/)[0]
+          const todayStr = new Date().toISOString().split("T")[0]
           const existingIndex = encounters.findIndex(
             (e) =>
               // The exact visit, or -- for a visit the sync did not create -- the same
-              // patient's *open* visit. A finished visit must never absorb a NEW one:
-              // a returning patient used to inherit "consultation completed" from their
-              // last visit and never reached the doctor's queue.
+              // patient's open visit OR same-day unlinked visit (even if finished, so a
+              // completed local visit isn't duplicated as ENC-<umr> on the next queue poll).
               (e.id === encId ||
-                (e.umr === item.patient_id && !FINISHED.includes(e.status as string))) &&
+                (e.umr === item.patient_id &&
+                  (!FINISHED.includes(e.status as string) ||
+                    (!(e as any).dbAppointmentId && !item.appointment_id && e.date === todayStr)))) &&
                 sameFirstName(e.patientName, item.patient_name || item.patient_first_name) ||
               // undefined === undefined would match every unlinked encounter to any row
               // that has no appointment id, so only compare real ids.

@@ -1949,7 +1949,8 @@ export class BillingDatabase {
           const keptDiscount = Math.max(0, Number(existing?.discount) || 0)
           const netTotal = Math.max(0, subtotal - keptDiscount)
           const recordedPayments = (existing?.payments || []).reduce((sum, p) => sum + (p.amount || 0), 0)
-          const wasFullySettled = existing?.status === "Paid" || (existing !== null && (existing.balanceDue || 0) <= 0 && (existing.amountPaid || 0) > 0)
+          const hasPendingInvestigations = existing?.status === "Pending" || existing?.status === "Partially Paid"
+          const wasFullySettled = !hasPendingInvestigations && (existing?.status === "Paid" || (existing !== null && (existing.balanceDue || 0) <= 0 && (existing.amountPaid || 0) > 0))
           const amountPaid = wasFullySettled
             ? netTotal
             : Math.min(netTotal, Math.max(existing?.amountPaid || 0, recordedPayments || (isRegPaid ? netTotal : 0)))
@@ -5788,7 +5789,10 @@ export class BillingDatabase {
       const recordedPayments = (claim.payments || []).reduce((sum, p) => sum + (p.amount || 0), 0)
       const amountPaid = Math.min(subtotal, Math.max(claim.amountPaid || 0, recordedPayments))
       const balanceDue = Math.max(0, subtotal - amountPaid)
-      const isPaid = balanceDue === 0 && subtotal > 0
+      const hasPendingInvestigations =
+        Boolean(payload.labOrder && payload.labOrder.billing?.status !== "Paid") ||
+        Boolean(payload.radiologyStudies?.some((s) => !s.isPaid))
+      const isPaid = !hasPendingInvestigations && balanceDue === 0 && subtotal > 0
 
       claim.items = updatedItems
       claim.subtotal = subtotal
@@ -5796,7 +5800,7 @@ export class BillingDatabase {
       claim.patientPortion = subtotal
       claim.amountPaid = amountPaid
       claim.balanceDue = balanceDue
-      claim.status = isPaid ? "Paid" : "Draft"
+      claim.status = isPaid ? "Paid" : amountPaid > 0 ? "Partially Paid" : "Pending"
       claim.updatedAt = new Date().toISOString()
 
       // Suppress any split/orphan claims for this encounter

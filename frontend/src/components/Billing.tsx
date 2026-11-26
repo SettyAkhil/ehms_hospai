@@ -214,12 +214,12 @@ export const isClaimFullySettled = (c: ClaimRecord): boolean => {
   if (isInsured(c)) {
     return c.tpa?.settledAt !== undefined || c.status === "Paid" || claimStage(c) === "Settled"
   }
-  return c.status === "Paid" || (c.balanceDue || 0) <= 0
+  return c.status === "Paid" || ((c.balanceDue || 0) <= 0 && c.status !== "Pending" && c.status !== "Partially Paid")
 }
 
 export const isClaimPendingDue = (c: ClaimRecord): boolean => {
   if (isClaimFullySettled(c)) return false
-  return (c.balanceDue || 0) > 0
+  return (c.balanceDue || 0) > 0 || c.status === "Pending" || c.status === "Partially Paid"
 }
 
 export default function Billing({
@@ -682,7 +682,10 @@ export default function Billing({
     e.preventDefault()
     if (!selectedClaim) return
 
-    if (payAmount <= 0) {
+    const isZeroPending =
+      (selectedClaim.balanceDue || 0) === 0 &&
+      (selectedClaim.status === "Pending" || selectedClaim.status === "Partially Paid")
+    if (payAmount < 0 || (payAmount === 0 && !isZeroPending)) {
       showToast("Please enter a valid payment amount greater than ₹0", "error")
       return
     }
