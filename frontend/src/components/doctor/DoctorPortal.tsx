@@ -2894,7 +2894,14 @@ function ConsultationConversation({
         setMicError("Speech recognized by Whisper, but could not split into consultation turns.")
       }
     } catch (err: any) {
-      setMicError(err.message || "Failed to transcribe audio recording with Whisper Large V3.")
+      const msg = String(err?.message || "")
+      if (/not installed|faster-whisper|unavailable|503/i.test(msg)) {
+        setWhisperAvailable(false)
+        setSttEngine("webspeech")
+        setMicError("Server Whisper is unavailable on this host — switched to live Browser WebSpeech. Click ● to record live.")
+      } else {
+        setMicError(msg || "Failed to transcribe audio recording with Whisper Large V3.")
+      }
     } finally {
       setTranscribingWhisper(false)
     }
