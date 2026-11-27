@@ -408,6 +408,7 @@ export function createLiveVoiceSampler(
   const freqBuffer = new Uint8Array(analyser.frequencyBinCount)
   let frames: FrameFeatures[] = []
   let latestPitch: number | null = null
+  let lastUiNotifyAt = 0
 
   const timer = window.setInterval(() => {
     if (ctx.state === "suspended") {
@@ -428,7 +429,11 @@ export function createLiveVoiceSampler(
     } else {
       latestPitch = null
     }
-    onLivePitch?.(latestPitch)
+    const now = Date.now()
+    if (now - lastUiNotifyAt >= 250) {
+      lastUiNotifyAt = now
+      onLivePitch?.(latestPitch)
+    }
   }, 25)
 
   return {

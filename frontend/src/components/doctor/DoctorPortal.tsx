@@ -3046,20 +3046,41 @@ function ConsultationConversation({
       return
     }
 
+    // Stop any lingering recognition or audio stream before starting fresh.
     try {
-      streamRef.current = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      })
+      recognitionRef.current?.stop()
     } catch {
-      setMicError(
-        "The microphone is blocked. Allow it for this site, or paste the conversation below.",
-      )
-      setPasteOpen(true)
-      return
+      /* ignore */
+    }
+    recognitionRef.current = null
+    voiceSamplerRef.current?.stop()
+    voiceSamplerRef.current = null
+    streamRef.current?.getTracks().forEach((track) => track.stop())
+    streamRef.current = null
+
+    if (navigator.mediaDevices?.getUserMedia) {
+      try {
+        streamRef.current = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        })
+      } catch (err: any) {
+        if (err?.name === "NotAllowedError" || err?.name === "PermissionDeniedError") {
+          setMicError(
+            "The microphone is blocked. Allow it for this site, or use Type / Paste below.",
+          )
+          setPasteOpen(true)
+          return
+        }
+        try {
+          streamRef.current = await navigator.mediaDevices.getUserMedia({ audio: true })
+        } catch {
+          streamRef.current = null
+        }
+      }
     }
 
     startedAtRef.current = Date.now() - elapsed * 1000
@@ -3145,13 +3166,24 @@ function ConsultationConversation({
       }
     }
 
-    recognition.start()
+    try {
+      recognition.start()
+    } catch (err: any) {
+      streamRef.current?.getTracks().forEach((track) => track.stop())
+      streamRef.current = null
+      setMicError(
+        err?.message ||
+          "Could not start microphone speech recognition. Try again or use Type / Paste.",
+      )
+      return
+    }
+
     recognitionRef.current = recognition
-    voiceSamplerRef.current?.stop()
     voiceSamplerRef.current = streamRef.current
       ? createLiveVoiceSampler(streamRef.current, setLivePitchHz)
       : null
     setListening(true)
+    if (timerRef.current) clearInterval(timerRef.current)
     timerRef.current = setInterval(() => {
       setElapsed(Math.round((Date.now() - startedAtRef.current) / 1000))
     }, 1000)
