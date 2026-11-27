@@ -372,6 +372,30 @@ const DOCTOR_CUES: Cue[] = [
     label: "clinical judgement",
   },
   {
+    pattern:
+      /\b(tablet|capsule|syrup|injection|ointment|drops|mg|mcg|ml|od|bd|tds|tid|qid|sos|hs|before\s+food|after\s+food|twice\s+daily|once\s+daily|three\s+times\s+a\s+day|for\s+\d+\s+days?)\b/i,
+    weight: 4,
+    label: "prescribing/dosing instruction",
+  },
+  {
+    pattern:
+      /\b(get\s+a\s+(cbc|blood\s+test|x-ray|xray|ecg|ultrasound|scan|ct|mri|lipid|thyroid|creatinine|lft|kft|urine|culture)|let'?s\s+order|i\s+am\s+ordering|we\s+will\s+check|advised|prescribe|prescribing)\b/i,
+    weight: 4,
+    label: "diagnostic order",
+  },
+  {
+    pattern:
+      /\b(bp\s+is|blood\s+pressure\s+is|spo2|pulse\s+is|temperature\s+is|tenderness|wheeze|murmur|edema|oedema|auscultation)\b/i,
+    weight: 4,
+    label: "clinical exam/vitals",
+  },
+  {
+    pattern:
+      /\b(any\s+(history\s+of|allergies|allergy|diabetes|hypertension|bp|sugar|thyroid|asthma)|are\s+you\s+taking\s+any|previous\s+(surgery|admission|treatment|medication))\b/i,
+    weight: 4,
+    label: "clinical history question",
+  },
+  {
     pattern: /(ఎప్పటి\s*నుండి|ఎన్ని\s*రోజుల|చూపించండి|పడుకోండి|నోరు\s*తెరవండి|భయపడకండి)/i,
     weight: 3,
     label: "doctor (Telugu)",
@@ -430,6 +454,18 @@ const PATIENT_CUES: Cue[] = [
       /\b(will\s+it\s+(go|get|take)|is\s+it\s+(serious|dangerous|bad)|how\s+long\s+will\s+it\s+take|can\s+i\s+|should\s+i\s+|do\s+i\s+(have|need)|what\s+happened\s+to\s+me)\b/i,
     weight: 3,
     label: "asks about their illness",
+  },
+  {
+    pattern:
+      /\b(i\s+(take|am\s+taking|have\s+been\s+taking|was\s+diagnosed|had\s+surgery|am\s+allergic|have\s+allergy|have\s+(sugar|bp|thyroid|asthma|diabetes))|no\s+allergies|no\s+other\s+problem)\b/i,
+    weight: 4,
+    label: "reports medical history",
+  },
+  {
+    pattern:
+      /\b(getting\s+worse|not\s+getting\s+better|started\s+yesterday|last\s+night|since\s+morning|body\s+pain|chest\s+pain|stomach\s+pain|dizziness|weakness)\b/i,
+    weight: 2,
+    label: "symptom description",
   },
 ]
 
@@ -603,10 +639,10 @@ export function buildTurn(
   }
 }
 
-/** Parses a pasted or typed conversation into turns, one per line. */
+/** Parses a pasted or typed conversation into turns, splitting lines and sentence boundaries so doctor & patient separate cleanly. */
 export function diarizeTranscript(transcript: string): TranscriptTurn[] {
   const lines = transcript
-    .split(/\n+/)
+    .split(/\n+|(?<=[.?!])\s+(?=[A-Z\u0900-\u097F\u0C00-\u0C7F])/)
     .map((line) => line.trim())
     .filter(Boolean)
   const turns: TranscriptTurn[] = []
