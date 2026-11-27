@@ -535,7 +535,20 @@ export function attributeSpeaker(
   let patientScore = 0
   const cues: string[] = []
 
+  const patientReportsOwnMed =
+    /\b(i\s+(took|take|am\s+taking|have\s+been\s+taking|already\s+took|used))\b/i.test(
+      clean,
+    )
+  const patientReportsOwnVitals =
+    /\bmy\s+(bp|blood\s+pressure|sugar|pulse|temperature|temp)\b/i.test(clean)
+
   for (const cue of DOCTOR_CUES) {
+    if (cue.label === "prescribing/dosing instruction" && patientReportsOwnMed) {
+      continue
+    }
+    if (cue.label === "clinical exam/vitals" && patientReportsOwnVitals) {
+      continue
+    }
     if (cue.pattern.test(clean)) {
       doctorScore += cue.weight
       cues.push(cue.label)
@@ -548,23 +561,32 @@ export function attributeSpeaker(
     }
   }
 
-  // A question is a strong signal, but of *whom* depends on the pronoun: "how
-  // long have you had it" is the doctor, "will it go away" is the patient.
+  // Pronoun perspective across BOTH questions and statements:
+  // "Your throat looks red" / "You need rest" -> Doctor
+  // "My throat hurts" / "I took paracetamol" -> Patient
+  const cleanedForPronouns = clean
+    .replace(/\bthank\s+you\b/gi, "")
+    .replace(
+      /\b(let\s+me|i\s+can\s+(see|hear|feel)|i\s+will\s+write|i\s+am\s+(prescribing|ordering|writing)|i\s+advise|see\s+me)\b/gi,
+      "",
+    )
+  const hasSecondPerson = SECOND_PERSON.test(cleanedForPronouns)
+  const hasFirstPerson = FIRST_PERSON.test(cleanedForPronouns)
+
   const isQuestion =
     /\?\s*$/.test(clean) ||
     /^(how|what|when|where|why|which|is|are|do|does|did|can|will|should|have|has)\b/i.test(
       clean,
     )
-  if (isQuestion) {
-    if (SECOND_PERSON.test(clean) && !FIRST_PERSON.test(clean)) {
-      doctorScore += 3
-      cues.push("asks about you")
-    } else if (FIRST_PERSON.test(clean) && !SECOND_PERSON.test(clean)) {
-      patientScore += 2
-      cues.push("asks about self")
-    } else {
-      doctorScore += 1
-    }
+
+  if (hasSecondPerson && !hasFirstPerson) {
+    doctorScore += 3
+    cues.push(isQuestion ? "asks about you" : "addresses patient")
+  } else if (hasFirstPerson && !hasSecondPerson) {
+    patientScore += isQuestion ? 2 : 3
+    cues.push(isQuestion ? "asks about self" : "first-person patient")
+  } else if (isQuestion) {
+    doctorScore += 1
   }
 
   let voiceWeight = 0
@@ -589,21 +611,8 @@ export function attributeSpeaker(
     }
   }
 
-  let winner: Speaker = doctorScore > patientScore ? "doctor" : "patient"
-  let margin = Math.abs(doctorScore - patientScore)
-
-  // A one-point win over whoever just finished speaking is not evidence of
-  // anything -- people take turns. Hand the floor over and say so, rather than
-  // reporting a coin flip as a decision.
-  if (previousSpeaker && winner === previousSpeaker && margin <= 1) {
-    winner = previousSpeaker === "doctor" ? "patient" : "doctor"
-    return {
-      speaker: winner,
-      confidence: 0.35,
-      basis: "turn-taking",
-      cues: cues.length ? [...cues, "weak against turn order"] : ["turn order"],
-    }
-  }
+  const winner: Speaker = doctorScore > patientScore ? "doctor" : "patient"
+  const margin = Math.abs(doctorScore - patientScore)
   const total = doctorScore + patientScore
   // Confidence is the margin as a share of the evidence, floored so a single
   // weak cue never reads as certainty and capped below an explicit label.

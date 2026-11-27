@@ -99,6 +99,31 @@ const neutralAsPatient = buildTurn("Okay, thank you", {
 eq("neutral phrase attributed to patient by voice style", neutralAsPatient?.speaker || "", "patient")
 eq("neutral phrase basis is voice", neutralAsPatient?.basis || "", "voice")
 
+// Content-based Doctor vs Patient accuracy edge cases
+const docQuestionWithDuration = buildTurn("Do you have fever since 3 days?", {
+  atMs: 6000,
+  previousSpeaker: "doctor",
+})
+eq("doctor question with duration stays doctor", docQuestionWithDuration?.speaker || "", "doctor")
+
+const docStatement = buildTurn("Your throat looks slightly red, you need rest.", {
+  atMs: 7000,
+  previousSpeaker: "patient",
+})
+eq("doctor statement with second-person stays doctor", docStatement?.speaker || "", "doctor")
+
+const patPastMed = buildTurn("I took Paracetamol 500 mg tablet last night", {
+  atMs: 8000,
+  previousSpeaker: "doctor",
+})
+eq("patient reporting past tablet stays patient", patPastMed?.speaker || "", "patient")
+
+const patOwnVitals = buildTurn("My BP is 140/90 at home", {
+  atMs: 9000,
+  previousSpeaker: "doctor",
+})
+eq("patient reporting own BP stays patient", patOwnVitals?.speaker || "", "patient")
+
 console.log(results.join("\n"))
 console.log(failed ? `${failed} FAILED` : "ALL DICTATION CHECKS PASSED")
 process.exit(failed ? 1 : 0)

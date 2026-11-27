@@ -1406,7 +1406,14 @@ function rescueShortFormMedications(
                     onTurns={handleTranscript}
                     onBack={() => setTab("patient")}
                     onProceed={() => {
-                      if (!diagnosis && voiceSummary?.assessment) setDiagnosis(voiceSummary.assessment)
+                      if (!diagnosis) {
+                        const inferred =
+                          voiceSummary?.assessment ||
+                          voiceSummary?.chiefComplaint ||
+                          voiceSummary?.symptoms?.[0]?.term ||
+                          ""
+                        if (inferred) setDiagnosis(inferred)
+                      }
                       setTab("sheet")
                     }}
                   />
