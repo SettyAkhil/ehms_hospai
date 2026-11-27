@@ -908,13 +908,14 @@ function rescueShortFormMedications(
         ? {
             patientId: selected.umr,
             encounterId: selected.encounterId,
+            diagnosis: diagnosis || selected.chiefComplaint || undefined,
             age: Number.isFinite(selected.age) ? selected.age : undefined,
             sex: selected.sex,
             allergies: allergyTexts(allergies, noKnownAllergy),
             ...details,
           }
         : null,
-    [selected?.umr, selected?.encounterId, selected?.age, selected?.sex, allergies, noKnownAllergy, details], // eslint-disable-line react-hooks/exhaustive-deps
+    [selected?.umr, selected?.encounterId, selected?.age, selected?.sex, diagnosis, allergies, noKnownAllergy, details], // eslint-disable-line react-hooks/exhaustive-deps
   )
   const smartRx = useSmartRx(smartRxPatient, medications)
   const [acks, setAcks] = useState<Acknowledgements>({})

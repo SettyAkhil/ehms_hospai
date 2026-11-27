@@ -8,6 +8,7 @@ import re
 from . import allergy as allergy_mod
 from . import checks
 from . import resolver as resolver_mod
+from . import treatment as treatment_mod
 from .clinical import parse_duration_days, parse_number
 from .config import ENGINE_VERSION
 from .context import PatientContext
@@ -291,6 +292,33 @@ def evaluate(cur, kb: KnowledgeBase, ctx: PatientContext, items: list, hospital_
     alerts.extend(checks.hepatic(kb, ctx, [l for l in lines if l[3]], state["not_evaluated"]))
     alerts.extend(checks.policy_and_formulary(cur, kb, hospital_id, [l for l in lines if l[3]], rule_covered["stewardship"]))
 
+    # 6. National guideline suitability check against the visit diagnosis
+    guideline_summary = {"concordant": 0, "off_guideline": 0, "avoid": 0}
+    if getattr(ctx, "diagnosis", None):
+        for idx, item, res, ing in lines:
+            status_label, g_alert = treatment_mod.evaluate_guideline_suitability(kb, ctx.diagnosis, item["name"], ing)
+            if status_label in ("first_line", "alternative", "adjunct"):
+                guideline_summary["concordant"] += 1
+            elif status_label == "off_guideline":
+                guideline_summary["off_guideline"] += 1
+            elif status_label == "avoid":
+                guideline_summary["avoid"] += 1
+            if g_alert:
+                alerts.append(_alert(
+                    f"guideline-{idx}",
+                    "guideline",
+                    g_alert["severity"],
+                    g_alert["title"],
+                    g_alert["message"],
+                    g_alert["recommendation"],
+                    g_alert["source"],
+                    item["name"],
+                    source_ref=g_alert.get("source_ref"),
+                    source_jurisdiction=g_alert.get("source_jurisdiction"),
+                    provenance=g_alert.get("provenance"),
+                    knowledge_status=g_alert.get("knowledge_status"),
+                ))
+
     for idx, drug in state["renal_unknown"].items():
         name = resolved[idx][1]["name"]
         partial.append(f"renal_function_unknown:{name}")
@@ -318,5 +346,6 @@ def evaluate(cur, kb: KnowledgeBase, ctx: PatientContext, items: list, hospital_
                    "ingredients": [kb.moiety_label(m) for m in r.moieties], "nlem_level": r.nlem_level}
                   for i, _, r in resolved],
         "context": ctx.summary(),
+        "guideline_suitability": guideline_summary,
         "coverage": {"rules_not_evaluated": sorted(state["not_evaluated"])},
     }

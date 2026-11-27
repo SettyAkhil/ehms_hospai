@@ -33,6 +33,7 @@ class PatientContext:
     egfr_source: Optional[str] = None          # request_egfr | request_creatinine | icu_lab_egfr | icu_lab_creatinine
     egfr_measured_at: Optional[str] = None
     egfr_stale: bool = False
+    diagnosis: Optional[str] = None
     labs: dict = field(default_factory=dict)   # potassium, ...
     allergies: list = field(default_factory=list)
     no_known_allergy: bool = False
@@ -89,6 +90,7 @@ def _safe(cur, sql, params):
 
 def build(cur, kb: KnowledgeBase, payload: dict, hospital_id) -> PatientContext:
     ctx = PatientContext()
+    ctx.diagnosis = payload.get("diagnosis")
     patient_id = payload.get("patient_id")
     labs_in = payload.get("labs") or {}
     legacy_allergy_text = []

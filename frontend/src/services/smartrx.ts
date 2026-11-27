@@ -60,6 +60,7 @@ export const LIVER_OPTIONS: { value: LiverDisease; label: string }[] = [
 export interface SmartRxPatient {
   patientId: string
   encounterId?: string
+  diagnosis?: string
   age?: number
   sex?: string
   /** Allergies as the doctor sees them on screen (also sent when they could not be saved to the record). "NKDA" = none known. */
@@ -129,6 +130,7 @@ export function buildRequest(patient: SmartRxPatient, meds: MedicationLine[], op
   const request: Record<string, unknown> = { patient_id: patient.patientId, items: medicationItems(meds) }
   if (options.shadow) request.shadow = true
   if (patient.encounterId) request.encounter_id = patient.encounterId
+  if (patient.diagnosis?.trim()) request.diagnosis = patient.diagnosis.trim().slice(0, 300)
   if (Number.isFinite(patient.age)) request.patient_age = String(patient.age)
   if (patient.sex) request.patient_sex = patient.sex
   if (patient.allergies?.length) request.patient_allergies = patient.allergies.join("; ").slice(0, 2000)
