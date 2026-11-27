@@ -1331,3 +1331,23 @@ export class LabOrderDatabase {
     }))
   }
 }
+
+export async function recordSpecimenOnServer(
+  appointmentId: number,
+  orderId: number,
+  specimenId: string,
+  specimenType = "Blood",
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    await apiFetch(`/api/op/visits/${encodeURIComponent(String(appointmentId))}/orders/${encodeURIComponent(String(orderId))}/specimen`, {
+      method: "POST",
+      body: JSON.stringify({ specimen_id: specimenId, specimen_type: specimenType }),
+    })
+    return { ok: true }
+  } catch (error: any) {
+    return {
+      ok: false,
+      error: error?.payload?.message || error?.payload?.error || error?.message || "Could not record specimen.",
+    }
+  }
+}

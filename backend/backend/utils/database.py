@@ -7427,6 +7427,24 @@ def ensure_op_tables(conn):
     _ensure_column(cursor, "pharmacy_prescriptions", "encounter_id", "INTEGER")
     _ensure_column(cursor, "pharmacy_prescriptions", "smartrx_checked", "INTEGER DEFAULT 0")
     _ensure_column(cursor, "pharmacy_prescriptions", "smartrx_acks_json", "TEXT")
+    _ensure_column(cursor, "pharmacy_prescriptions", "invoice_id", "INTEGER")
+    _ensure_column(cursor, "pharmacy_prescriptions", "verified_by", "TEXT")
+    _ensure_column(cursor, "pharmacy_prescriptions", "verified_at", "TIMESTAMP")
+    _ensure_column(cursor, "pharmacy_prescriptions", "patient_check_code", "TEXT")
+    _ensure_column(cursor, "pharmacy_prescriptions", "dispensed_by", "TEXT")
+    _ensure_column(cursor, "pharmacy_prescriptions", "dispensed_batches_json", "TEXT")
+
+    # Diagnostics (Lab & Radiology) Phase C linkage & specimen tracking
+    _ensure_column(cursor, "diagnostics", "appointment_id", "INTEGER")
+    _ensure_column(cursor, "diagnostics", "encounter_id", "INTEGER")
+    _ensure_column(cursor, "diagnostics", "order_type", "TEXT DEFAULT 'lab'")
+    _ensure_column(cursor, "diagnostics", "invoice_id", "INTEGER")
+    _ensure_column(cursor, "diagnostics", "specimen_id", "TEXT")
+    _ensure_column(cursor, "diagnostics", "specimen_type", "TEXT")
+    _ensure_column(cursor, "diagnostics", "specimen_collected_at", "TIMESTAMP")
+    _ensure_column(cursor, "diagnostics", "specimen_collected_by", "TEXT")
+    _ensure_column(cursor, "diagnostics", "modality", "TEXT")
+    _ensure_column(cursor, "diagnostics", "priority", "TEXT DEFAULT 'routine'")
 
     # Patient vitals schema
     _ensure_column(cursor, "patient_vitals", "spo2", "TEXT")
@@ -10534,6 +10552,262 @@ def get_invoice_by_id(invoice_id, hospital_id=None):
         return cursor.fetchone()
 
 
+def add_visit_charge_to_invoice(appointment_id, items, hospital_id=None, actor=None):
+    """Add lab, radiology, or pharmacy charges onto the visit's single OP invoice."""
+    if not items:
+        return None
+    scoped_hospital_id = hospital_id or resolve_hospital_id()
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT id, patient_id, encounter_id, doctor_name FROM appointments WHERE id = ? AND hospital_id = ?",
+            (appointment_id, scoped_hospital_id),
+        )
+        appt = cursor.fetchone()
+        if not appt:
+            return None
+
+        cursor.execute(
+            "SELECT * FROM invoices WHERE appointment_id = ? AND hospital_id = ? AND UPPER(module) = 'OP' AND deleted_at IS NULL ORDER BY id ASC LIMIT 1",
+            (appointment_id, scoped_hospital_id),
+        )
+        inv = cursor.fetchone()
+        if inv:
+            inv_id = inv["id"]
+            invoice_no = inv["invoice_no"]
+        else:
+            cursor.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM invoices")
+            invoice_no = f"INV-OP-{cursor.fetchone()[0]:05d}"
+            cursor.execute(
+                """
+                INSERT INTO invoices (
+                    invoice_no, patient_id, module, doctor_name, subtotal, tax, discount,
+                    total_amount, paid_amount, due_amount, payment_status, created_by,
+                    hospital_id, appointment_id, encounter_id
+                ) VALUES (?, ?, 'OP', ?, 0, 0, 0, 0, 0, 0, 'due', ?, ?, ?, ?)
+                RETURNING id
+                """,
+                (
+                    invoice_no, appt["patient_id"], appt.get("doctor_name") or actor,
+                    actor or "system", scoped_hospital_id, appointment_id, appt.get("encounter_id"),
+                ),
+            )
+            inv_id = cursor.fetchone()[0]
+
+        added_total = 0.0
+        for item in items:
+            desc = (item.get("description") or item.get("name") or "").strip()
+            if not desc:
+                continue
+            qty = max(1, float(item.get("quantity", 1) or 1))
+            unit_price = max(0.0, float(item.get("unit_price", item.get("amount", 0)) or 0))
+            total = item.get("total")
+            if total is None:
+                total = round(unit_price * qty, 2)
+            else:
+                total = max(0.0, float(total))
+            added_total += total
+            cursor.execute(
+                """
+                INSERT INTO invoice_items (
+                    invoice_id, description, category, cpt_code, quantity,
+                    unit_price, total, insurance_covered, patient_payable
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (inv_id, desc, item.get("category") or "OP Order", item.get("cpt_code"), qty, unit_price, total, total),
+            )
+
+        cursor.execute("SELECT COALESCE(SUM(total), 0) FROM invoice_items WHERE invoice_id = ?", (inv_id,))
+        new_subtotal = float(cursor.fetchone()[0] or 0)
+        cursor.execute("SELECT paid_amount, discount, tax FROM invoices WHERE id = ?", (inv_id,))
+        inv_row = cursor.fetchone()
+        paid_amt = float(inv_row["paid_amount"] or 0)
+        discount_amt = float(inv_row["discount"] or 0)
+        tax_amt = float(inv_row["tax"] or 0)
+        new_total = max(0.0, round(new_subtotal + tax_amt - discount_amt, 2))
+        new_due = max(0.0, round(new_total - paid_amt, 2))
+        new_status = "paid" if new_due <= 0.005 else ("partial" if paid_amt > 0.005 else "due")
+
+        cursor.execute(
+            """
+            UPDATE invoices
+            SET subtotal = ?, total_amount = ?, due_amount = ?, payment_status = ?
+            WHERE id = ?
+            """,
+            (new_subtotal, new_total, new_due, new_status, inv_id),
+        )
+        conn.commit()
+        return {"invoice_id": inv_id, "invoice_no": invoice_no, "added_total": added_total, "due_amount": new_due}
+
+
+def is_visit_invoice_paid(appointment_id=None, invoice_id=None, hospital_id=None):
+    """Return (paid_bool, due_amount) for a visit or invoice."""
+    scoped_hospital_id = hospital_id or resolve_hospital_id()
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        if invoice_id is not None:
+            cursor.execute(
+                "SELECT COALESCE(due_amount, 0) FROM invoices WHERE id = ? AND hospital_id = ? AND deleted_at IS NULL",
+                (invoice_id, scoped_hospital_id),
+            )
+            row = cursor.fetchone()
+            if row is not None:
+                due = float(row[0] or 0)
+                return due <= 0.005, due
+        if appointment_id is not None:
+            cursor.execute(
+                "SELECT COALESCE(SUM(due_amount), 0) FROM invoices WHERE appointment_id = ? AND hospital_id = ? AND UPPER(module) = 'OP' AND deleted_at IS NULL",
+                (appointment_id, scoped_hospital_id),
+            )
+            due = float(cursor.fetchone()[0] or 0)
+            return due <= 0.005, due
+        return True, 0.0
+
+
+def create_op_diagnostic_orders(appointment_id, orders, hospital_id=None, actor=None):
+    """Create lab/radiology orders linked to an OP visit and charge them to the visit's single invoice."""
+    scoped_hospital_id = hospital_id or resolve_hospital_id()
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT id, patient_id, encounter_id, doctor_name FROM appointments WHERE id = ? AND hospital_id = ?",
+            (appointment_id, scoped_hospital_id),
+        )
+        appt = cursor.fetchone()
+        if not appt:
+            return None
+
+    created = []
+    invoice_items = []
+    for o in orders:
+        test_name = (o.get("test_name") or o.get("name") or "").strip()
+        if not test_name:
+            continue
+        order_type = (o.get("order_type") or "lab").lower()
+        amount = max(0.0, float(o.get("amount", o.get("price", 0)) or 0))
+        modality = o.get("modality")
+        priority = (o.get("priority") or "routine").lower()
+        created.append({
+            "test_name": test_name,
+            "order_type": order_type,
+            "amount": amount,
+            "modality": modality,
+            "priority": priority,
+        })
+        if amount > 0:
+            invoice_items.append({
+                "description": test_name,
+                "category": "Radiology" if order_type == "radiology" else "Laboratory",
+                "quantity": 1,
+                "unit_price": amount,
+                "total": amount,
+            })
+
+    inv_info = add_visit_charge_to_invoice(appointment_id, invoice_items, hospital_id=scoped_hospital_id, actor=actor) if invoice_items else None
+    inv_id = inv_info["invoice_id"] if inv_info else None
+    inv_no = inv_info["invoice_no"] if inv_info else None
+
+    order_ids = []
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        for item in created:
+            cursor.execute(
+                """
+                INSERT INTO diagnostics (
+                    hospital_id, invoice_no, invoice_id, appointment_id, encounter_id,
+                    patient_id, doctor_name, test_name, order_type, modality, priority,
+                    amount, paid_amount, due_amount, order_status, status, created_by
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'ordered', ?, ?)
+                RETURNING id
+                """,
+                (
+                    scoped_hospital_id, inv_no, inv_id, appointment_id, appt["encounter_id"],
+                    appt["patient_id"], appt.get("doctor_name") or actor, item["test_name"],
+                    item["order_type"], item["modality"], item["priority"],
+                    item["amount"], item["amount"], "due" if item["amount"] > 0 else "paid", actor,
+                ),
+            )
+            row = cursor.fetchone()
+            order_ids.append(row["id"] if isinstance(row, dict) else row[0])
+        record_op_timeline_event(
+            appointment_id,
+            "Diagnostic Orders Placed",
+            f"Placed {len(order_ids)} lab/radiology order(s)" + (f" on invoice {inv_no}" if inv_no else ""),
+            actor=actor,
+            hospital_id=scoped_hospital_id,
+        )
+        conn.commit()
+
+    return {"order_ids": order_ids, "invoice_id": inv_id, "invoice_no": inv_no}
+
+
+def record_lab_specimen(appointment_id, order_id, specimen_id, specimen_type=None, hospital_id=None, actor=None):
+    """Record specimen collection for a lab order after verifying the visit payment gate."""
+    scoped_hospital_id = hospital_id or resolve_hospital_id()
+    paid, due = is_visit_invoice_paid(appointment_id=appointment_id, hospital_id=scoped_hospital_id)
+    if not paid:
+        return "payment_pending"
+
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT * FROM diagnostics WHERE id = ? AND appointment_id = ? AND hospital_id = ?",
+            (order_id, appointment_id, scoped_hospital_id),
+        )
+        order = cursor.fetchone()
+        if not order:
+            return "not_found"
+        cursor.execute(
+            """
+            UPDATE diagnostics
+            SET specimen_id = ?, specimen_type = ?, specimen_collected_at = CURRENT_TIMESTAMP,
+                specimen_collected_by = ?, order_status = 'specimen_collected'
+            WHERE id = ? AND hospital_id = ?
+            """,
+            (specimen_id, specimen_type or "Blood", actor or "lab", order_id, scoped_hospital_id),
+        )
+        record_op_timeline_event(
+            appointment_id,
+            "Specimen Collected",
+            f"Specimen {specimen_id} ({specimen_type or 'Blood'}) collected for {order['test_name']}",
+            actor=actor,
+            hospital_id=scoped_hospital_id,
+        )
+        conn.commit()
+        return "ok"
+
+
+def update_op_diagnostic_order_status(appointment_id, order_id, status, hospital_id=None, actor=None):
+    """Advance lab/radiology order status after enforcing the payment gate."""
+    scoped_hospital_id = hospital_id or resolve_hospital_id()
+    if status in ("in_progress", "completed", "sample_collected", "specimen_collected"):
+        paid, _ = is_visit_invoice_paid(appointment_id=appointment_id, hospital_id=scoped_hospital_id)
+        if not paid:
+            return "payment_pending"
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "UPDATE diagnostics SET order_status = ? WHERE id = ? AND appointment_id = ? AND hospital_id = ?",
+            (status, order_id, appointment_id, scoped_hospital_id),
+        )
+        if cursor.rowcount == 0:
+            return "not_found"
+        conn.commit()
+        return "ok"
+
+
+def list_op_diagnostic_orders(appointment_id, hospital_id=None):
+    scoped_hospital_id = hospital_id or resolve_hospital_id()
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT * FROM diagnostics WHERE appointment_id = ? AND hospital_id = ? ORDER BY id ASC",
+            (appointment_id, scoped_hospital_id),
+        )
+        return cursor.fetchall()
+
+
 def add_invoice_items(invoice_id, items):
     """Bulk-insert line items for one invoice. `items` is a list of dicts
     with description/category/cpt_code/quantity/unit_price/total/
@@ -12557,7 +12831,7 @@ def parse_pharmacy_prescriptions(raw_prescriptions):
 
 
 def create_pharmacy_prescription(
-    hospital_id, patient_id, doctor_username, medicines_json, doc_id=None
+    hospital_id, patient_id, doctor_username, medicines_json, doc_id=None, appointment_id=None, encounter_id=None, invoice_id=None
 ):
     from utils.database import get_connection
 
@@ -12565,15 +12839,39 @@ def create_pharmacy_prescription(
         cursor = conn.cursor()
         cursor.execute(
             """
-            INSERT INTO pharmacy_prescriptions (hospital_id, patient_id, doctor_username, doc_id, medicines_json)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO pharmacy_prescriptions (
+                hospital_id, patient_id, doctor_username, doc_id, medicines_json,
+                appointment_id, encounter_id, invoice_id
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             RETURNING id
             """,
-            (hospital_id, patient_id, doctor_username, doc_id, medicines_json),
+            (hospital_id, patient_id, doctor_username, doc_id, medicines_json, appointment_id, encounter_id, invoice_id),
         )
         pid = cursor.fetchone()[0]
         conn.commit()
         return pid
+
+
+def verify_pharmacy_prescription(hospital_id, prescription_id, verified_by, medicines_json=None, invoice_id=None):
+    from utils.database import get_connection
+
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            UPDATE pharmacy_prescriptions
+            SET verified_by = ?,
+                verified_at = CURRENT_TIMESTAMP,
+                status = CASE WHEN status = 'fulfilled' THEN 'fulfilled' ELSE 'verified' END,
+                medicines_json = COALESCE(?, medicines_json),
+                invoice_id = COALESCE(?, invoice_id)
+            WHERE id = ? AND hospital_id = ?
+            """,
+            (verified_by, medicines_json, invoice_id, prescription_id, hospital_id),
+        )
+        conn.commit()
+        return cursor.rowcount > 0
 
 
 def list_pending_pharmacy_prescriptions(hospital_id):
@@ -12609,7 +12907,9 @@ def get_pharmacy_prescription(hospital_id, prescription_id):
         return cursor.fetchone()
 
 
-def fulfill_pharmacy_prescription(hospital_id, prescription_id):
+def fulfill_pharmacy_prescription(
+    hospital_id, prescription_id, dispensed_by=None, patient_check_code=None, dispensed_batches_json=None
+):
     from utils.database import get_connection
 
     with get_connection() as conn:
@@ -12617,10 +12917,14 @@ def fulfill_pharmacy_prescription(hospital_id, prescription_id):
         cursor.execute(
             """
             UPDATE pharmacy_prescriptions
-            SET status = 'fulfilled', fulfilled_at = CURRENT_TIMESTAMP
+            SET status = 'fulfilled',
+                fulfilled_at = CURRENT_TIMESTAMP,
+                dispensed_by = COALESCE(?, dispensed_by),
+                patient_check_code = COALESCE(?, patient_check_code),
+                dispensed_batches_json = COALESCE(?, dispensed_batches_json)
             WHERE id = ? AND hospital_id = ?
             """,
-            (prescription_id, hospital_id),
+            (dispensed_by, patient_check_code, dispensed_batches_json, prescription_id, hospital_id),
         )
         conn.commit()
 

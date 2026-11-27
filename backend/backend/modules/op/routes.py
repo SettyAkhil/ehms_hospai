@@ -48,6 +48,10 @@ from utils.database import (
     set_op_further_action,
     get_op_timeline,
     get_op_patient_history,
+    create_op_diagnostic_orders,
+    list_op_diagnostic_orders,
+    record_lab_specimen,
+    update_op_diagnostic_order_status,
 )
 
 op_bp = Blueprint("op", __name__)
@@ -285,6 +289,76 @@ def op_visit_further_action(appointment_id):
     if isinstance(result, dict):
         return jsonify(result)
     return jsonify({"status": "ok", "further_action": action})
+
+
+@op_bp.get("/api/op/visits/<int:appointment_id>/orders")
+@require_permissions("patients.read")
+def op_visit_orders_list(appointment_id):
+    orders = list_op_diagnostic_orders(appointment_id, hospital_id=current_hospital_id())
+    return jsonify({"orders": rows_to_dicts(orders)})
+
+
+@op_bp.post("/api/op/visits/<int:appointment_id>/orders")
+@require_any_permission("op.schedules.write", "patients.clinical.write")
+def op_visit_orders_create(appointment_id):
+    payload = request.get_json(force=True) or {}
+    orders = payload.get("orders") or []
+    if not isinstance(orders, list) or not orders:
+        return jsonify({"error": "orders list is required"}), 400
+    result = create_op_diagnostic_orders(
+        appointment_id,
+        orders,
+        hospital_id=current_hospital_id(),
+        actor=g.current_user.get("username"),
+    )
+    if not result:
+        return jsonify({"error": "OP visit not found"}), 404
+    log_audit_event("create", "op_diagnostic_orders", str(appointment_id), result)
+    return jsonify(result), 201
+
+
+@op_bp.post("/api/op/visits/<int:appointment_id>/orders/<int:order_id>/specimen")
+@require_any_permission("patients.clinical.write", "lab.orders.write", "op.schedules.write")
+def op_visit_order_specimen(appointment_id, order_id):
+    payload = request.get_json(force=True) or {}
+    specimen_id = (payload.get("specimen_id") or "").strip()
+    if not specimen_id:
+        return jsonify({"error": "specimen_id is required"}), 400
+    res = record_lab_specimen(
+        appointment_id,
+        order_id,
+        specimen_id=specimen_id,
+        specimen_type=payload.get("specimen_type"),
+        hospital_id=current_hospital_id(),
+        actor=g.current_user.get("username"),
+    )
+    if res == "payment_pending":
+        return jsonify({"error": "payment_pending", "message": "Order payment is pending; collect payment before specimen collection"}), 409
+    if res == "not_found":
+        return jsonify({"error": "Order not found"}), 404
+    log_audit_event("update", "lab_specimen", str(order_id), {"appointment_id": appointment_id, "specimen_id": specimen_id})
+    return jsonify({"status": "ok", "specimen_id": specimen_id})
+
+
+@op_bp.post("/api/op/visits/<int:appointment_id>/orders/<int:order_id>/status")
+@require_any_permission("patients.clinical.write", "lab.orders.write", "radiology.orders.write", "op.schedules.write")
+def op_visit_order_status(appointment_id, order_id):
+    payload = request.get_json(force=True) or {}
+    status = (payload.get("status") or "").strip().lower()
+    if not status:
+        return jsonify({"error": "status is required"}), 400
+    res = update_op_diagnostic_order_status(
+        appointment_id,
+        order_id,
+        status,
+        hospital_id=current_hospital_id(),
+        actor=g.current_user.get("username"),
+    )
+    if res == "payment_pending":
+        return jsonify({"error": "payment_pending", "message": "Order payment is pending; collect payment before processing"}), 409
+    if res == "not_found":
+        return jsonify({"error": "Order not found"}), 404
+    return jsonify({"status": "ok", "order_status": status})
 
 
 @op_bp.get("/api/op/summary")

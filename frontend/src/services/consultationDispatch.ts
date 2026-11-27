@@ -33,6 +33,7 @@ import {
 } from "./pharmacyDb"
 import { findMatchingMedicine } from "../utils/medicineMatcher"
 import { handOff } from "./handoffs"
+import { apiFetch } from "../lib/api"
 
 export interface DispatchResult {
   prescriptionId?: string
@@ -293,6 +294,27 @@ export function dispatchConsultation(
       ])
       result.prescriptionId = prescription.id
       result.sentToPharmacy = true
+
+      const serverApptId = (encounter as any)?.dbAppointmentId
+      if (serverApptId != null && medications.length > 0) {
+        const pricedMeds = items.map((it) => {
+          const matchedMed = invMeds.find((m) => m.id === it.medicineId)
+          const batch = invBatches.find((b) => b.medicineId === it.medicineId && Number(b.stockQty || 0) > 0)
+          return {
+            name: it.medicineName,
+            quantity: it.quantity,
+            unit_price: Number((batch as any)?.mrp ?? (batch as any)?.sellingPrice ?? (matchedMed as any)?.mrp ?? 0),
+          }
+        })
+        void apiFetch("/api/pharmacy/prescriptions", {
+          method: "POST",
+          body: JSON.stringify({
+            patient_id: encounter.umr,
+            appointment_id: serverApptId,
+            medicines_json: pricedMeds,
+          }),
+        }).catch((err) => console.warn("Server pharmacy prescription sync failed:", err))
+      }
       handOff({
         to: "pharmacy",
         from: `${encounter.dept || doctor.specialty || "OP"} · ${doctor.name}`,
@@ -407,6 +429,29 @@ export function dispatchConsultation(
           labOrder: createdLabOrder,
           radiologyStudies: createdStudies,
         })
+      }
+
+      const serverApptId = (encounter as any)?.dbAppointmentId
+      if (serverApptId != null && (pureLabTests.length > 0 || radiologyTests.length > 0)) {
+        const serverOrders = [
+          ...pureLabTests.map((t) => ({
+            test_name: t.name,
+            order_type: "lab",
+            amount: priceForTest(t.name),
+            priority: t.urgency === "STAT" ? "stat" : "routine",
+          })),
+          ...radiologyTests.map((t) => ({
+            test_name: t.name,
+            order_type: "radiology",
+            modality: getModalityForTest(t.name),
+            amount: priceForTest(t.name),
+            priority: t.urgency === "STAT" ? "stat" : "routine",
+          })),
+        ]
+        void apiFetch(`/api/op/visits/${encodeURIComponent(String(serverApptId))}/orders`, {
+          method: "POST",
+          body: JSON.stringify({ orders: serverOrders }),
+        }).catch((err) => console.warn("Server diagnostic orders sync failed:", err))
       }
     } catch (err) {
       result.errors.push(
