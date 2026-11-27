@@ -30,6 +30,7 @@ from utils.database import (
     upsert_icu_flowsheet,
     get_icu_flowsheet,
     list_icu_flowsheets,
+    evaluate_icu_step_down,
 )
 import json
 from datetime import date as _date
@@ -287,3 +288,21 @@ def icu_save_flowsheet(patient_id, chart_date):
     if record.get("chart_date") is not None:
         record["chart_date"] = str(record["chart_date"])
     return jsonify({"saved": True, **record})
+
+
+@icu_bp.post("/api/icu/<patient_id>/step-down")
+@require_permissions("patients.clinical.write")
+@patient_in_hospital
+def icu_step_down_gate(patient_id):
+    from flask import g
+    payload = request.get_json(force=True) or {}
+    res = evaluate_icu_step_down(
+        patient_id,
+        payload,
+        hospital_id=current_hospital_id(),
+        actor=(g.current_user or {}).get("username"),
+    )
+    if not res.get("cleared"):
+        return jsonify({"error": "step_down_blocked", "reasons": res.get("reasons", [])}), 409
+    log_audit_event("update", "icu_step_down", patient_id, res)
+    return jsonify({"status": "cleared", **res})

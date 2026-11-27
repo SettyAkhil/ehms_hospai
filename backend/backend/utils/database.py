@@ -13110,12 +13110,298 @@ def ensure_icu_tables(conn):
     conn.commit()
 
 
+def get_safety_gate_config(hospital_id=None):
+    scoped_hospital_id = hospital_id or resolve_hospital_id()
+    with get_connection() as conn:
+        ensure_clinical_tables(conn)
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM safety_gate_configs WHERE hospital_id = ?", (scoped_hospital_id,))
+        row = cursor.fetchone()
+        if not row:
+            cursor.execute(
+                "INSERT INTO safety_gate_configs (hospital_id) VALUES (?) RETURNING *",
+                (scoped_hospital_id,),
+            )
+            row = cursor.fetchone()
+            conn.commit()
+        return dict(row)
+
+
+def update_safety_gate_config(data, hospital_id=None, actor=None):
+    scoped_hospital_id = hospital_id or resolve_hospital_id()
+    current = get_safety_gate_config(scoped_hospital_id)
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            UPDATE safety_gate_configs
+            SET critical_lab_ack_minutes = ?,
+                news2_alert_threshold = ?,
+                news2_critical_threshold = ?,
+                icu_stepdown_max_news2 = ?,
+                clinical_signoff_by = COALESCE(?, clinical_signoff_by),
+                clinical_signoff_at = CASE WHEN ? IS NOT NULL THEN CURRENT_TIMESTAMP ELSE clinical_signoff_at END,
+                updated_by = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE hospital_id = ?
+            RETURNING *
+            """,
+            (
+                int(data.get("critical_lab_ack_minutes", current["critical_lab_ack_minutes"])),
+                int(data.get("news2_alert_threshold", current["news2_alert_threshold"])),
+                int(data.get("news2_critical_threshold", current["news2_critical_threshold"])),
+                int(data.get("icu_stepdown_max_news2", current["icu_stepdown_max_news2"])),
+                data.get("clinical_signoff_by"),
+                data.get("clinical_signoff_by"),
+                actor,
+                scoped_hospital_id,
+            ),
+        )
+        row = cursor.fetchone()
+        conn.commit()
+        return dict(row)
+
+
+def create_safety_alert(patient_id, data, hospital_id=None, actor=None):
+    scoped_hospital_id = hospital_id or resolve_hospital_id()
+    cfg = get_safety_gate_config(scoped_hospital_id)
+    alert_type = (data.get("alert_type") or "abnormal_vitals").strip().lower()
+    severity = (data.get("severity") or "warning").strip().lower()
+    if alert_type == "abnormal_vitals" and data.get("news2_score") is not None:
+        score = int(data["news2_score"])
+        if score >= int(cfg["news2_critical_threshold"]):
+            severity = "critical"
+        elif score >= int(cfg["news2_alert_threshold"]):
+            severity = "warning"
+
+    ack_minutes = int(data.get("ack_minutes") or cfg["critical_lab_ack_minutes"])
+    with get_connection() as conn:
+        ensure_clinical_tables(conn)
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            INSERT INTO safety_alerts (
+                hospital_id, patient_id, encounter_id, appointment_id,
+                alert_type, severity, title, detail_json, status, ack_deadline_at
+            )
+            VALUES (
+                ?, ?, ?, ?, ?, ?, ?, ?, 'open',
+                CASE WHEN ? = 'critical_lab' THEN CURRENT_TIMESTAMP + (? || ' minutes')::interval ELSE NULL END
+            )
+            RETURNING *
+            """,
+            (
+                scoped_hospital_id,
+                patient_id,
+                data.get("encounter_id"),
+                data.get("appointment_id"),
+                alert_type,
+                severity,
+                data.get("title") or ("Critical Lab Value" if alert_type == "critical_lab" else "Abnormal Vitals / NEWS2 Alert"),
+                json.dumps(data.get("detail") or {}),
+                alert_type,
+                str(ack_minutes),
+            ),
+        )
+        row = cursor.fetchone()
+        conn.commit()
+        return dict(row)
+
+
+def list_patient_safety_alerts(patient_id, hospital_id=None):
+    scoped_hospital_id = hospital_id or resolve_hospital_id()
+    with get_connection() as conn:
+        ensure_clinical_tables(conn)
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            UPDATE safety_alerts
+            SET status = 'escalated',
+                escalated_at = CURRENT_TIMESTAMP,
+                escalated_to = COALESCE(escalated_to, 'Head of Department / Duty Consultant')
+            WHERE hospital_id = ? AND patient_id = ? AND status = 'open'
+              AND ack_deadline_at IS NOT NULL AND ack_deadline_at < CURRENT_TIMESTAMP
+            """,
+            (scoped_hospital_id, patient_id),
+        )
+        conn.commit()
+        cursor.execute(
+            "SELECT * FROM safety_alerts WHERE hospital_id = ? AND patient_id = ? ORDER BY created_at DESC, id DESC",
+            (scoped_hospital_id, patient_id),
+        )
+        return [dict(r) for r in cursor.fetchall()]
+
+
+def acknowledge_safety_alert(alert_id, hospital_id=None, actor=None, note=None):
+    scoped_hospital_id = hospital_id or resolve_hospital_id()
+    with get_connection() as conn:
+        ensure_clinical_tables(conn)
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            UPDATE safety_alerts
+            SET status = 'acknowledged',
+                acknowledged_by = ?,
+                acknowledged_at = CURRENT_TIMESTAMP,
+                ack_note = ?
+            WHERE id = ? AND hospital_id = ?
+            RETURNING *
+            """,
+            (actor or "clinician", note or "", alert_id, scoped_hospital_id),
+        )
+        row = cursor.fetchone()
+        conn.commit()
+        return dict(row) if row else None
+
+
+def evaluate_icu_step_down(patient_id, payload, hospital_id=None, actor=None):
+    scoped_hospital_id = hospital_id or resolve_hospital_id()
+    cfg = get_safety_gate_config(scoped_hospital_id)
+    alerts = list_patient_safety_alerts(patient_id, hospital_id=scoped_hospital_id)
+    reasons = []
+
+    open_criticals = [a for a in alerts if a.get("status") in ("open", "escalated") and a.get("severity") == "critical"]
+    if open_criticals:
+        reasons.append(f"{len(open_criticals)} unacknowledged critical safety alert(s) remain open")
+
+    news2_score = payload.get("news2_score")
+    if news2_score is not None and int(news2_score) > int(cfg["icu_stepdown_max_news2"]):
+        reasons.append(f"NEWS2 score {news2_score} exceeds step-down limit ({cfg['icu_stepdown_max_news2']})")
+
+    checklist = payload.get("checklist") or {}
+    if not checklist.get("hemodynamics_stable") or not checklist.get("airway_secure"):
+        reasons.append("Step-down checklist requires hemodynamics_stable and airway_secure confirmation")
+
+    if not payload.get("target_ward"):
+        reasons.append("target_ward is required for ICU step-down")
+
+    if reasons:
+        return {"cleared": False, "reasons": reasons}
+
+    return {
+        "cleared": True,
+        "patient_id": patient_id,
+        "target_ward": payload["target_ward"],
+        "approved_by": actor or "icu_clinician",
+    }
+
+
+def get_patient_unified_timeline(patient_id, hospital_id=None):
+    """Aggregate server-recorded events across OP, safety alerts, orders, prescriptions, and OT for one patient."""
+    scoped_hospital_id = hospital_id or resolve_hospital_id()
+    events = []
+    with get_connection() as conn:
+        ensure_clinical_tables(conn)
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT t.id, t.event_type, t.description, t.actor, t.created_at
+            FROM op_timeline t
+            JOIN appointments a ON a.id = t.appointment_id
+            WHERE a.patient_id = ? AND t.hospital_id = ?
+            """,
+            (patient_id, scoped_hospital_id),
+        )
+        for r in cursor.fetchall():
+            events.append({
+                "id": f"op-{r['id']}",
+                "source": "op",
+                "event_type": r["event_type"],
+                "description": r["description"],
+                "actor": r.get("actor"),
+                "severity": "info",
+                "timestamp": str(r["created_at"]),
+            })
+
+        cursor.execute(
+            "SELECT * FROM safety_alerts WHERE hospital_id = ? AND patient_id = ?",
+            (scoped_hospital_id, patient_id),
+        )
+        for r in cursor.fetchall():
+            events.append({
+                "id": f"alert-{r['id']}",
+                "source": "safety",
+                "event_type": f"Safety Alert ({r['status']})",
+                "description": r["title"],
+                "actor": r.get("acknowledged_by") or r.get("escalated_to"),
+                "severity": r.get("severity") or "warning",
+                "timestamp": str(r["created_at"]),
+            })
+
+        cursor.execute(
+            "SELECT id, order_type, description, status, ordered_by, ordered_at FROM clinical_orders WHERE patient_id = ?",
+            (patient_id,),
+        )
+        for r in cursor.fetchall():
+            events.append({
+                "id": f"order-{r['id']}",
+                "source": "orders",
+                "event_type": f"Clinical Order ({r['order_type']})",
+                "description": f"{r['description']} [{r['status']}]",
+                "actor": r.get("ordered_by"),
+                "severity": "info",
+                "timestamp": str(r["ordered_at"]),
+            })
+
+        cursor.execute(
+            "SELECT id, status, doctor_username, created_at FROM pharmacy_prescriptions WHERE hospital_id = ? AND patient_id = ?",
+            (scoped_hospital_id, patient_id),
+        )
+        for r in cursor.fetchall():
+            events.append({
+                "id": f"rx-{r['id']}",
+                "source": "pharmacy",
+                "event_type": f"Prescription ({r['status']})",
+                "description": f"Prescription #{r['id']}",
+                "actor": r.get("doctor_username"),
+                "severity": "info",
+                "timestamp": str(r["created_at"]),
+            })
+
+    events.sort(key=lambda e: e.get("timestamp") or "", reverse=True)
+    return events
+
+
 def ensure_clinical_tables(conn):
     """Clinical → Orders and Care Plan: physician orders that have no other
     home in this schema (radiology, nursing, dietary, referral -- lab and
     pharmacy already have their own dedicated order flows elsewhere), and one
     structured, editable-over-time care plan per patient."""
     cursor = conn.cursor()
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS safety_gate_configs (
+            hospital_id INTEGER PRIMARY KEY,
+            critical_lab_ack_minutes INTEGER NOT NULL DEFAULT 30,
+            news2_alert_threshold INTEGER NOT NULL DEFAULT 5,
+            news2_critical_threshold INTEGER NOT NULL DEFAULT 7,
+            icu_stepdown_max_news2 INTEGER NOT NULL DEFAULT 4,
+            clinical_signoff_by TEXT,
+            clinical_signoff_at TIMESTAMP,
+            updated_by TEXT,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS safety_alerts (
+            id SERIAL PRIMARY KEY,
+            hospital_id INTEGER NOT NULL,
+            patient_id TEXT NOT NULL,
+            encounter_id INTEGER,
+            appointment_id INTEGER,
+            alert_type TEXT NOT NULL,
+            severity TEXT NOT NULL DEFAULT 'warning',
+            title TEXT NOT NULL,
+            detail_json TEXT,
+            status TEXT NOT NULL DEFAULT 'open',
+            ack_deadline_at TIMESTAMP,
+            acknowledged_by TEXT,
+            acknowledged_at TIMESTAMP,
+            ack_note TEXT,
+            escalated_at TIMESTAMP,
+            escalated_to TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """)
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS clinical_orders (
             id SERIAL PRIMARY KEY,

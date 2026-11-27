@@ -28,6 +28,7 @@
     "test:op-steps": "rolldown tests/op-visit-steps.test.ts --platform node --format cjs --no-codeSplitting -o tests/.out/op-visit-steps.cjs && node tests/.out/op-visit-steps.cjs",
     "test:op-phase-b": "rolldown tests/op-phase-b-consultation.test.ts --platform node --format cjs --no-codeSplitting -o tests/.out/op-phase-b-consultation.cjs && node tests/.out/op-phase-b-consultation.cjs",
     "test:op-phase-c": "rolldown tests/op-phase-c-orders.test.ts --platform node --format cjs --no-codeSplitting -o tests/.out/op-phase-c-orders.cjs && node tests/.out/op-phase-c-orders.cjs",
+    "test:op-phase-d": "rolldown tests/op-phase-d-safety.test.ts --platform node --format cjs --no-codeSplitting -o tests/.out/op-phase-d-safety.cjs && node tests/.out/op-phase-d-safety.cjs",
     "test:smartrx-treatment": "rolldown tests/smartrx-treatment.test.tsx --platform node --format cjs --no-codeSplitting -o tests/.out/smartrx-treatment.cjs && node tests/.out/smartrx-treatment.cjs",
     "test:smartrx": "rolldown tests/smartrx.test.tsx --platform node --format cjs --no-codeSplitting -o tests/.out/smartrx.cjs && node tests/.out/smartrx.cjs",
     "test:appt-billing": "rolldown tests/appointment-billing.e2e.ts --platform node --format cjs --no-codeSplitting -o tests/.out/appointment-billing.cjs && node tests/.out/appointment-billing.cjs",

@@ -23,6 +23,12 @@ from utils.database import (
     update_clinical_order_status,
     get_care_plan,
     upsert_care_plan,
+    get_safety_gate_config,
+    update_safety_gate_config,
+    create_safety_alert,
+    list_patient_safety_alerts,
+    acknowledge_safety_alert,
+    get_patient_unified_timeline,
 )
 import json
 
@@ -119,3 +125,54 @@ def save_clinical_care_plan(patient_id):
             record["problems"] = problems
     log_audit_event("update", "care_plans", patient_id, {"problem_count": len(problems)})
     return jsonify({"care_plan": record})
+
+
+@clinical_bp.get("/api/clinical/safety-config")
+@require_permissions("patients.read")
+def clinical_safety_config_get():
+    return jsonify({"config": get_safety_gate_config()})
+
+
+@clinical_bp.put("/api/clinical/safety-config")
+@require_permissions("patients.clinical.write")
+def clinical_safety_config_put():
+    payload = request.get_json(force=True) or {}
+    cfg = update_safety_gate_config(payload, actor=(g.current_user or {}).get("username"))
+    log_audit_event("update", "safety_gate_configs", str(cfg.get("hospital_id")), payload)
+    return jsonify({"config": cfg})
+
+
+@clinical_bp.get("/api/clinical/<patient_id>/safety-alerts")
+@require_permissions("patients.read")
+def clinical_safety_alerts_list(patient_id):
+    return jsonify({"alerts": list_patient_safety_alerts(patient_id)})
+
+
+@clinical_bp.post("/api/clinical/<patient_id>/safety-alerts")
+@require_permissions("patients.clinical.write")
+def clinical_safety_alerts_create(patient_id):
+    payload = request.get_json(force=True) or {}
+    alert = create_safety_alert(patient_id, payload, actor=(g.current_user or {}).get("username"))
+    log_audit_event("create", "safety_alerts", str(alert.get("id")), {"patient_id": patient_id, "alert_type": alert.get("alert_type")})
+    return jsonify({"alert": alert}), 201
+
+
+@clinical_bp.post("/api/clinical/safety-alerts/<int:alert_id>/acknowledge")
+@require_permissions("patients.clinical.write")
+def clinical_safety_alert_ack(alert_id):
+    payload = request.get_json(force=True) or {}
+    alert = acknowledge_safety_alert(
+        alert_id,
+        actor=(g.current_user or {}).get("username"),
+        note=payload.get("note"),
+    )
+    if not alert:
+        return jsonify({"error": "Safety alert not found"}), 404
+    log_audit_event("update", "safety_alerts", str(alert_id), {"status": "acknowledged"})
+    return jsonify({"alert": alert})
+
+
+@clinical_bp.get("/api/clinical/<patient_id>/timeline")
+@require_permissions("patients.read")
+def clinical_patient_timeline(patient_id):
+    return jsonify({"events": get_patient_unified_timeline(patient_id)})

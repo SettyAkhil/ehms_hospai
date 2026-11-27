@@ -182,12 +182,21 @@ def ot_update_status(case_id):
     except (TypeError, ValueError):
         booklet = {}
 
-    if new_status == "PAC Cleared":
+    if new_status in ("PAC Cleared", "Pre-Op Holding", "In Surgery"):
         clearance = (booklet.get("pac") or {}).get("clearanceStatus")
         if clearance not in ("Cleared", "High Risk Cleared"):
             return jsonify({
                 "error": "PAC not cleared",
                 "reason": "Pre-anaesthetic assessment must be completed and cleared before this case can proceed.",
+            }), 409
+    if new_status == "In Surgery":
+        who = booklet.get("whoChecklist") or {}
+        sign_in = who.get("signIn") or {}
+        time_out = who.get("timeOut") or {}
+        if not (sign_in.get("signedByNurse") and time_out.get("signedBySurgeon")):
+            return jsonify({
+                "error": "WHO safety checklist incomplete",
+                "reason": "WHO Sign-In and Time-Out must be signed before starting surgery.",
             }), 409
     elif new_status == "PACU Recovery":
         who = booklet.get("whoChecklist") or {}
