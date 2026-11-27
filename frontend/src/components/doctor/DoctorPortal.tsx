@@ -2751,7 +2751,28 @@ function ConsultationConversation({
   onProceed: () => void
 }) {
   const [sttEngine, setSttEngine] = useState<"whisper" | "webspeech">("whisper")
+  const [whisperAvailable, setWhisperAvailable] = useState<boolean>(true)
   const [whisperLanguage, setWhisperLanguage] = useState("auto")
+
+  useEffect(() => {
+    let cancelled = false
+    apiFetch<{ available?: boolean }>("/api/ai/transcribe/status")
+      .then((res) => {
+        if (cancelled) return
+        const ok = res?.available === true
+        setWhisperAvailable(ok)
+        if (!ok) setSttEngine("webspeech")
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setWhisperAvailable(false)
+          setSttEngine("webspeech")
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
   const [transcribingWhisper, setTranscribingWhisper] = useState(false)
   const [listening, setListening] = useState(false)
   const [speakerMode, setSpeakerMode] = useState<"auto" | Speaker>("auto")
