@@ -429,7 +429,7 @@ export function createLiveVoiceSampler(
       latestPitch = null
     }
     onLivePitch?.(latestPitch)
-  }, 45)
+  }, 25)
 
   return {
     consumeUtteranceFeatures() {

@@ -2883,11 +2883,19 @@ function ConsultationConversation({
       if (!turn) return
 
       if (voiceFeatures) {
-        if (forcedSpeaker) {
-          voiceTrackerRef.current.enroll(forcedSpeaker, voiceFeatures)
-          setVoiceProfiles(voiceTrackerRef.current.getProfiles())
-        } else if (turn.basis === "cues" && turn.confidence >= 0.58) {
-          voiceTrackerRef.current.enroll(turn.speaker, voiceFeatures)
+        const currentProfiles = voiceTrackerRef.current.getProfiles()
+        const isFirstSampleForSpeaker =
+          (turn.speaker === "doctor" && !currentProfiles.doctor) ||
+          (turn.speaker === "patient" && !currentProfiles.patient)
+        const shouldEnroll =
+          Boolean(forcedSpeaker) ||
+          turn.basis === "label" ||
+          (turn.basis === "cues" && turn.confidence >= 0.4) ||
+          (turn.basis === "voice" && turn.confidence >= 0.6) ||
+          (isFirstSampleForSpeaker && turnsRef.current.length === 0)
+
+        if (shouldEnroll) {
+          voiceTrackerRef.current.enroll(forcedSpeaker || turn.speaker, voiceFeatures)
           setVoiceProfiles(voiceTrackerRef.current.getProfiles())
         }
       }
