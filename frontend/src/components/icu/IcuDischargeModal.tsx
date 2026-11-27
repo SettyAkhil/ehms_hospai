@@ -8,6 +8,7 @@ import { DocumentBrandHeader, PoweredByKalpra, useBranding } from "../branding/D
 import { getPatientStayDays } from "./icuStayDays"
 import { countEntries, loadRecord, type FlowsheetRecord } from "./IcuFlowsheet"
 import { deriveLiveState } from "./icuLive"
+import { requestIcuStepDown } from "../../services/safetyGatesApi"
 
 export type IcuDischargeRecord = {
   id: string
@@ -282,11 +283,26 @@ export function IcuDischargeModal({
 
   // State to toggle PDF print / preview modal
   const [showPdfPreview, setShowPdfPreview] = useState(false)
+  const [stepDownError, setStepDownError] = useState<string | null>(null)
 
   if (!isOpen) return null
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    setStepDownError(null)
+    if (dischargeType === "Ward Stepdown" && patient.mrn) {
+      const gate = await requestIcuStepDown(patient.mrn, {
+        target_ward: destinationWard || "General Ward",
+        checklist: {
+          hemodynamics_stable: dischargeCondition !== "Critical",
+          airway_secure: ventStatus !== "Invasive Mechanical Ventilation",
+        },
+      })
+      if (!gate.cleared && gate.reasons?.length && !gate.reasons.some((r) => /404|unreachable|not found/i.test(r))) {
+        setStepDownError(gate.reasons.join(" · "))
+        return
+      }
+    }
     const now = new Date().toISOString()
     const record: IcuDischargeRecord = {
       id: `ICU-DISC-${Date.now().toString(36).toUpperCase()}`,
@@ -356,6 +372,12 @@ export function IcuDischargeModal({
               </button>
             </div>
           </div>
+
+          {stepDownError && (
+            <div className="mx-6 mt-4 bg-red-50 border border-red-300 text-red-800 px-3 py-2 text-[12px] font-semibold">
+              Step-down blocked by server safety gate: {stepDownError}
+            </div>
+          )}
 
           {/* Patient Summary Banner */}
           <div className="bg-slate-50 border-b border-slate-200/80 px-6 py-3 flex flex-wrap items-center justify-between text-xs text-slate-700">

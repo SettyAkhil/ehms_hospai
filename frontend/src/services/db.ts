@@ -9,7 +9,6 @@ import { opRegistrationFee, opConsultationFee } from "./opFees"
 import { PriceMaster } from "./priceMaster"
 import { getDoctorConsultationFee, getDoctorMaster } from "./doctorMaster"
 import { apiFetch } from "../lib/api"
-import { dropLegacySeeds, SEED_OP_ENCOUNTERS, SEED_OP_PATIENTS } from "./legacySeedPurge"
 
 export interface DBPatient {
   umr: string // Primary Key: e.g. UMR10001
@@ -425,7 +424,7 @@ class HospitalDatabase {
       if (pData) {
         const parsed: DBPatient[] = JSON.parse(pData)
 
-        const filtered = dropLegacySeeds(parsed, SEED_OP_PATIENTS, (p) => p.umr, (p) => p.name)
+        const filtered = parsed
 
         const seenUmrs = new Set()
         const dedupedPatients = filtered.filter((p) => {
@@ -446,7 +445,7 @@ class HospitalDatabase {
       if (eData) {
         const parsedE: DBOPEncounter[] = JSON.parse(eData)
 
-        const combined = dropLegacySeeds(parsedE, SEED_OP_ENCOUNTERS, (e) => e.id, (e) => e.patientName)
+        const combined = parsedE
 
         const seen = new Set<string>()
 
@@ -649,7 +648,7 @@ class HospitalDatabase {
         return this.patientCache.list.map((p) => ({ ...p }))
       }
       const parsed: DBPatient[] = JSON.parse(data)
-      const list = dropLegacySeeds(parsed, SEED_OP_PATIENTS, (p) => p.umr, (p) => p.name)
+      const list = parsed
       const merged = list.length !== parsed.length
       const seenUmrs = new Set<string>()
       const uniqueList: DBPatient[] = []
@@ -715,7 +714,7 @@ class HospitalDatabase {
         return this.encounterCache.list.map((e) => ({ ...e }))
       }
       const parsed: DBOPEncounter[] = JSON.parse(data)
-      const list = dropLegacySeeds(parsed, SEED_OP_ENCOUNTERS, (e) => e.id, (e) => e.patientName)
+      const list = parsed
       let merged = list.length !== parsed.length
       // Data hygiene / healing: Ensure every encounter has an immutable calendar date & createdAt, and purge fake placeholder doctors
       for (const e of list) {

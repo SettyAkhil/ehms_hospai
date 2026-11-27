@@ -12,7 +12,6 @@
 import { findTestDefinition } from "../components/laboratory/labCatalogueSchema"
 import { isRadiologyTest } from "../utils/testClassifier"
 import { BillingDatabase } from "./billingDb"
-import { dropLegacySeeds, SEED_LAB_ORDERS } from "./legacySeedPurge"
 import { DiagnosticTariffDatabase } from "./diagnosticTariffDb"
 import { apiFetch } from "../lib/api"
 import { handOff } from "./handoffs"
@@ -256,8 +255,7 @@ function readOrders(): LabOrder[] {
       return cachedOrders
     }
     const stored = JSON.parse(raw) as LabOrder[]
-    // Sample orders older builds seeded into every browser.
-    const parsed = dropLegacySeeds(stored, SEED_LAB_ORDERS, (o) => o.id, (o) => o.patientName)
+    const parsed = stored
     let mutated = parsed.length !== stored.length
     const sanitized = parsed.map((order) => {
       let orderMutated = false

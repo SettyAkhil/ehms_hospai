@@ -6,7 +6,6 @@ import DoctorsOverview from "./doctor/DoctorsOverview"
 import DoctorPortal from "./doctor/DoctorPortal"
 import DoctorAvailabilityDashboard from "./doctor/DoctorAvailabilityDashboard"
 import { DoctorAccount, getDoctorById } from "../services/doctorPortalDb"
-import { clearAllApplicationData } from "../services/legacySeedPurge"
 import {
   getDoctorMaster,
   addDoctorMaster,
@@ -4226,7 +4225,16 @@ export default function Administration({
                           "⚠️ Reset Application to Clean Slate?\n\nThis will completely remove all patients, visits, queue records, lab orders, pharmacy dispensing, and invoices so you can test from scratch.\n\nUser logins, roles, and rate cards will be preserved.\n\nClick OK to proceed.",
                         )
                       ) {
-                        clearAllApplicationData()
+                        const preserve = new Set([
+                          "ehms_auth_token",
+                          "hospai_roles_v1",
+                          "hospai_users_v1",
+                          "hospai_price_master_v1",
+                        ])
+                        Object.keys(window.localStorage).forEach((k) => {
+                          if (!preserve.has(k)) window.localStorage.removeItem(k)
+                        })
+                        window.location.reload()
                       }
                     }}
                     className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-[12.5px] font-bold shadow-xs transition-colors cursor-pointer whitespace-nowrap"
