@@ -5,6 +5,7 @@ from core.auth import (
     reset_hospital_admin_password,
 )
 from utils.database import (
+    get_connection,
     list_hospitals,
     create_hospital,
     set_hospital_status,
@@ -755,4 +756,70 @@ def admin_system_health():
 def admin_employees_list():
     employees = db_list_admin_employees(current_hospital_id())
     return jsonify({"success": True, "employees": employees})
+
+
+# --- 15. Full HMS Clean-Slate Wipe (Keep Only Admin Login) ---
+
+@admin_bp.post("/api/admin/wipe-all-data")
+@admin_access_required
+def admin_wipe_all_data():
+    """
+    Wipes all clinical, operational, patient, bed, queue, lab, pharmacy,
+    billing, insurance, HR, and non-admin user data across every module.
+    Preserves only Admin login(s), their active sessions, hospital tenant
+    records, and static system/reference tables.
+    """
+    preserve_tables = {
+        "hospitals",
+        "users",
+        "sessions",
+        "admin_roles",
+        "admin_settings",
+        "hospital_settings",
+        "specialties",
+        "scheduling_rules",
+        "gl_accounts",
+        "gl_tax_codes",
+        "gl_sequences",
+        "medicine_knowledge",
+        "national_guidelines",
+        "smartrx_rules",
+    }
+    wiped_tables = []
+    with get_connection() as conn:
+        cur = conn.cursor()
+        # 1. Remove all non-admin users and their sessions
+        cur.execute(
+            """
+            DELETE FROM users
+            WHERE COALESCE(user_type, '') != 'admin'
+              AND LOWER(COALESCE(username, '')) != 'admin'
+              AND COALESCE(role_key, '') != 'ROLE_ADMIN'
+              AND COALESCE(access_role, '') != 'owner'
+            """
+        )
+        cur.execute("DELETE FROM sessions WHERE user_id NOT IN (SELECT id FROM users)")
+
+        # 2. Discover and truncate all operational/patient/module tables
+        cur.execute(
+            "SELECT tablename FROM pg_tables WHERE schemaname = 'public'"
+        )
+        all_tables = [row[0] for row in cur.fetchall()]
+        to_truncate = [
+            t for t in all_tables
+            if t not in preserve_tables and not t.startswith("pg_")
+        ]
+        if to_truncate:
+            quoted = ", ".join(f'"{t}"' for t in to_truncate)
+            cur.execute(f"TRUNCATE TABLE {quoted} RESTART IDENTITY CASCADE")
+            wiped_tables = to_truncate
+
+        conn.commit()
+
+    return jsonify({
+        "success": True,
+        "admin_only": True,
+        "wiped_count": len(wiped_tables),
+        "wiped_tables": wiped_tables,
+    })
 

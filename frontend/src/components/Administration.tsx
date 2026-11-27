@@ -4211,31 +4211,67 @@ export default function Administration({
                 <div className="flex items-center justify-between p-4 bg-rose-50/50 border border-rose-200">
                   <div>
                     <div className="font-bold text-rose-900 text-[13.5px]">
-                      Wipe All Patient &amp; Test Data
+                      Wipe Entire HMS Data (Clean Slate)
                     </div>
                     <div className="text-[11.5px] text-rose-700">
-                      Remove all patients, encounters, queue entries, visits, and billing claims to start from a completely clean slate.
+                      Remove all patients, beds, admissions, encounters, queue entries, lab orders, pharmacy, billing, insurance, HR, and non-admin logins across every module. Only Admin login remains.
                     </div>
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={async () => {
                       if (
-                        window.confirm(
-                          "⚠️ Reset Application to Clean Slate?\n\nThis will completely remove all patients, visits, queue records, lab orders, pharmacy dispensing, and invoices so you can test from scratch.\n\nUser logins, roles, and rate cards will be preserved.\n\nClick OK to proceed.",
+                        !window.confirm(
+                          "⚠️ Wipe Entire HMS Data to Clean Slate?\n\nThis will permanently delete ALL patients, beds, admissions, visits, queue records, lab orders, pharmacy dispensing, invoices, insurance claims, HR data, and all non-admin user logins across every module.\n\nOnly the Admin login will remain.\n\nClick OK to proceed.",
                         )
                       ) {
-                        const preserve = new Set([
-                          "ehms_auth_token",
-                          "hospai_roles_v1",
-                          "hospai_users_v1",
-                          "hospai_price_master_v1",
-                        ])
-                        Object.keys(window.localStorage).forEach((k) => {
-                          if (!preserve.has(k)) window.localStorage.removeItem(k)
-                        })
-                        window.location.reload()
+                        return
                       }
+                      try {
+                        await apiFetch("/api/admin/wipe-all-data", { method: "POST" })
+                      } catch (err: any) {
+                        toast.error(
+                          err?.message || "Server wipe failed — check admin session and try again.",
+                        )
+                        return
+                      }
+
+                      // Keep ONLY admin user(s) in localStorage user cache if present
+                      try {
+                        const rawUsers = window.localStorage.getItem("hospai_users_v1")
+                        if (rawUsers) {
+                          const parsed = JSON.parse(rawUsers)
+                          if (Array.isArray(parsed)) {
+                            const adminsOnly = parsed.filter(
+                              (u: any) =>
+                                u?.userType === "admin" ||
+                                u?.roleKey === "super_admin" ||
+                                u?.roleKey === "ROLE_ADMIN" ||
+                                String(u?.username || "").toLowerCase() === "admin",
+                            )
+                            window.localStorage.setItem(
+                              "hospai_users_v1",
+                              JSON.stringify(adminsOnly),
+                            )
+                          }
+                        }
+                      } catch {
+                        window.localStorage.removeItem("hospai_users_v1")
+                      }
+
+                      const preserve = new Set([
+                        "ehms_auth_token",
+                        "ehms_active_user",
+                        "hospai_roles_v1",
+                        "hospai_users_v1",
+                      ])
+                      Object.keys(window.localStorage).forEach((k) => {
+                        if (!preserve.has(k)) window.localStorage.removeItem(k)
+                      })
+                      window.sessionStorage.clear()
+                      window.localStorage.setItem("hospai_wiped_clean_slate", "1")
+                      toast.success("Entire HMS wiped cleanly — only Admin login remains.")
+                      window.location.reload()
                     }}
                     className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-[12.5px] font-bold shadow-xs transition-colors cursor-pointer whitespace-nowrap"
                   >
