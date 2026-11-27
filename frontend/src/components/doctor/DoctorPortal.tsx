@@ -2751,8 +2751,8 @@ function ConsultationConversation({
   onBack: () => void
   onProceed: () => void
 }) {
-  const [sttEngine, setSttEngine] = useState<"whisper" | "webspeech">("whisper")
-  const [whisperAvailable, setWhisperAvailable] = useState<boolean>(true)
+  const [sttEngine, setSttEngine] = useState<"whisper" | "webspeech">("webspeech")
+  const [whisperAvailable, setWhisperAvailable] = useState<boolean>(false)
   const [whisperLanguage, setWhisperLanguage] = useState("auto")
 
   useEffect(() => {
@@ -2760,15 +2760,10 @@ function ConsultationConversation({
     apiFetch<{ available?: boolean }>("/api/ai/transcribe/status")
       .then((res) => {
         if (cancelled) return
-        const ok = res?.available === true
-        setWhisperAvailable(ok)
-        if (!ok) setSttEngine("webspeech")
+        setWhisperAvailable(res?.available === true)
       })
       .catch(() => {
-        if (!cancelled) {
-          setWhisperAvailable(false)
-          setSttEngine("webspeech")
-        }
+        if (!cancelled) setWhisperAvailable(false)
       })
     return () => {
       cancelled = true
