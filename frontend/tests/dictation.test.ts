@@ -1,4 +1,6 @@
 import { cleanDictation, appendDictation, correctTerms, registerVocabulary, vocabulary } from "../src/utils/dictationText"
+import { estimatePitchAutocorrelation, VoiceStyleTracker } from "../src/lib/voiceStyleAnalyzer"
+import { buildTurn } from "../src/lib/medicalVoiceAI"
 
 let failed = 0
 const results: string[] = []
@@ -40,6 +42,51 @@ eq("cleaning clean text changes nothing", cleanDictation(once), once)
 eq("append joins with one space", appendDictation("Patient stable.", "BP 120/80"), "Patient stable. BP 120/80")
 eq("append after a new line", appendDictation("Plan:\n", "continue"), "Plan:\ncontinue")
 eq("append into an empty box", appendDictation("", "  hello  "), "hello")
+
+// Acoustic voice style recognition
+function makeSine(freqHz: number, sampleRate = 16000, len = 1024): Float32Array {
+  const buf = new Float32Array(len)
+  for (let i = 0; i < len; i++) {
+    buf[i] = 0.25 * Math.sin((2 * Math.PI * freqHz * i) / sampleRate)
+  }
+  return buf
+}
+const estDocPitch = estimatePitchAutocorrelation(makeSine(125), 16000)
+const estPatPitch = estimatePitchAutocorrelation(makeSine(220), 16000)
+eq(
+  "pitch autocorrelation detects 125 Hz doctor voice",
+  String(estDocPitch !== null && Math.abs(estDocPitch - 125) < 4),
+  "true",
+)
+eq(
+  "pitch autocorrelation detects 220 Hz patient voice",
+  String(estPatPitch !== null && Math.abs(estPatPitch - 220) < 6),
+  "true",
+)
+
+const tracker = new VoiceStyleTracker()
+const docVoice = { pitchHz: 125, spectralCentroidHz: 950, warmthRatio: 1.6, zcr: 0.04, voicedFrames: 8 }
+const patVoice = { pitchHz: 220, spectralCentroidHz: 1650, warmthRatio: 0.7, zcr: 0.08, voicedFrames: 8 }
+tracker.enroll("doctor", docVoice)
+
+const distinctMatch = tracker.classify(patVoice)
+eq("single-profile distinct voice votes patient", distinctMatch?.speaker || "", "patient")
+
+tracker.enroll("patient", patVoice)
+const docMatch = tracker.classify({ pitchHz: 130, spectralCentroidHz: 980, warmthRatio: 1.5, zcr: 0.042, voicedFrames: 6 })
+const patMatch = tracker.classify({ pitchHz: 215, spectralCentroidHz: 1600, warmthRatio: 0.75, zcr: 0.078, voicedFrames: 6 })
+eq("dual-profile classifies doctor voice", docMatch?.speaker || "", "doctor")
+eq("dual-profile classifies patient voice", patMatch?.speaker || "", "patient")
+
+// Neutral utterance ("Okay, thank you") separated purely by voice style
+const neutralAsPatient = buildTurn("Okay, thank you", {
+  atMs: 5000,
+  previousSpeaker: "patient",
+  voiceMatch: patMatch,
+  voiceFeatures: patVoice,
+})
+eq("neutral phrase attributed to patient by voice style", neutralAsPatient?.speaker || "", "patient")
+eq("neutral phrase basis is voice", neutralAsPatient?.basis || "", "voice")
 
 console.log(results.join("\n"))
 console.log(failed ? `${failed} FAILED` : "ALL DICTATION CHECKS PASSED")

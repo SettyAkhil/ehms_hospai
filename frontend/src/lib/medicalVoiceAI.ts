@@ -21,13 +21,14 @@
 
 import { API_BASE } from "./constants"
 import { getCsrfToken, getHospitalCode } from "./api"
+import type { VoiceStyleFeatures, VoiceStyleMatch } from "./voiceStyleAnalyzer"
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
 export type Speaker = "doctor" | "patient"
 
 /** How a turn's speaker was decided, weakest last. */
-export type SpeakerBasis = "manual" | "label" | "cues" | "turn-taking"
+export type SpeakerBasis = "manual" | "label" | "voice" | "cues" | "turn-taking"
 
 export interface TranscriptTurn {
   id: string
@@ -38,9 +39,11 @@ export interface TranscriptTurn {
   /** 0..1. Always 1 when the doctor set the speaker by hand. */
   confidence: number
   basis: SpeakerBasis
-  /** The phrases that decided the speaker, shown in the UI as the reason. */
+  /** The phrases or acoustic cues that decided the speaker, shown in the UI as the reason. */
   cues: string[]
   languageCode: string
+  /** Acoustic voice-style features captured for this utterance, used for adaptive speaker learning. */
+  voiceFeatures?: VoiceStyleFeatures
 }
 
 export interface LanguageDetectionResult {
@@ -490,6 +493,7 @@ export interface SpeakerAttribution {
 export function attributeSpeaker(
   text: string,
   previousSpeaker?: Speaker,
+  voiceMatch?: VoiceStyleMatch | null,
 ): SpeakerAttribution {
   const clean = text.trim()
   if (!clean) {
@@ -551,6 +555,17 @@ export function attributeSpeaker(
     }
   }
 
+  let voiceWeight = 0
+  if (voiceMatch) {
+    voiceWeight = Math.max(2, Math.round(voiceMatch.confidence * 6))
+    if (voiceMatch.speaker === "doctor") {
+      doctorScore += voiceWeight
+    } else {
+      patientScore += voiceWeight
+    }
+    cues.unshift(voiceMatch.reason)
+  }
+
   if (doctorScore === patientScore) {
     // Nothing in the words separates them. Fall back on alternation.
     const speaker: Speaker = previousSpeaker === "doctor" ? "patient" : "doctor"
@@ -588,7 +603,14 @@ export function attributeSpeaker(
     ),
   )
 
-  return { speaker: winner, confidence, basis: "cues", cues }
+  const winnerScore = winner === "doctor" ? doctorScore : patientScore
+  const textWinnerScore = winnerScore - (voiceMatch?.speaker === winner ? voiceWeight : 0)
+  const basis: SpeakerBasis =
+    voiceMatch && voiceMatch.speaker === winner && voiceWeight >= textWinnerScore
+      ? "voice"
+      : "cues"
+
+  return { speaker: winner, confidence, basis, cues }
 }
 
 let turnCounter = 0
@@ -610,6 +632,8 @@ export function buildTurn(
     atMs: number
     previousSpeaker?: Speaker
     forcedSpeaker?: Speaker | null
+    voiceMatch?: VoiceStyleMatch | null
+    voiceFeatures?: VoiceStyleFeatures | null
   },
 ): TranscriptTurn | null {
   const text = normalizeMedicalSpeech(rawText).replace(
@@ -625,7 +649,7 @@ export function buildTurn(
         basis: "manual" as SpeakerBasis,
         cues: ["set by the doctor"],
       }
-    : attributeSpeaker(text, options.previousSpeaker)
+    : attributeSpeaker(text, options.previousSpeaker, options.voiceMatch)
 
   return {
     id: nextTurnId(),
@@ -636,6 +660,7 @@ export function buildTurn(
     basis: attribution.basis,
     cues: attribution.cues,
     languageCode: detectLanguage(text).languageCode,
+    ...(options.voiceFeatures ? { voiceFeatures: options.voiceFeatures } : {}),
   }
 }
 

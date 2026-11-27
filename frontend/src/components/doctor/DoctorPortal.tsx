@@ -46,6 +46,12 @@ import {
 } from "../../lib/prescriptionAI"
 import { cleanDictation } from "../../services/dictation"
 import { apiFetch } from "../../lib/api"
+import {
+  createLiveVoiceSampler,
+  LiveVoiceSampler,
+  SpeakerVoiceProfile,
+  VoiceStyleTracker,
+} from "../../lib/voiceStyleAnalyzer"
 import { PharmacyDatabase } from "../../services/pharmacyDb"
 import { findMatchingMedicine, matchPrescriptionToInventory } from "../../utils/medicineMatcher"
 import {
@@ -2791,6 +2797,13 @@ function ConsultationConversation({
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const transcriptEndRef = useRef<HTMLDivElement | null>(null)
+  const voiceTrackerRef = useRef<VoiceStyleTracker>(new VoiceStyleTracker())
+  const voiceSamplerRef = useRef<LiveVoiceSampler | null>(null)
+  const [voiceProfiles, setVoiceProfiles] = useState<{
+    doctor: SpeakerVoiceProfile | null
+    patient: SpeakerVoiceProfile | null
+  }>({ doctor: null, patient: null })
+  const [livePitchHz, setLivePitchHz] = useState<number | null>(null)
 
   // These are read inside the recogniser's callbacks, which are installed once
   // and would otherwise close over the state as it was when recording started.
@@ -2824,6 +2837,8 @@ function ConsultationConversation({
       } catch {
         /* already stopped */
       }
+      voiceSamplerRef.current?.stop()
+      voiceSamplerRef.current = null
       streamRef.current?.getTracks().forEach((track) => track.stop())
     }
   }, [])
@@ -2850,13 +2865,31 @@ function ConsultationConversation({
         sinceLast > TURN_GAP_MS ? undefined : previous?.speaker
 
       const cleanedText = cleanDictation(rawText) || rawText
+      const voiceFeatures = voiceSamplerRef.current?.consumeUtteranceFeatures() ?? null
+      const forcedSpeaker =
+        speakerModeRef.current === "auto" ? null : speakerModeRef.current
+      const voiceMatch = forcedSpeaker
+        ? null
+        : voiceTrackerRef.current.classify(voiceFeatures)
+
       const turn = buildTurn(cleanedText, {
         atMs: now - startedAtRef.current,
         previousSpeaker,
-        forcedSpeaker:
-          speakerModeRef.current === "auto" ? null : speakerModeRef.current,
+        forcedSpeaker,
+        voiceMatch,
+        voiceFeatures,
       })
       if (!turn) return
+
+      if (voiceFeatures) {
+        if (forcedSpeaker) {
+          voiceTrackerRef.current.enroll(forcedSpeaker, voiceFeatures)
+          setVoiceProfiles(voiceTrackerRef.current.getProfiles())
+        } else if (turn.basis === "cues" && turn.confidence >= 0.72) {
+          voiceTrackerRef.current.enroll(turn.speaker, voiceFeatures)
+          setVoiceProfiles(voiceTrackerRef.current.getProfiles())
+        }
+      }
 
       lastUtteranceAtRef.current = now
       const next = [...turnsRef.current, turn]
@@ -2976,6 +3009,9 @@ function ConsultationConversation({
       /* already stopped */
     }
     recognitionRef.current = null
+    voiceSamplerRef.current?.stop()
+    voiceSamplerRef.current = null
+    setLivePitchHz(null)
     streamRef.current?.getTracks().forEach((track) => track.stop())
     streamRef.current = null
     setInterim("")
@@ -3047,6 +3083,10 @@ function ConsultationConversation({
 
     recognition.start()
     recognitionRef.current = recognition
+    voiceSamplerRef.current?.stop()
+    voiceSamplerRef.current = streamRef.current
+      ? createLiveVoiceSampler(streamRef.current, setLivePitchHz)
+      : null
     setListening(true)
     timerRef.current = setInterval(() => {
       setElapsed(Math.round((Date.now() - startedAtRef.current) / 1000))
@@ -3067,8 +3107,14 @@ function ConsultationConversation({
   const start = sttEngine === "whisper" ? startWhisper : startWebSpeech
 
 
-  const reassign = (turnId: string, speaker: Speaker) =>
+  const reassign = (turnId: string, speaker: Speaker) => {
+    const target = turns.find((t) => t.id === turnId)
+    if (target?.voiceFeatures) {
+      voiceTrackerRef.current.enroll(speaker, target.voiceFeatures)
+      setVoiceProfiles(voiceTrackerRef.current.getProfiles())
+    }
     onTurns(setTurnSpeaker(turns, turnId, speaker))
+  }
   const removeTurn = (turnId: string) =>
     onTurns(turns.filter((t) => t.id !== turnId))
 
@@ -3376,11 +3422,57 @@ function ConsultationConversation({
           </div>
           <p className="text-[11.5px] text-[#64748B] flex-1 min-w-[220px]">
             {speakerMode === "auto"
-              ? "Auto-detect is a good first pass, not a transcriptionist — anything it is unsure of is flagged for you below."
+              ? "Auto-detect combines voice style (pitch & timbre) with clinical cues to separate Doctor and Patient."
               : `Holding ${SPEAKER_STYLE[speakerMode].label} — every utterance is attributed to ${
                   speakerMode === "doctor" ? "you" : "the patient"
-                } until you switch.`}
+                } and trains that voice profile.`}
           </p>
+          <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+            <span
+              className={`px-2 py-0.5 border font-semibold ${
+                voiceProfiles.doctor
+                  ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8]"
+                  : "bg-white border-[#E2E8F0] text-[#64748B]"
+              }`}
+              title="Acoustic voice profile learned for the Doctor"
+            >
+              Doctor voice:{" "}
+              {voiceProfiles.doctor
+                ? `~${voiceProfiles.doctor.pitchHz} Hz (${voiceProfiles.doctor.sampleCount})`
+                : "auto-learning"}
+            </span>
+            <span
+              className={`px-2 py-0.5 border font-semibold ${
+                voiceProfiles.patient
+                  ? "bg-[#F0FDF4] border-[#BBF7D0] text-[#15803D]"
+                  : "bg-white border-[#E2E8F0] text-[#64748B]"
+              }`}
+              title="Acoustic voice profile learned for the Patient"
+            >
+              Patient voice:{" "}
+              {voiceProfiles.patient
+                ? `~${voiceProfiles.patient.pitchHz} Hz (${voiceProfiles.patient.sampleCount})`
+                : "auto-learning"}
+            </span>
+            {listening && livePitchHz && (
+              <span className="px-2 py-0.5 border border-[#C7D2FE] bg-[#EEF2FF] text-[#4338CA] font-mono font-semibold">
+                Live: {livePitchHz} Hz
+              </span>
+            )}
+            {(voiceProfiles.doctor || voiceProfiles.patient) && (
+              <button
+                type="button"
+                onClick={() => {
+                  voiceTrackerRef.current.reset()
+                  setVoiceProfiles({ doctor: null, patient: null })
+                }}
+                className="px-2 py-0.5 border border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#0F172A] cursor-pointer"
+                title="Reset learned Doctor & Patient voice profiles"
+              >
+                Reset voices
+              </button>
+            )}
+          </div>
           {!speechSupported && (
             <span className="text-[11px] font-semibold text-[#B45309] bg-[#FFFBEB] border border-[#FDE68A] px-2 py-1 rounded">
               No speech recognition in this browser
@@ -3522,6 +3614,7 @@ function ConsultationConversation({
                     const shaky =
                       turn.basis !== "manual" &&
                       turn.basis !== "label" &&
+                      turn.basis !== "voice" &&
                       turn.confidence < 0.5
                     const other: Speaker =
                       turn.speaker === "doctor" ? "patient" : "doctor"
