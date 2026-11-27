@@ -275,6 +275,24 @@ def ins_audit(collection, rec_id):
     return jsonify({"audit": rows})
 
 
+@insurance_bp.post("/api/insurance/check-coverage")
+@require_permissions("billing.read")
+def ins_check_coverage():
+    from utils.database import evaluate_tpa_coverage
+    payload = request.get_json(force=True) or {}
+    patient_id = (payload.get("patient_id") or "").strip()
+    if not patient_id:
+        return jsonify({"error": "patient_id is required"}), 400
+    items = payload.get("items") or []
+    result = evaluate_tpa_coverage(
+        patient_id,
+        items,
+        hospital_id=current_hospital_id(),
+        policy_override=payload.get("policy"),
+    )
+    return jsonify(result)
+
+
 from modules.insurance.mail import register_mail_routes  # noqa: E402
 
 register_mail_routes(insurance_bp)

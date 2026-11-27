@@ -67,6 +67,29 @@ def er_visits_list():
     return jsonify({"visits": [dict(v) for v in visits]})
 
 
+@er_bp.get("/api/er/track-board")
+@require_permissions("er.read")
+def er_track_board():
+    from utils.database import get_er_track_board
+    rows = get_er_track_board(hospital_id=current_hospital_id())
+    return jsonify({"visits": rows})
+
+
+@er_bp.post("/api/er/visits/<int:visit_id>/stat-escalate")
+@require_permissions("er.treatment.write")
+def er_visit_stat_escalate(visit_id):
+    from utils.database import escalate_er_visit_stat
+    payload = request.get_json(silent=True) or {}
+    reason = (payload.get("reason") or "STAT clinical escalation").strip()
+    hospital_id = current_hospital_id()
+    row = escalate_er_visit_stat(hospital_id, visit_id, reason=reason, actor=_current_username())
+    if not row:
+        return jsonify({"error": "ER visit not found"}), 404
+    add_er_clinical_note(hospital_id, visit_id, "stat_escalation", reason, author=_current_username())
+    log_audit_event("stat_escalate", "er_visits", str(visit_id), {"reason": reason})
+    return jsonify({"status": "escalated", "visit": row})
+
+
 @er_bp.post("/api/er/register-patient")
 @require_permissions("er.registration.write")
 def er_patient_register():

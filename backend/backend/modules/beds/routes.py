@@ -273,6 +273,13 @@ def beds_assign(bed_id):
             (payload.get("notes") or "").strip(),
             expected_los_days=expected_los_days,
         )
+        from utils.database import link_bed_allocation_to_visit
+        link_bed_allocation_to_visit(
+            hospital_id,
+            bed_id,
+            appointment_id=payload.get("appointment_id"),
+            encounter_id=payload.get("encounter_id"),
+        )
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 409
     except Exception as exc:
@@ -355,6 +362,15 @@ def beds_release(bed_id):
     hospital_id = current_hospital_id()
     payload = request.get_json(silent=True) or {}
     discharge_override_reason = (payload.get("discharge_override_reason") or "").strip() or None
+
+    if not discharge_override_reason:
+        checklist = get_discharge_checklist(hospital_id, bed_id)
+        if checklist and float(checklist.get("total_due") or checklist.get("pending_amount") or 0) > 0.005:
+            return jsonify({
+                "error": "billing_due",
+                "message": "Outstanding inpatient billing dues must be settled or a discharge_override_reason provided.",
+                "checklist": checklist,
+            }), 409
 
     room_charge_total = payload.get("room_charge_total")
     try:

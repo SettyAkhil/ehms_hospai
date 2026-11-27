@@ -7446,6 +7446,14 @@ def ensure_op_tables(conn):
     _ensure_column(cursor, "diagnostics", "modality", "TEXT")
     _ensure_column(cursor, "diagnostics", "priority", "TEXT DEFAULT 'routine'")
 
+    # Inpatient bed_allocations Phase E visit linkage & ward record
+    _ensure_column(cursor, "bed_allocations", "appointment_id", "INTEGER")
+    _ensure_column(cursor, "bed_allocations", "encounter_id", "INTEGER")
+    _ensure_column(cursor, "bed_allocations", "ward_record_json", "TEXT")
+    _ensure_column(cursor, "er_visits", "stat_escalated", "INTEGER DEFAULT 0")
+    _ensure_column(cursor, "er_visits", "stat_escalated_at", "TIMESTAMP")
+    _ensure_column(cursor, "er_visits", "stat_escalated_by", "TEXT")
+
     # Patient vitals schema
     _ensure_column(cursor, "patient_vitals", "spo2", "TEXT")
     _ensure_column(cursor, "patient_vitals", "respiratory_rate", "TEXT")
@@ -13360,6 +13368,172 @@ def get_patient_unified_timeline(patient_id, hospital_id=None):
 
     events.sort(key=lambda e: e.get("timestamp") or "", reverse=True)
     return events
+
+
+def get_er_track_board(hospital_id=None):
+    """Return active ER visits with elapsed wait/care timers and triage SLA breach flags."""
+    scoped_hospital_id = hospital_id or resolve_hospital_id()
+    sla_by_category = {"red": 0, "orange": 10, "yellow": 30, "green": 60, "blue": 120}
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT *,
+                   EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - COALESCE(created_at, CURRENT_TIMESTAMP))) / 60.0 AS elapsed_minutes
+            FROM er_visits
+            WHERE hospital_id = ? AND COALESCE(status, 'registered') NOT IN ('discharged', 'transferred', 'deceased')
+            ORDER BY COALESCE(stat_escalated, 0) DESC, created_at ASC
+            """,
+            (scoped_hospital_id,),
+        )
+        rows = []
+        for r in cursor.fetchall():
+            d = dict(r)
+            cat = str(d.get("triage_category") or "green").strip().lower()
+            sla = sla_by_category.get(cat, 60)
+            elapsed = round(float(d.get("elapsed_minutes") or 0), 1)
+            d["elapsed_minutes"] = elapsed
+            d["triage_sla_minutes"] = sla
+            d["sla_breached"] = elapsed > sla
+            rows.append(d)
+        return rows
+
+
+def escalate_er_visit_stat(hospital_id, visit_id, reason=None, actor=None):
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            UPDATE er_visits
+            SET stat_escalated = 1,
+                stat_escalated_at = CURRENT_TIMESTAMP,
+                stat_escalated_by = ?
+            WHERE id = ? AND hospital_id = ?
+            RETURNING *
+            """,
+            (actor or "er_staff", visit_id, hospital_id),
+        )
+        row = cursor.fetchone()
+        if not row:
+            return None
+        conn.commit()
+        return dict(row)
+
+
+def link_bed_allocation_to_visit(hospital_id, bed_id, appointment_id=None, encounter_id=None):
+    if appointment_id is None and encounter_id is None:
+        return False
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            UPDATE bed_allocations
+            SET appointment_id = COALESCE(?, appointment_id),
+                encounter_id = COALESCE(?, encounter_id)
+            WHERE bed_id = ? AND hospital_id = ? AND released_at IS NULL
+            """,
+            (appointment_id, encounter_id, bed_id, hospital_id),
+        )
+        conn.commit()
+        return cursor.rowcount > 0
+
+
+def get_icu_unified_timeline(patient_id, hospital_id=None):
+    """Combine ICU flowsheets, ventilator changes, infusions, RASS scores, labs, and consults on one timeline."""
+    scoped_hospital_id = hospital_id or resolve_hospital_id()
+    timeline = []
+    for row in get_ventilator_settings(patient_id):
+        r = dict(row)
+        timeline.append({"source": "ventilator", "event_type": "Ventilator Setting", "description": f"Mode: {r.get('mode') or 'N/A'}, FiO2: {r.get('fio2') or 'N/A'}", "timestamp": str(r.get("recorded_at") or r.get("created_at") or "")})
+    for row in get_infusions(patient_id):
+        r = dict(row)
+        timeline.append({"source": "infusion", "event_type": "Infusion", "description": f"{r.get('drug_name') or 'Infusion'} ({r.get('rate') or ''})", "timestamp": str(r.get("started_at") or r.get("created_at") or "")})
+    for row in get_rass_scores(patient_id):
+        r = dict(row)
+        timeline.append({"source": "rass", "event_type": "RASS Score", "description": f"Score: {r.get('score')}", "timestamp": str(r.get("recorded_at") or r.get("created_at") or "")})
+    for row in get_icu_lab_results(patient_id):
+        r = dict(row)
+        timeline.append({"source": "icu_lab", "event_type": "ICU Lab", "description": f"{r.get('test_name') or 'Lab'}: {r.get('value') or ''}", "timestamp": str(r.get("recorded_at") or r.get("created_at") or "")})
+    for row in get_icu_consults(patient_id):
+        r = dict(row)
+        timeline.append({"source": "consult", "event_type": "ICU Consult", "description": f"{r.get('specialty') or 'Consult'} ({r.get('status') or 'open'})", "timestamp": str(r.get("created_at") or "")})
+    for row in list_icu_flowsheets(patient_id):
+        r = dict(row)
+        timeline.append({"source": "flowsheet", "event_type": "Daily Flowsheet", "description": f"{r.get('chart_date')} ({r.get('entry_count', 0)} entries)", "timestamp": str(r.get("updated_at") or r.get("chart_date") or "")})
+    for ev in get_patient_unified_timeline(patient_id, hospital_id=scoped_hospital_id):
+        if ev.get("source") == "safety":
+            timeline.append(ev)
+    timeline.sort(key=lambda e: e.get("timestamp") or "", reverse=True)
+    return timeline
+
+
+def evaluate_tpa_coverage(patient_id, items, hospital_id=None, policy_override=None):
+    """Evaluate insurance/TPA coverage at charge time for a list of billable items."""
+    scoped_hospital_id = hospital_id or resolve_hospital_id()
+    policy = policy_override
+    if policy is None:
+        with get_connection() as conn:
+            cursor = conn.cursor()
+            try:
+                cursor.execute(
+                    """
+                    SELECT data FROM insurance_records
+                    WHERE hospital_id = ? AND collection = 'policies'
+                    ORDER BY updated_at DESC LIMIT 50
+                    """,
+                    (scoped_hospital_id,),
+                )
+                for row in cursor.fetchall():
+                    d = json.loads(row["data"]) if isinstance(row["data"], str) else row["data"]
+                    if str(d.get("patientId") or d.get("umr") or "").upper() == str(patient_id).upper() and d.get("status", "Active") in ("Active", "Approved"):
+                        policy = d
+                        break
+            except Exception:
+                policy = None
+
+    total_amount = round(sum(max(0.0, float(i.get("total", i.get("amount", 0)) or 0)) for i in (items or [])), 2)
+    if not policy:
+        return {
+            "covered": False,
+            "insurer_name": None,
+            "policy_no": None,
+            "total_amount": total_amount,
+            "insurance_covered": 0.0,
+            "patient_payable": total_amount,
+            "warnings": ["No active insurance/TPA policy found; full amount is patient-payable."],
+        }
+
+    copay_pct = max(0.0, min(100.0, float(policy.get("copayPercent", 0) or 0)))
+    remaining_limit = float(policy.get("remainingLimit", policy.get("sumInsured", total_amount)) or total_amount)
+    excluded = {str(c).strip().lower() for c in (policy.get("excludedCategories") or [])}
+
+    eligible_total = 0.0
+    non_covered = 0.0
+    warnings = []
+    for item in items or []:
+        amt = max(0.0, float(item.get("total", item.get("amount", 0)) or 0))
+        cat = str(item.get("category") or "").strip().lower()
+        if cat and cat in excluded:
+            non_covered += amt
+            warnings.append(f"Category '{item.get('category')}' is excluded by policy.")
+        else:
+            eligible_total += amt
+
+    gross_covered = round(eligible_total * (1.0 - copay_pct / 100.0), 2)
+    insurance_covered = round(min(gross_covered, max(0.0, remaining_limit)), 2)
+    if gross_covered > remaining_limit:
+        warnings.append(f"Coverage capped at remaining policy limit ({remaining_limit:.2f}).")
+    patient_payable = round(max(0.0, total_amount - insurance_covered), 2)
+
+    return {
+        "covered": insurance_covered > 0,
+        "insurer_name": policy.get("insurerName") or policy.get("tpaName"),
+        "policy_no": policy.get("policyNo"),
+        "total_amount": total_amount,
+        "insurance_covered": insurance_covered,
+        "patient_payable": patient_payable,
+        "warnings": warnings,
+    }
 
 
 def ensure_clinical_tables(conn):

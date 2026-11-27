@@ -306,3 +306,12 @@ def icu_step_down_gate(patient_id):
         return jsonify({"error": "step_down_blocked", "reasons": res.get("reasons", [])}), 409
     log_audit_event("update", "icu_step_down", patient_id, res)
     return jsonify({"status": "cleared", **res})
+
+
+@icu_bp.get("/api/icu/<patient_id>/timeline")
+@require_permissions("patients.read")
+@patient_in_hospital
+def icu_unified_timeline(patient_id):
+    from utils.database import get_icu_unified_timeline
+    events = get_icu_unified_timeline(patient_id, hospital_id=current_hospital_id())
+    return jsonify({"events": events})
