@@ -788,19 +788,8 @@ def admin_wipe_all_data():
     wiped_tables = []
     with get_connection() as conn:
         cur = conn.cursor()
-        # 1. Remove all non-admin users and their sessions
-        cur.execute(
-            """
-            DELETE FROM users
-            WHERE COALESCE(user_type, '') != 'admin'
-              AND LOWER(COALESCE(username, '')) != 'admin'
-              AND COALESCE(role_key, '') != 'ROLE_ADMIN'
-              AND COALESCE(access_role, '') != 'owner'
-            """
-        )
-        cur.execute("DELETE FROM sessions WHERE user_id NOT IN (SELECT id FROM users)")
-
-        # 2. Discover and truncate all operational/patient/module tables
+        # 1. Discover and truncate all operational/patient/module tables first
+        #    (so any foreign keys referencing users are cleared before deleting non-admin users)
         cur.execute(
             "SELECT tablename FROM pg_tables WHERE schemaname = 'public'"
         )
@@ -813,6 +802,18 @@ def admin_wipe_all_data():
             quoted = ", ".join(f'"{t}"' for t in to_truncate)
             cur.execute(f"TRUNCATE TABLE {quoted} RESTART IDENTITY CASCADE")
             wiped_tables = to_truncate
+
+        # 2. Delete sessions of non-admin users first (FK sessions_user_id_fkey), then non-admin users
+        non_admin_where = """
+            COALESCE(user_type, '') != 'admin'
+            AND LOWER(COALESCE(username, '')) != 'admin'
+            AND COALESCE(role_key, '') != 'ROLE_ADMIN'
+            AND COALESCE(access_role, '') != 'owner'
+        """
+        cur.execute(
+            f"DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE {non_admin_where})"
+        )
+        cur.execute(f"DELETE FROM users WHERE {non_admin_where}")
 
         conn.commit()
 
