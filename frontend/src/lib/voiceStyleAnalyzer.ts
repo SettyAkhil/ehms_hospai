@@ -46,14 +46,15 @@ export interface FrameFeatures {
   zcr: number
 }
 
-const MIN_RMS = 0.012
+const MIN_RMS = 0.005
 const MIN_PITCH_HZ = 75
 const MAX_PITCH_HZ = 380
-const MIN_AUTOCORR = 0.35
+const MIN_AUTOCORR = 0.28
 
 /**
  * Estimates fundamental frequency (F0) from a time-domain audio frame using
- * normalized autocorrelation. Returns null for silence or unvoiced frames.
+ * DC-removed normalized autocorrelation with octave-safe first-peak selection.
+ * Returns null for silence or unvoiced frames.
  */
 export function estimatePitchAutocorrelation(
   samples: Float32Array,
@@ -62,9 +63,16 @@ export function estimatePitchAutocorrelation(
   const n = samples.length
   if (n < 256 || sampleRate <= 0) return null
 
+  // Subtract DC offset / room hum bias so low frequencies don't dominate lag selection.
+  let sum = 0
+  for (let i = 0; i < n; i++) sum += samples[i]
+  const mean = sum / n
+
   let energy = 0
+  const centered = new Float32Array(n)
   for (let i = 0; i < n; i++) {
-    const s = samples[i]
+    const s = samples[i] - mean
+    centered[i] = s
     energy += s * s
   }
   const rms = Math.sqrt(energy / n)
@@ -74,8 +82,8 @@ export function estimatePitchAutocorrelation(
   const maxLag = Math.min(n - 2, Math.floor(sampleRate / MIN_PITCH_HZ))
   if (maxLag <= minLag) return null
 
-  let bestLag = -1
-  let bestCorr = 0
+  const corrs = new Float32Array(maxLag + 1)
+  let globalMax = 0
 
   for (let lag = minLag; lag <= maxLag; lag++) {
     let num = 0
@@ -83,23 +91,38 @@ export function estimatePitchAutocorrelation(
     let denomB = 0
     const limit = n - lag
     for (let i = 0; i < limit; i++) {
-      const a = samples[i]
-      const b = samples[i + lag]
+      const a = centered[i]
+      const b = centered[i + lag]
       num += a * b
       denomA += a * a
       denomB += b * b
     }
     const denom = Math.sqrt(denomA * denomB)
-    if (denom <= 1e-8) continue
-    const corr = num / denom
-    if (corr > bestCorr) {
-      bestCorr = corr
-      bestLag = lag
+    const corr = denom > 1e-8 ? num / denom : 0
+    corrs[lag] = corr
+    if (corr > globalMax) globalMax = corr
+  }
+
+  if (globalMax < MIN_AUTOCORR) return null
+
+  // Octave-safe first-peak selection: pick the earliest local peak that reaches
+  // at least 85% of the global maximum so F0 is not misread as F0/2.
+  const threshold = Math.max(MIN_AUTOCORR, globalMax * 0.85)
+  for (let lag = minLag + 1; lag < maxLag; lag++) {
+    if (
+      corrs[lag] >= threshold &&
+      corrs[lag] >= corrs[lag - 1] &&
+      corrs[lag] >= corrs[lag + 1]
+    ) {
+      return sampleRate / lag
     }
   }
 
-  if (bestLag <= 0 || bestCorr < MIN_AUTOCORR) return null
-  return sampleRate / bestLag
+  // Fallback to global peak if plateaued at boundary
+  for (let lag = minLag; lag <= maxLag; lag++) {
+    if (corrs[lag] === globalMax) return sampleRate / lag
+  }
+  return null
 }
 
 /**
@@ -166,7 +189,7 @@ function median(values: number[]): number {
 export function summarizeUtteranceFrames(
   frames: FrameFeatures[],
 ): VoiceStyleFeatures | null {
-  if (frames.length < 2) return null
+  if (frames.length < 1) return null
 
   const pitches = frames.map((f) => f.pitchHz)
   const centroids = frames.map((f) => f.spectralCentroidHz)
@@ -248,7 +271,7 @@ export class VoiceStyleTracker {
   patient: SpeakerVoiceProfile | null = null
 
   enroll(speaker: VoiceSpeaker, features: VoiceStyleFeatures | null | undefined): void {
-    if (!features || features.voicedFrames < 2) return
+    if (!features || features.voicedFrames < 1) return
     if (speaker === "doctor") {
       this.doctor = updateProfile(this.doctor, features)
     } else {
@@ -257,7 +280,7 @@ export class VoiceStyleTracker {
   }
 
   classify(features: VoiceStyleFeatures | null | undefined): VoiceStyleMatch | null {
-    if (!features || features.voicedFrames < 2) return null
+    if (!features || features.voicedFrames < 1) return null
 
     const dDoc = this.doctor ? voiceDistance(features, this.doctor) : null
     const dPat = this.patient ? voiceDistance(features, this.patient) : null

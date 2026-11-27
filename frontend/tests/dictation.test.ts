@@ -53,6 +53,12 @@ function makeSine(freqHz: number, sampleRate = 16000, len = 1024): Float32Array 
 }
 const estDocPitch = estimatePitchAutocorrelation(makeSine(125), 16000)
 const estPatPitch = estimatePitchAutocorrelation(makeSine(220), 16000)
+// Simulate DC offset / room hum bias + quiet speech (amplitude 0.02 + DC 0.15)
+const dcBiased210 = new Float32Array(1024)
+for (let i = 0; i < 1024; i++) {
+  dcBiased210[i] = 0.15 + 0.02 * Math.sin((2 * Math.PI * 210 * i) / 16000)
+}
+const estDcPitch = estimatePitchAutocorrelation(dcBiased210, 16000)
 eq(
   "pitch autocorrelation detects 125 Hz doctor voice",
   String(estDocPitch !== null && Math.abs(estDocPitch - 125) < 4),
@@ -61,6 +67,11 @@ eq(
 eq(
   "pitch autocorrelation detects 220 Hz patient voice",
   String(estPatPitch !== null && Math.abs(estPatPitch - 220) < 6),
+  "true",
+)
+eq(
+  "pitch autocorrelation ignores DC offset on quiet 210 Hz voice",
+  String(estDcPitch !== null && Math.abs(estDcPitch - 210) < 6),
   "true",
 )
 

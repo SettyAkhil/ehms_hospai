@@ -2789,6 +2789,7 @@ function ConsultationConversation({
   const [noteView, setNoteView] = useState<"note" | "soap">("note")
 
   const recognitionRef = useRef<any>(null)
+  const interimRef = useRef("")
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
   const audioChunksRef = useRef<Blob[]>([])
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -2885,7 +2886,7 @@ function ConsultationConversation({
         if (forcedSpeaker) {
           voiceTrackerRef.current.enroll(forcedSpeaker, voiceFeatures)
           setVoiceProfiles(voiceTrackerRef.current.getProfiles())
-        } else if (turn.basis === "cues" && turn.confidence >= 0.72) {
+        } else if (turn.basis === "cues" && turn.confidence >= 0.58) {
           voiceTrackerRef.current.enroll(turn.speaker, voiceFeatures)
           setVoiceProfiles(voiceTrackerRef.current.getProfiles())
         }
@@ -3003,6 +3004,11 @@ function ConsultationConversation({
   const stopWebSpeech = useCallback(() => {
     if (timerRef.current) clearInterval(timerRef.current)
     timerRef.current = null
+    if (interimRef.current.trim()) {
+      const pending = interimRef.current.trim()
+      interimRef.current = ""
+      commitUtterance(pending)
+    }
     try {
       recognitionRef.current?.stop()
     } catch {
@@ -3014,9 +3020,10 @@ function ConsultationConversation({
     setLivePitchHz(null)
     streamRef.current?.getTracks().forEach((track) => track.stop())
     streamRef.current = null
+    interimRef.current = ""
     setInterim("")
     setListening(false)
-  }, [])
+  }, [commitUtterance])
 
   const startWebSpeech = useCallback(async () => {
     setMicError(null)
@@ -3025,7 +3032,7 @@ function ConsultationConversation({
       (window as any).webkitSpeechRecognition
     if (!SpeechRecognitionCtor) {
       setMicError(
-        "This browser has no WebSpeech recognition. Switch engine to Whisper Large V3 AI above.",
+        "This browser has no WebSpeech recognition. Use Type / Paste or switch to Whisper AI.",
       )
       setPasteOpen(true)
       return
@@ -3033,7 +3040,11 @@ function ConsultationConversation({
 
     try {
       streamRef.current = await navigator.mediaDevices.getUserMedia({
-        audio: true,
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
       })
     } catch {
       setMicError(
@@ -3045,22 +3056,60 @@ function ConsultationConversation({
 
     startedAtRef.current = Date.now() - elapsed * 1000
     lastUtteranceAtRef.current = 0
+    interimRef.current = ""
+
+    const pickBestAlternative = (result: any): string => {
+      if (!result || result.length <= 1) return result?.[0]?.transcript || ""
+      let bestText = result[0].transcript || ""
+      let bestScore = -1
+      for (let k = 0; k < result.length; k++) {
+        const alt = result[k]
+        const raw = String(alt?.transcript || "").trim()
+        if (!raw) continue
+        const cleaned = cleanDictation(raw) || raw
+        const conf = typeof alt.confidence === "number" && alt.confidence > 0 ? alt.confidence : 0.7 - k * 0.08
+        const medicalBonus =
+          /\b(bp|spo2|pulse|temp|fever|cough|pain|mg|tablet|tab|syrup|diabetes|sugar|allergy|doctor|patient)\b/i.test(
+            cleaned,
+          )
+            ? 0.15
+            : 0
+        const score = conf + medicalBonus
+        if (score > bestScore) {
+          bestScore = score
+          bestText = raw
+        }
+      }
+      return bestText
+    }
 
     const recognition = new SpeechRecognitionCtor()
     recognition.continuous = true
     recognition.interimResults = true
+    recognition.maxAlternatives = 3
     recognition.lang = language === "auto" ? "en-IN" : language
 
     recognition.onresult = (event: any) => {
       let pending = ""
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const result = event.results[i]
-        if (result.isFinal) commitUtterance(result[0].transcript)
-        else pending += result[0].transcript
+        if (result.isFinal) {
+          interimRef.current = ""
+          commitUtterance(pickBestAlternative(result))
+        } else {
+          pending += result[0].transcript
+        }
       }
+      interimRef.current = pending
       setInterim(pending)
     }
     recognition.onend = () => {
+      if (interimRef.current.trim()) {
+        const pending = interimRef.current.trim()
+        interimRef.current = ""
+        setInterim("")
+        commitUtterance(pending)
+      }
       if (recognitionRef.current === recognition) {
         try {
           recognition.start()
@@ -3070,14 +3119,21 @@ function ConsultationConversation({
       }
     }
     recognition.onerror = (event: any) => {
-      if (
-        event?.error === "not-allowed" ||
-        event?.error === "service-not-allowed"
-      ) {
+      const err = event?.error
+      if (err === "not-allowed" || err === "service-not-allowed") {
         setMicError(
-          "Speech recognition was denied. Paste or type the conversation below instead.",
+          "Speech recognition was denied. Allow microphone access or use Type / Paste.",
         )
         stopWebSpeech()
+      } else if (err === "audio-capture") {
+        setMicError(
+          "No microphone was detected. Check your mic connection and try again.",
+        )
+        stopWebSpeech()
+      } else if (err === "network") {
+        setMicError(
+          "Browser speech service could not reach the network. Check your connection or use Type / Paste.",
+        )
       }
     }
 
