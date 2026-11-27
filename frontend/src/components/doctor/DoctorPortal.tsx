@@ -3157,103 +3157,55 @@ function ConsultationConversation({
 
   return (
     <div className="max-w-[1400px] mx-auto space-y-4">
-      {/* Engine Selection Bar */}
-      <div className="bg-[#F8FAFC] border border-[#E2E8F0] px-4 py-2 flex flex-wrap items-center justify-between gap-3 text-[12px]">
-        <div className="flex items-center gap-2">
-          <span className="font-bold text-[#334155] uppercase tracking-wide text-[10.5px]">STT Engine:</span>
-          <div className="inline-flex border border-[#CBD5E1] p-0.5 bg-white">
-            <button
-              type="button"
-              onClick={() => {
-                if (listening) stop()
-                setSttEngine("whisper")
-              }}
-              className={`px-3 py-1 font-semibold text-[11.5px] transition-colors cursor-pointer ${
-                sttEngine === "whisper"
-                  ? "bg-[#1B4FD8] text-white"
-                  : "text-[#475569] hover:bg-[#F1F5F9]"
-              }`}
-            >
-              Whisper Large V3 AI (99+ Languages)
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (listening) stop()
-                setSttEngine("webspeech")
-              }}
-              className={`px-3 py-1 font-semibold text-[11.5px] transition-colors cursor-pointer ${
-                sttEngine === "webspeech"
-                  ? "bg-[#1B4FD8] text-white"
-                  : "text-[#475569] hover:bg-[#F1F5F9]"
-              }`}
-            >
-              Live Browser WebSpeech
-            </button>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 text-[#64748B] text-[11.5px]">
-          {sttEngine === "whisper" ? (
-            <span className="inline-flex items-center gap-1.5 font-medium text-[#1E40AF]">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-              Neural Multilingual STT (Whisper Large V3) Active
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 font-medium text-[#475569]">
-              Live Browser Recognition
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* Recorder */}
-      <section className="bg-white border border-[#E2E8F0] rounded-none shadow-sm overflow-hidden">
-        <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-4">
+      {/* Unified Consultation Control Card */}
+      <section className="bg-white border border-[#E2E8F0] rounded-lg shadow-sm overflow-hidden">
+        {/* Top Row: Record Button, Status, Timer & Tools */}
+        <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3.5 min-w-0">
             <button
               type="button"
               onClick={toggleRecording}
               disabled={transcribingWhisper}
-              className={`relative w-12 h-12 rounded-full flex items-center justify-center transition-all flex-shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+              className={`relative w-11 h-11 rounded-full flex items-center justify-center transition-all flex-shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                 listening
                   ? "bg-[#DC2626] text-white shadow-lg shadow-red-200"
-                  : "bg-[#1B4FD8] text-white hover:bg-[#1E40AF] shadow-md"
+                  : "bg-[#1B4FD8] text-white hover:bg-[#1E40AF] shadow-sm"
               }`}
               aria-label={listening ? "Stop recording" : "Start recording"}
             >
               {listening && (
                 <span className="absolute inset-0 rounded-full bg-[#DC2626] animate-ping opacity-40" />
               )}
-              <span className="relative text-lg">{listening ? "■" : "●"}</span>
+              <span className="relative text-base">{listening ? "■" : "●"}</span>
             </button>
 
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-[14px] font-bold text-[#0F172A]">
-                  Consultation conversation
+                <h2 className="text-[14.5px] font-bold text-[#0F172A]">
+                  Consultation Recording & Notes
                 </h2>
-                <span className="text-[9.5px] font-bold uppercase tracking-wider bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE] px-1.5 py-0.5 rounded-none">
-                  {sttEngine === "whisper" ? "Whisper Large V3 STT" : "Browser WebSpeech"}
-                </span>
+                {listening && (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] px-2 py-0.5 rounded-full">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#DC2626] animate-pulse" />
+                    Live
+                  </span>
+                )}
               </div>
-              <p className="text-[11.5px] text-[#64748B] mt-0.5">
+              <p className="text-[12px] text-[#64748B] mt-0.5">
                 {transcribingWhisper
-                  ? "Transcribing audio with Whisper Large V3 AI..."
+                  ? "Transcribing audio recording..."
                   : listening
-                    ? sttEngine === "whisper"
-                      ? "Recording audio... Click stop when finished to transcribe with Whisper Large V3."
-                      : "Listening live... speak normally, speakers are separated as you talk."
+                    ? "Listening — Doctor and Patient voices are separated automatically."
                     : turns.length
-                      ? `${turns.length} exchanges captured. Correct any speaker below.`
-                      : "Record what is said in the room or upload an audio clip. Medicines and tests come from step 3."}
+                      ? `${turns.length} exchanges recorded. Review or switch any speaker below.`
+                      : "Press record to start. Doctor and Patient voices are separated automatically."}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap">
             <div
-              className={`font-mono text-[15px] font-bold tabular-nums px-3 py-1.5 rounded-none border ${
+              className={`font-mono text-[14px] font-bold tabular-nums px-2.5 py-1.5 rounded border ${
                 listening
                   ? "bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]"
                   : "bg-[#F8FAFC] border-[#E2E8F0] text-[#475569]"
@@ -3262,13 +3214,46 @@ function ConsultationConversation({
               {mmss}
             </div>
 
+            {whisperAvailable && (
+              <div className="inline-flex border border-[#E2E8F0] rounded p-0.5 bg-[#F8FAFC]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (listening) stop()
+                    setSttEngine("webspeech")
+                  }}
+                  className={`px-2.5 py-1 text-[11px] font-semibold rounded transition-colors cursor-pointer ${
+                    sttEngine === "webspeech"
+                      ? "bg-white text-[#1B4FD8] shadow-2xs"
+                      : "text-[#64748B] hover:text-[#0F172A]"
+                  }`}
+                >
+                  Live Mic
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (listening) stop()
+                    setSttEngine("whisper")
+                  }}
+                  className={`px-2.5 py-1 text-[11px] font-semibold rounded transition-colors cursor-pointer ${
+                    sttEngine === "whisper"
+                      ? "bg-white text-[#1B4FD8] shadow-2xs"
+                      : "text-[#64748B] hover:text-[#0F172A]"
+                  }`}
+                >
+                  Whisper AI
+                </button>
+              </div>
+            )}
+
             {sttEngine === "whisper" ? (
               <select
                 value={whisperLanguage}
                 onChange={(event) => setWhisperLanguage(event.target.value)}
                 disabled={listening || transcribingWhisper}
-                title="Whisper Large V3 language model setting"
-                className="text-[12px] font-semibold border border-[#E2E8F0] rounded-none px-2.5 py-2 bg-white text-[#334155] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed focus:outline-none focus:border-[#1B4FD8]"
+                title="Language"
+                className="text-[12px] font-semibold border border-[#E2E8F0] rounded px-2.5 py-1.5 bg-white text-[#334155] cursor-pointer disabled:opacity-60 focus:outline-none focus:border-[#1B4FD8]"
               >
                 {WHISPER_LANGUAGES.map((lang) => (
                   <option key={lang.code} value={lang.code}>
@@ -3283,8 +3268,8 @@ function ConsultationConversation({
                   setLanguage(event.target.value as typeof language)
                 }
                 disabled={listening}
-                title="Recognition language."
-                className="text-[12px] font-semibold border border-[#E2E8F0] rounded-none px-2.5 py-2 bg-white text-[#334155] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed focus:outline-none focus:border-[#1B4FD8]"
+                title="Recognition language"
+                className="text-[12px] font-semibold border border-[#E2E8F0] rounded px-2.5 py-1.5 bg-white text-[#334155] cursor-pointer disabled:opacity-60 focus:outline-none focus:border-[#1B4FD8]"
               >
                 <option value="auto">Auto (English-India)</option>
                 <option value="en-IN">English</option>
@@ -3305,28 +3290,29 @@ function ConsultationConversation({
 
             <button
               type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={listening || transcribingWhisper}
-              title="Upload an audio recording file (.mp3, .wav, .m4a, .webm)"
-              className="text-[12px] font-semibold border border-[#E2E8F0] rounded-none px-3 py-2 bg-white text-[#334155] hover:bg-[#F8FAFC] cursor-pointer disabled:opacity-50"
-            >
-              Upload Audio
-            </button>
-
-            <button
-              type="button"
               onClick={() => setPasteOpen((open) => !open)}
-              className="text-[12px] font-semibold border border-[#E2E8F0] rounded-none px-3 py-2 bg-white text-[#334155] hover:bg-[#F8FAFC] cursor-pointer"
+              className="text-[12px] font-semibold border border-[#E2E8F0] rounded px-2.5 py-1.5 bg-white text-[#334155] hover:bg-[#F8FAFC] cursor-pointer"
             >
-              Type / paste
+              Type / Paste
             </button>
 
+            {whisperAvailable && (
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={listening || transcribingWhisper}
+                title="Upload an audio recording (.mp3, .wav, .m4a, .webm)"
+                className="text-[12px] font-semibold border border-[#E2E8F0] rounded px-2.5 py-1.5 bg-white text-[#334155] hover:bg-[#F8FAFC] cursor-pointer disabled:opacity-50"
+              >
+                Upload Audio
+              </button>
+            )}
 
             {turns.length > 0 && (
               <button
                 type="button"
                 onClick={clearAll}
-                className="text-[12px] font-semibold border border-[#FECACA] rounded-none px-3 py-2 bg-white text-[#B91C1C] hover:bg-[#FEF2F2] cursor-pointer"
+                className="text-[12px] font-semibold border border-[#FECACA] rounded px-2.5 py-1.5 bg-white text-[#B91C1C] hover:bg-[#FEF2F2] cursor-pointer"
               >
                 Clear
               </button>
@@ -3334,129 +3320,89 @@ function ConsultationConversation({
           </div>
         </div>
 
-        {/* Recognized previous clinical history */}
-        {historySummary &&
-          (historySummary.diagnoses.length > 0 ||
-            historySummary.medications.length > 0 ||
-            historySummary.allergies.length > 0) && (
-            <div className="px-5 py-3 bg-[#F8FAFF] border-t border-[#DBEAFE] space-y-1.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-[#1D4ED8]">
-                  Previous Clinical History Recognized
-                </span>
-                {historySummary.allergies.length > 0 && (
-                  <span className="text-[11px] font-semibold bg-[#FEF2F2] text-[#B91C1C] border border-[#FECACA] px-2 py-0.5">
-                    Allergies: {historySummary.allergies.join(", ")}
-                  </span>
-                )}
-              </div>
-              {historySummary.diagnoses.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-[#334155]">
-                  <span className="font-semibold">Prior Diagnoses:</span>
-                  {historySummary.diagnoses.slice(0, 5).map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => onApplyDiagnosis?.(d)}
-                      title="Click to carry forward as working diagnosis"
-                      className="px-2 py-0.5 bg-white border border-[#BFDBFE] text-[#1E40AF] hover:bg-[#EFF6FF] font-semibold cursor-pointer"
-                    >
-                      + {d}
-                    </button>
-                  ))}
-                </div>
-              )}
-              {historySummary.medications.length > 0 && (
-                <div className="text-[11.5px] text-[#475569]">
-                  <span className="font-semibold text-[#334155]">Past Medications:</span>{" "}
-                  {historySummary.medications.slice(0, 6).join(", ")}
-                </div>
-              )}
+        {/* Second Row: Speaker Mode & Voice Recognition Status */}
+        <div className="px-5 py-2.5 bg-[#F8FAFC] border-t border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
+              Speaker
+            </span>
+            <div className="flex bg-white border border-[#E2E8F0] rounded p-0.5">
+              {[
+                {
+                  key: "auto" as const,
+                  label: "Auto (Voice + Context)",
+                  hint: "Automatically separates Doctor and Patient by voice style and what is said",
+                },
+                {
+                  key: "doctor" as const,
+                  label: "Doctor",
+                  hint: "Attribute everything spoken to Doctor",
+                },
+                {
+                  key: "patient" as const,
+                  label: "Patient",
+                  hint: "Attribute everything spoken to Patient",
+                },
+              ].map((option) => (
+                <button
+                  key={option.key}
+                  type="button"
+                  onClick={() => {
+                    setSpeakerMode(option.key)
+                    if (option.key === "doctor") setSpeakerViewFilter("doctor")
+                    else if (option.key === "patient") setSpeakerViewFilter("patient")
+                    else setSpeakerViewFilter("all")
+                  }}
+                  title={option.hint}
+                  className={`px-3 py-1 text-[11.5px] font-semibold rounded transition-colors cursor-pointer ${
+                    speakerMode === option.key
+                      ? option.key === "patient"
+                        ? "bg-[#16A34A] text-white"
+                        : "bg-[#1B4FD8] text-white"
+                      : "text-[#64748B] hover:text-[#334155]"
+                  }`}
+                >
+                  {option.label}
+                </button>
+              ))}
             </div>
-          )}
-
-        {/* Who is speaking */}
-        <div className="px-5 py-3 bg-[#FAFBFC] border-t border-[#F1F5F9] flex flex-wrap items-center gap-3">
-          <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#94A3B8]">
-            Who is speaking
-          </span>
-          <div className="flex bg-white border border-[#E2E8F0] rounded-none p-0.5">
-            {[
-              {
-                key: "auto" as const,
-                label: "Auto-detect",
-                hint: "Separate the two voices from how each sentence is phrased and where the pauses fall",
-              },
-              {
-                key: "doctor" as const,
-                label: "Doctor",
-                hint: "Everything captured is mine until I switch back",
-              },
-              {
-                key: "patient" as const,
-                label: "Patient",
-                hint: "Everything captured is the patient's until I switch back",
-              },
-            ].map((option) => (
-              <button
-                key={option.key}
-                type="button"
-                onClick={() => {
-                  setSpeakerMode(option.key)
-                  if (option.key === "doctor") setSpeakerViewFilter("doctor")
-                  else if (option.key === "patient") setSpeakerViewFilter("patient")
-                  else setSpeakerViewFilter("all")
-                }}
-                title={option.hint}
-                className={`px-3 py-1.5 text-[12px] font-semibold rounded-none transition-colors cursor-pointer ${
-                  speakerMode === option.key
-                    ? option.key === "patient"
-                      ? "bg-[#16A34A] text-white"
-                      : "bg-[#1B4FD8] text-white"
-                    : "text-[#64748B] hover:text-[#334155]"
-                }`}
-              >
-                {option.label}
-              </button>
-            ))}
           </div>
-          <p className="text-[11.5px] text-[#64748B] flex-1 min-w-[220px]">
-            {speakerMode === "auto"
-              ? "Auto-detect combines voice style (pitch & timbre) with clinical cues to separate Doctor and Patient."
-              : `Holding ${SPEAKER_STYLE[speakerMode].label} — every utterance is attributed to ${
-                  speakerMode === "doctor" ? "you" : "the patient"
-                } and trains that voice profile.`}
-          </p>
-          <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+
+          <div className="flex flex-wrap items-center gap-2 text-[11px]">
             <span
-              className={`px-2 py-0.5 border font-semibold ${
+              className={`px-2 py-0.5 rounded border font-semibold ${
                 voiceProfiles.doctor
                   ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8]"
                   : "bg-white border-[#E2E8F0] text-[#64748B]"
               }`}
-              title="Acoustic voice profile learned for the Doctor"
+              title={
+                voiceProfiles.doctor
+                  ? `Doctor voice learned (~${voiceProfiles.doctor.pitchHz} Hz from ${voiceProfiles.doctor.sampleCount} samples)`
+                  : "Doctor voice profile is learned automatically as you speak"
+              }
             >
-              Doctor voice:{" "}
-              {voiceProfiles.doctor
-                ? `~${voiceProfiles.doctor.pitchHz} Hz (${voiceProfiles.doctor.sampleCount})`
-                : "auto-learning"}
+              Doctor Voice: {voiceProfiles.doctor ? "Ready ✓" : "Learning"}
             </span>
             <span
-              className={`px-2 py-0.5 border font-semibold ${
+              className={`px-2 py-0.5 rounded border font-semibold ${
                 voiceProfiles.patient
                   ? "bg-[#F0FDF4] border-[#BBF7D0] text-[#15803D]"
                   : "bg-white border-[#E2E8F0] text-[#64748B]"
               }`}
-              title="Acoustic voice profile learned for the Patient"
+              title={
+                voiceProfiles.patient
+                  ? `Patient voice learned (~${voiceProfiles.patient.pitchHz} Hz from ${voiceProfiles.patient.sampleCount} samples)`
+                  : "Patient voice profile is learned automatically as they speak"
+              }
             >
-              Patient voice:{" "}
-              {voiceProfiles.patient
-                ? `~${voiceProfiles.patient.pitchHz} Hz (${voiceProfiles.patient.sampleCount})`
-                : "auto-learning"}
+              Patient Voice: {voiceProfiles.patient ? "Ready ✓" : "Learning"}
             </span>
             {listening && livePitchHz && (
-              <span className="px-2 py-0.5 border border-[#C7D2FE] bg-[#EEF2FF] text-[#4338CA] font-mono font-semibold">
-                Live: {livePitchHz} Hz
+              <span
+                className="px-2 py-0.5 rounded border border-[#C7D2FE] bg-[#EEF2FF] text-[#4338CA] font-semibold"
+                title={`Live detected pitch: ${livePitchHz} Hz`}
+              >
+                Voice Active
               </span>
             )}
             {(voiceProfiles.doctor || voiceProfiles.patient) && (
@@ -3466,19 +3412,58 @@ function ConsultationConversation({
                   voiceTrackerRef.current.reset()
                   setVoiceProfiles({ doctor: null, patient: null })
                 }}
-                className="px-2 py-0.5 border border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#0F172A] cursor-pointer"
+                className="text-[11px] font-semibold text-[#64748B] hover:text-[#0F172A] underline cursor-pointer"
                 title="Reset learned Doctor & Patient voice profiles"
               >
-                Reset voices
+                Reset
               </button>
             )}
+            {!speechSupported && (
+              <span className="font-semibold text-[#B45309] bg-[#FFFBEB] border border-[#FDE68A] px-2 py-0.5 rounded">
+                Browser speech unavailable
+              </span>
+            )}
           </div>
-          {!speechSupported && (
-            <span className="text-[11px] font-semibold text-[#B45309] bg-[#FFFBEB] border border-[#FDE68A] px-2 py-1 rounded">
-              No speech recognition in this browser
-            </span>
-          )}
         </div>
+
+        {/* Compact Patient History Snapshot (if prior records exist) */}
+        {historySummary &&
+          (historySummary.diagnoses.length > 0 ||
+            historySummary.medications.length > 0 ||
+            historySummary.allergies.length > 0) && (
+            <div className="px-5 py-2.5 bg-[#EFF6FF]/60 border-t border-[#DBEAFE] flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11.5px]">
+              <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#1D4ED8]">
+                Past History
+              </span>
+              {historySummary.allergies.length > 0 && (
+                <span className="font-semibold bg-[#FEF2F2] text-[#B91C1C] border border-[#FECACA] px-2 py-0.5 rounded">
+                  Allergies: {historySummary.allergies.join(", ")}
+                </span>
+              )}
+              {historySummary.diagnoses.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 text-[#334155]">
+                  <span className="font-semibold">Prior Dx:</span>
+                  {historySummary.diagnoses.slice(0, 4).map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => onApplyDiagnosis?.(d)}
+                      title="Click to carry forward as working diagnosis"
+                      className="px-2 py-0.5 rounded bg-white border border-[#BFDBFE] text-[#1E40AF] hover:bg-[#EFF6FF] font-semibold cursor-pointer"
+                    >
+                      + {d}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {historySummary.medications.length > 0 && (
+                <span className="text-[#475569]">
+                  <span className="font-semibold text-[#334155]">Past Meds:</span>{" "}
+                  {historySummary.medications.slice(0, 4).join(", ")}
+                </span>
+              )}
+            </div>
+          )}
 
         {micError && (
           <div className="px-5 py-2.5 bg-[#FFFBEB] border-t border-[#FDE68A] text-[12px] text-[#92400E]">
@@ -3487,21 +3472,20 @@ function ConsultationConversation({
         )}
 
         {pasteOpen && (
-          <div className="px-5 py-4 border-t border-[#F1F5F9] bg-white space-y-2">
+          <div className="px-5 py-4 border-t border-[#E2E8F0] bg-white space-y-2">
             <label className="text-[11.5px] font-semibold text-[#334155]">
-              One line per utterance. Prefix with{" "}
+              Type or paste conversation (prefix with{" "}
               <span className="font-mono">Doctor:</span> or{" "}
-              <span className="font-mono">Patient:</span> to set the speaker;
-              anything unlabelled is separated the same way a recording is.
+              <span className="font-mono">Patient:</span> if needed).
             </label>
             <DictationTextarea
               value={pasteText}
               onChange={(event) => setPasteText(event.target.value)}
-              rows={5}
+              rows={4}
               placeholder={
                 "Since when has this been going on?\nI have had fever since 3 days, doctor.\nAny cough or throat pain?\nMy throat pain is there from yesterday."
               }
-              className="w-full border border-[#E2E8F0] rounded-none p-3 text-[12.5px] leading-relaxed focus:outline-none focus:border-[#1B4FD8] text-[#0F172A]"
+              className="w-full border border-[#E2E8F0] rounded p-3 text-[12.5px] leading-relaxed focus:outline-none focus:border-[#1B4FD8] text-[#0F172A]"
             />
             <div className="flex gap-2">
               <Btn
@@ -3510,7 +3494,7 @@ function ConsultationConversation({
                 onClick={importPasted}
                 disabled={!pasteText.trim()}
               >
-                Add to the conversation
+                Add to Conversation
               </Btn>
               <Btn
                 variant="outline"
@@ -3525,16 +3509,16 @@ function ConsultationConversation({
       </section>
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
-        {/* Transcript */}
-        <section className="xl:col-span-7 bg-white border border-[#E2E8F0] rounded-none shadow-sm flex flex-col min-h-[420px]">
+        {/* Conversation Transcript */}
+        <section className="xl:col-span-7 bg-white border border-[#E2E8F0] rounded-lg shadow-sm flex flex-col min-h-[420px] overflow-hidden">
           <header className="px-4 py-3 border-b border-[#F1F5F9] flex items-center justify-between gap-3 flex-wrap">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h3 className="text-[13px] font-bold text-[#0F172A]">
-                Separated transcript
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h3 className="text-[13.5px] font-bold text-[#0F172A]">
+                Conversation
               </h3>
-              
+
               {/* Filter view tabs */}
-              <div className="flex bg-[#F1F5F9] border border-[#E2E8F0] rounded-none p-0.5">
+              <div className="flex bg-[#F1F5F9] border border-[#E2E8F0] rounded p-0.5">
                 <button
                   type="button"
                   onClick={() => setSpeakerViewFilter("all")}
@@ -3736,11 +3720,11 @@ function ConsultationConversation({
           </div>
         </section>
 
-        {/* Clinical note */}
-        <section className="xl:col-span-5 bg-white border border-[#E2E8F0] rounded-none shadow-sm sticky top-4">
+        {/* Clinical Note */}
+        <section className="xl:col-span-5 bg-white border border-[#E2E8F0] rounded-lg shadow-sm sticky top-4 overflow-hidden">
           <header className="px-4 py-3 border-b border-[#F1F5F9] flex items-center justify-between gap-2">
-            <h3 className="text-[13px] font-bold text-[#0F172A]">
-              Doctor's note
+            <h3 className="text-[13.5px] font-bold text-[#0F172A]">
+              Clinical Note
             </h3>
             <div className="flex items-center gap-2">
               {summary && (
@@ -3753,9 +3737,9 @@ function ConsultationConversation({
                   Copy
                 </button>
               )}
-              <div className="flex bg-[#F1F5F9] rounded-none p-0.5">
+              <div className="flex bg-[#F1F5F9] rounded p-0.5">
                 {[
-                  { key: "note" as const, label: "Note" },
+                  { key: "note" as const, label: "Summary" },
                   { key: "soap" as const, label: "SOAP" },
                 ].map((option) => (
                   <button
