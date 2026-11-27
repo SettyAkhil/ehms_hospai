@@ -3503,6 +3503,19 @@ function ConsultationConversation({
           </div>
         </div>
 
+        {/* Prominent live speech feedback bar while recording */}
+        {listening && (
+          <div className="px-5 py-2.5 bg-[#EEF2FF] border-t border-[#C7D2FE] flex items-center gap-2.5 text-[12.5px]">
+            <span className="w-2 h-2 rounded-full bg-[#DC2626] animate-ping flex-shrink-0" />
+            <span className="font-bold text-[#3730A3] flex-shrink-0">
+              {interim ? "Hearing:" : "Listening…"}
+            </span>
+            <span className="text-[#1E1B4B] italic truncate">
+              {interim || "Speak clearly into the microphone — words will appear here live."}
+            </span>
+          </div>
+        )}
+
         {/* Compact Patient History Snapshot (if prior records exist) */}
         {historySummary &&
           (historySummary.diagnoses.length > 0 ||
@@ -4150,6 +4163,80 @@ function PrescriptionSheetStep({
   const [videoOpen, setVideoOpen] = useState(hasVideo)
   const [dragging, setDragging] = useState(false)
 
+  // Quick-add structured medicine builder state
+  const [rxMedName, setRxMedName] = useState("")
+  const [rxMedDose, setRxMedDose] = useState("")
+  const [rxMedFreq, setRxMedFreq] = useState("BD")
+  const [rxMedDays, setRxMedDays] = useState("5 days")
+  const [rxMedTiming, setRxMedTiming] = useState("after food")
+
+  // AI Guideline Rx suggestions state (/api/ai/suggest-medications)
+  const [aiRxLoading, setAiRxLoading] = useState(false)
+  const [aiRxError, setAiRxError] = useState<string | null>(null)
+  const [aiRxResult, setAiRxResult] = useState<{
+    provisional_diagnosis?: string[]
+    safety_guards?: string[]
+    medication_suggestions?: Array<{
+      clinical_role?: string
+      generic_name: string
+      strength_and_form?: string
+      dosage_frequency?: string
+      duration?: string
+      rationale?: string
+      safety_status?: string
+    }>
+  } | null>(null)
+
+  const handleQuickAddMedicine = () => {
+    const name = rxMedName.trim()
+    if (!name) return
+    const line = [name, rxMedDose.trim(), rxMedFreq, rxMedDays.trim(), rxMedTiming]
+      .filter(Boolean)
+      .join(" ")
+    onSheetText(sheetText ? `${sheetText}\n${line}` : line)
+    setRxMedName("")
+    setRxMedDose("")
+  }
+
+  const fetchAiRxSuggestions = async () => {
+    const symptomParts = [
+      diagnosis.trim(),
+      voiceSummary?.chiefComplaint || "",
+      ...(voiceSummary?.symptoms || []).map((s) => s.term),
+    ].filter(Boolean)
+    const queryText = symptomParts.join(", ")
+    if (!queryText) {
+      toast.error("Enter a Working Diagnosis or record consultation symptoms first.")
+      return
+    }
+    setAiRxLoading(true)
+    setAiRxError(null)
+    try {
+      const res = await apiFetch<NonNullable<typeof aiRxResult>>(
+        "/api/ai/suggest-medications",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            current_symptoms: queryText,
+            past_diagnoses: diagnosis.trim() ? [diagnosis.trim()] : [],
+          }),
+        },
+      )
+      setAiRxResult(res)
+      if (
+        !diagnosis.trim() &&
+        res?.provisional_diagnosis &&
+        res.provisional_diagnosis.length > 0
+      ) {
+        onDiagnosis(res.provisional_diagnosis[0])
+      }
+    } catch (err: any) {
+      setAiRxError(err?.message || "Could not fetch AI Rx suggestions right now.")
+    } finally {
+      setAiRxLoading(false)
+    }
+  }
+
   const modes: { key: SheetMode ;label: string ;hint: string ;glyph: string }[] = [
     {
       key: "type",
@@ -4192,15 +4279,27 @@ function PrescriptionSheetStep({
   return (
     <div className="max-w-[1400px] mx-auto space-y-4">
       {/* Context carried forward from the conversation */}
-      {voiceSummary?.chiefComplaint && (
-        <div className="bg-[#F8FAFF] border border-[#DBEAFE] rounded-none px-4 py-3 flex flex-wrap items-center gap-x-3 gap-y-1">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-[#1D4ED8]">
-            From the consultation
+      {(voiceSummary?.chiefComplaint ||
+        (voiceSummary?.symptoms && voiceSummary.symptoms.length > 0)) && (
+        <div className="bg-[#F8FAFF] border border-[#DBEAFE] rounded-lg px-4 py-3 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#1D4ED8]">
+            Consultation Context
           </span>
-          <span className="text-[12.5px] text-[#0F172A] font-semibold">
-            {voiceSummary.chiefComplaint}
-          </span>
-          {voiceSummary.assessment && (
+          {voiceSummary?.chiefComplaint && (
+            <span className="text-[12.5px] text-[#0F172A] font-semibold">
+              {voiceSummary.chiefComplaint}
+            </span>
+          )}
+          {voiceSummary?.symptoms?.slice(0, 5).map((sym) => (
+            <span
+              key={sym.term}
+              className="text-[11px] font-semibold bg-white text-[#15803D] border border-[#BBF7D0] px-2 py-0.5 rounded-full"
+            >
+              {sym.term}
+              {sym.onset ? ` · ${sym.onset}` : ""}
+            </span>
+          ))}
+          {voiceSummary?.assessment && (
             <span className="text-[12px] text-[#475569]">
               · {voiceSummary.assessment}
             </span>
@@ -4210,7 +4309,7 @@ function PrescriptionSheetStep({
             onClick={onBackToVoice}
             className="ml-auto text-[11.5px] font-semibold text-[#1B4FD8] hover:underline cursor-pointer"
           >
-            Open the note
+            Open consultation note
           </button>
         </div>
       )}
@@ -4238,11 +4337,11 @@ function PrescriptionSheetStep({
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
         {/* The sheet */}
-        <section className="xl:col-span-7 bg-white border border-[#E2E8F0] rounded-none shadow-sm overflow-hidden">
+        <section className="xl:col-span-7 bg-white border border-[#E2E8F0] rounded-lg shadow-sm overflow-hidden">
           <header className="px-4 py-3 border-b border-[#F1F5F9] flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-[14px] font-bold text-[#0F172A]">
-                Prescription sheet
+              <h2 className="text-[14.5px] font-bold text-[#0F172A]">
+                Prescription Sheet
               </h2>
               <p className="text-[11.5px] text-[#64748B] mt-0.5">
                 {notification.patientName} · {notification.age}y{" "}
@@ -4251,18 +4350,123 @@ function PrescriptionSheetStep({
                 {doctor.name}
               </p>
             </div>
+            <button
+              type="button"
+              onClick={fetchAiRxSuggestions}
+              disabled={aiRxLoading}
+              className="px-3 py-1.5 rounded bg-[#1B4FD8] hover:bg-[#1E40AF] text-white text-[11.5px] font-semibold transition-colors cursor-pointer disabled:opacity-60"
+              title="Suggest medicines based on Diagnosis, Consultation Symptoms, and National Clinical Guidelines"
+            >
+              {aiRxLoading ? "Thinking…" : "AI Suggest Rx"}
+            </button>
           </header>
 
-          <div className="px-4 pt-3">
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-[#475569] mb-1">
-              Working Diagnosis (drives SmartRx &amp; National Guideline checks)
-            </label>
-            <DictationInput
-              value={diagnosis}
-              onChange={(e) => onDiagnosis(e.target.value)}
-              placeholder="e.g. Dengue Fever, Hypertension (HTN), Type 2 Diabetes (T2DM)..."
-              className="w-full h-9 bg-white border border-[#CBD5E1] rounded-none px-3 text-[12.5px] font-semibold text-[#0F172A] focus:outline-none focus:border-[#1B4FD8]"
-            />
+          <div className="px-4 pt-3 space-y-2.5">
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-[#475569] mb-1">
+                Working Diagnosis (drives SmartRx &amp; National Guideline checks)
+              </label>
+              <DictationInput
+                value={diagnosis}
+                onChange={(e) => onDiagnosis(e.target.value)}
+                placeholder="e.g. Dengue Fever, Acute Pharyngitis, Hypertension (HTN), Type 2 Diabetes (T2DM)..."
+                className="w-full h-9 bg-white border border-[#CBD5E1] rounded px-3 text-[12.5px] font-semibold text-[#0F172A] focus:outline-none focus:border-[#1B4FD8]"
+              />
+            </div>
+
+            {aiRxError && (
+              <div className="text-[11.5px] text-[#92400E] bg-[#FFFBEB] border border-[#FDE68A] rounded px-3 py-2">
+                {aiRxError}
+              </div>
+            )}
+
+            {aiRxResult && (
+              <div className="bg-[#F8FAFF] border border-[#BFDBFE] rounded-lg p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#1D4ED8]">
+                    AI Guideline Rx Suggestions
+                    {aiRxResult.provisional_diagnosis?.length
+                      ? ` · ${aiRxResult.provisional_diagnosis.join(", ")}`
+                      : ""}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setAiRxResult(null)}
+                    className="text-[11px] text-[#64748B] hover:text-[#0F172A] cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+
+                {aiRxResult.safety_guards && aiRxResult.safety_guards.length > 0 && (
+                  <div className="text-[11px] text-[#92400E] bg-[#FFFBEB] border border-[#FDE68A] rounded px-2.5 py-1.5 space-y-0.5">
+                    {aiRxResult.safety_guards.map((g, idx) => (
+                      <div key={idx}>{g}</div>
+                    ))}
+                  </div>
+                )}
+
+                {aiRxResult.medication_suggestions &&
+                aiRxResult.medication_suggestions.length > 0 ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {aiRxResult.medication_suggestions.map((med, idx) => {
+                      const rxLine = [
+                        med.generic_name,
+                        med.strength_and_form,
+                        med.dosage_frequency,
+                        med.duration,
+                      ]
+                        .filter(Boolean)
+                        .join(" ")
+                      return (
+                        <div
+                          key={idx}
+                          className="bg-white border border-[#DBEAFE] rounded p-2.5 flex flex-col justify-between gap-1.5"
+                        >
+                          <div>
+                            <div className="flex items-start justify-between gap-2">
+                              <span className="text-[12px] font-bold text-[#0F172A]">
+                                {med.generic_name}
+                              </span>
+                              {med.clinical_role && (
+                                <span className="text-[9.5px] font-semibold uppercase bg-[#EFF6FF] text-[#1D4ED8] px-1.5 py-0.5 rounded">
+                                  {med.clinical_role}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] font-semibold text-[#15803D] mt-0.5">
+                              {[med.strength_and_form, med.dosage_frequency, med.duration]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </div>
+                            {med.rationale && (
+                              <p className="text-[10.5px] text-[#64748B] mt-1 line-clamp-2">
+                                {med.rationale}
+                              </p>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSheetMode("type")
+                              append(rxLine)
+                              toast.success(`Added ${med.generic_name} to sheet`)
+                            }}
+                            className="w-full text-center text-[11px] font-semibold text-[#1B4FD8] bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] rounded py-1 cursor-pointer transition-colors"
+                          >
+                            + Add to Prescription
+                          </button>
+                        </div>
+                      )
+                    })}
+                  </div>
+                ) : (
+                  <p className="text-[11.5px] text-[#64748B]">
+                    No protocol-matched medicines returned for this phrasing — use Quick Add or Order Sets below.
+                  </p>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Three equal ways to produce the sheet. Cards rather than a toggle:
@@ -4318,50 +4522,127 @@ function PrescriptionSheetStep({
           <div className="p-4 space-y-3">
             {sheetMode === "type" && (
               <>
+                {/* Structured Quick-Add Medicine Row */}
+                <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded p-2.5 space-y-2">
+                  <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#475569]">
+                    Quick-Add Medicine
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-1.5">
+                    <input
+                      type="text"
+                      value={rxMedName}
+                      onChange={(e) => setRxMedName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault()
+                          handleQuickAddMedicine()
+                        }
+                      }}
+                      placeholder="Medicine (e.g. Paracetamol)"
+                      className="sm:col-span-4 h-8 bg-white border border-[#CBD5E1] rounded px-2.5 text-[12px] text-[#0F172A] focus:outline-none focus:border-[#1B4FD8]"
+                    />
+                    <input
+                      type="text"
+                      value={rxMedDose}
+                      onChange={(e) => setRxMedDose(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault()
+                          handleQuickAddMedicine()
+                        }
+                      }}
+                      placeholder="Dose (500mg)"
+                      className="sm:col-span-2 h-8 bg-white border border-[#CBD5E1] rounded px-2 text-[12px] text-[#0F172A] focus:outline-none focus:border-[#1B4FD8]"
+                    />
+                    <select
+                      value={rxMedFreq}
+                      onChange={(e) => setRxMedFreq(e.target.value)}
+                      className="sm:col-span-2 h-8 bg-white border border-[#CBD5E1] rounded px-1.5 text-[12px] font-semibold text-[#334155]"
+                    >
+                      <option value="OD">OD (1x/day)</option>
+                      <option value="BD">BD (2x/day)</option>
+                      <option value="TDS">TDS (3x/day)</option>
+                      <option value="QID">QID (4x/day)</option>
+                      <option value="HS">HS (Night)</option>
+                      <option value="SOS">SOS (PRN)</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={rxMedDays}
+                      onChange={(e) => setRxMedDays(e.target.value)}
+                      placeholder="5 days"
+                      className="sm:col-span-2 h-8 bg-white border border-[#CBD5E1] rounded px-2 text-[12px] text-[#0F172A] focus:outline-none focus:border-[#1B4FD8]"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleQuickAddMedicine}
+                      disabled={!rxMedName.trim()}
+                      className="sm:col-span-2 h-8 bg-[#15803D] hover:bg-[#166534] text-white text-[11.5px] font-bold rounded cursor-pointer disabled:opacity-40 transition-colors"
+                    >
+                      + Add Rx
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <span className="text-[10px] font-semibold text-[#64748B]">Timing:</span>
+                    {["after food", "before food", "empty stomach", "at bedtime"].map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => setRxMedTiming(t)}
+                        className={`px-2 py-0.5 text-[10.5px] rounded border cursor-pointer ${
+                          rxMedTiming === t
+                            ? "bg-[#1B4FD8] text-white border-[#1B4FD8] font-semibold"
+                            : "bg-white text-[#475569] border-[#E2E8F0] hover:border-[#CBD5E1]"
+                        }`}
+                      >
+                        {t}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Always-visible 1-click Clinical Order Sets */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8] mr-1">
+                    Order sets:
+                  </span>
+                  {CLINICAL_ORDER_SETS.map((set) => (
+                    <button
+                      key={set.id}
+                      type="button"
+                      onClick={() =>
+                        onSheetText(
+                          sheetText ? `${sheetText}\n\n${set.text}` : set.text,
+                        )
+                      }
+                      className="text-[11px] font-semibold bg-white border border-[#E2E8F0] hover:border-[#1B4FD8] hover:text-[#1B4FD8] text-[#475569] px-2.5 py-1 rounded-full transition-colors cursor-pointer"
+                    >
+                      {set.icon} {set.title}
+                    </button>
+                  ))}
+                </div>
+
                 <DictationTextarea
                   value={sheetText}
                   onChange={(event) => onSheetText(event.target.value)}
-                  rows={14}
+                  rows={12}
                   spellCheck={false}
                   placeholder={
                     "Diagnosis: Acute pharyngitis\n\nRx:\nAzithromycin 500mg OD 3 days after food\nParacetamol 650mg TDS 5 days\n\nInvestigations:\nComplete Blood Count (CBC)\n\nAdvice: warm saline gargles, review in 5 days"
                   }
-                  className="w-full border border-[#E2E8F0] rounded-none p-4 text-[13px] font-mono leading-relaxed focus:outline-none focus:border-[#1B4FD8] focus:ring-2 focus:ring-[#1B4FD8]/10 text-[#0F172A] bg-[#FCFCFD]"
+                  className="w-full border border-[#E2E8F0] rounded p-3.5 text-[13px] font-mono leading-relaxed focus:outline-none focus:border-[#1B4FD8] focus:ring-2 focus:ring-[#1B4FD8]/10 text-[#0F172A] bg-[#FCFCFD]"
                 />
 
                 <details className="group">
                   <summary className="text-[11.5px] font-semibold text-[#1B4FD8] cursor-pointer list-none select-none">
                     <span className="group-open:hidden">
-                      + Order sets and quick lines
+                      + Common medicine &amp; lab chips
                     </span>
                     <span className="hidden group-open:inline">
-                      − Hide order sets
+                      − Hide quick chips
                     </span>
                   </summary>
                   <div className="mt-2.5 space-y-3">
-                    <div>
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8] mb-1.5">
-                        Order sets
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {CLINICAL_ORDER_SETS.map((set) => (
-                          <button
-                            key={set.id}
-                            type="button"
-                            onClick={() =>
-                              onSheetText(
-                                sheetText
-                                  ? `${sheetText}\n\n${set.text}`
-                                  : set.text,
-                              )
-                            }
-                            className="text-[11.5px] font-semibold bg-white border border-[#E2E8F0] hover:border-[#1B4FD8] hover:text-[#1B4FD8] text-[#475569] px-2.5 py-1 rounded-full transition-colors cursor-pointer"
-                          >
-                            {set.icon} {set.title}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
                     <div>
                       <div className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8] mb-1.5">
                         Medicines
@@ -4587,7 +4868,7 @@ function PrescriptionSheetStep({
 
         {/* Live SmartRx & National Guidelines + What was read off the sheet */}
         <section className="xl:col-span-5 space-y-4 sticky top-4">
-          <div className="bg-white border border-[#BFDBFE] rounded-none shadow-sm overflow-hidden">
+          <div className="bg-white border border-[#BFDBFE] rounded-lg shadow-sm overflow-hidden">
             <header className="px-4 py-2.5 bg-[#EFF6FF] border-b border-[#BFDBFE] flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <h3 className="text-[13px] font-bold text-[#1E3A8A]">
@@ -4606,7 +4887,7 @@ function PrescriptionSheetStep({
             <div className="p-3 space-y-3">{safetyPanel}</div>
           </div>
 
-          <div className="bg-white border border-[#E2E8F0] rounded-none shadow-sm overflow-hidden">
+          <div className="bg-white border border-[#E2E8F0] rounded-lg shadow-sm overflow-hidden">
             <header className="px-4 py-3 border-b border-[#F1F5F9] flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <h3 className="text-[13px] font-bold text-[#0F172A]">
