@@ -4236,7 +4236,11 @@ export default function Administration({
                         return
                       }
 
-                      // Keep ONLY admin user(s) in localStorage user cache if present
+                      // Snapshot ONLY admin auth/role keys, wipe entire localStorage & OP store, then restore admin-only keys
+                      const savedAuth = window.localStorage.getItem("ehms_auth_token")
+                      const savedActiveUser = window.localStorage.getItem("ehms_active_user")
+                      const savedRoles = window.localStorage.getItem("hospai_roles_v1")
+                      let adminsOnlyJson: string | null = null
                       try {
                         const rawUsers = window.localStorage.getItem("hospai_users_v1")
                         if (rawUsers) {
@@ -4249,26 +4253,20 @@ export default function Administration({
                                 u?.roleKey === "ROLE_ADMIN" ||
                                 String(u?.username || "").toLowerCase() === "admin",
                             )
-                            window.localStorage.setItem(
-                              "hospai_users_v1",
-                              JSON.stringify(adminsOnly),
-                            )
+                            adminsOnlyJson = JSON.stringify(adminsOnly)
                           }
                         }
                       } catch {
-                        window.localStorage.removeItem("hospai_users_v1")
+                        adminsOnlyJson = null
                       }
 
-                      const preserve = new Set([
-                        "ehms_auth_token",
-                        "ehms_active_user",
-                        "hospai_roles_v1",
-                        "hospai_users_v1",
-                      ])
-                      Object.keys(window.localStorage).forEach((k) => {
-                        if (!preserve.has(k)) window.localStorage.removeItem(k)
-                      })
+                      db.resetDatabase()
+                      window.localStorage.clear()
                       window.sessionStorage.clear()
+                      if (savedAuth !== null) window.localStorage.setItem("ehms_auth_token", savedAuth)
+                      if (savedActiveUser !== null) window.localStorage.setItem("ehms_active_user", savedActiveUser)
+                      if (savedRoles !== null) window.localStorage.setItem("hospai_roles_v1", savedRoles)
+                      if (adminsOnlyJson !== null) window.localStorage.setItem("hospai_users_v1", adminsOnlyJson)
                       window.localStorage.setItem("hospai_wiped_clean_slate", "1")
                       toast.success("Entire HMS wiped cleanly — only Admin login remains.")
                       window.location.reload()

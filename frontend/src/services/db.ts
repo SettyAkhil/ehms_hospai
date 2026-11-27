@@ -1884,8 +1884,10 @@ class HospitalDatabase {
 
     safeDbSetItem(STORAGE_KEYS.ENCOUNTERS, "[]")
 
-    safeDbSetItem(STORAGE_KEYS.UMR_COUNTER, "10048")
-    safeDbSetItem(STORAGE_KEYS.OP_COUNTER, "33")
+    safeDbSetItem(STORAGE_KEYS.CALL_HISTORY, "[]")
+
+    safeDbSetItem(STORAGE_KEYS.UMR_COUNTER, "10001")
+    safeDbSetItem(STORAGE_KEYS.OP_COUNTER, "1")
 
     this.notify()
   }
