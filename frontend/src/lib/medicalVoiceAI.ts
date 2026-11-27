@@ -399,6 +399,18 @@ const DOCTOR_CUES: Cue[] = [
     label: "clinical history question",
   },
   {
+    pattern:
+      /\b(what\s+brings\s+you|how\s+can\s+i\s+help|tell\s+me\s+(what|about)|please\s+sit|sit\s+down|what\s+is\s+(the\s+problem|troubling\s+you))\b/i,
+    weight: 4,
+    label: "consultation opener",
+  },
+  {
+    pattern:
+      /\b(take\s+(this|one|two|half|a\s+tablet|paracetamol|antibiotic|medicine)|apply\s+(this|the)|gargle|steam\s+inhalation|check\s+your\s+(bp|sugar|temperature))\b/i,
+    weight: 4,
+    label: "doctor instruction",
+  },
+  {
     pattern: /(ఎప్పటి\s*నుండి|ఎన్ని\s*రోజుల|చూపించండి|పడుకోండి|నోరు\s*తెరవండి|భయపడకండి)/i,
     weight: 3,
     label: "doctor (Telugu)",

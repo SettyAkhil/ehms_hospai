@@ -2869,39 +2869,46 @@ function ConsultationConversation({
       const voiceFeatures = voiceSamplerRef.current?.consumeUtteranceFeatures() ?? null
       const forcedSpeaker =
         speakerModeRef.current === "auto" ? null : speakerModeRef.current
-      const voiceMatch = forcedSpeaker
-        ? null
-        : voiceTrackerRef.current.classify(voiceFeatures)
 
-      const turn = buildTurn(cleanedText, {
-        atMs: now - startedAtRef.current,
-        previousSpeaker,
-        forcedSpeaker,
-        voiceMatch,
-        voiceFeatures,
-      })
-      if (!turn) return
+      // Split combined multi-sentence speech bursts so Doctor & Patient turns separate immediately by content
+      const segments = forcedSpeaker
+        ? [cleanedText]
+        : cleanedText
+            .split(/\n+|(?<=[.?!])\s+(?=[A-Z\u0900-\u097F\u0C00-\u0C7F])/)
+            .map((s) => s.trim())
+            .filter(Boolean)
 
-      if (voiceFeatures) {
-        const currentProfiles = voiceTrackerRef.current.getProfiles()
-        const isFirstSampleForSpeaker =
-          (turn.speaker === "doctor" && !currentProfiles.doctor) ||
-          (turn.speaker === "patient" && !currentProfiles.patient)
-        const shouldEnroll =
-          Boolean(forcedSpeaker) ||
-          turn.basis === "label" ||
-          (turn.basis === "cues" && turn.confidence >= 0.4) ||
-          (turn.basis === "voice" && turn.confidence >= 0.6) ||
-          (isFirstSampleForSpeaker && turnsRef.current.length === 0)
+      const newTurns: TranscriptTurn[] = []
+      let runningPrev = previousSpeaker
+      for (const seg of segments) {
+        const voiceMatch = forcedSpeaker
+          ? null
+          : voiceTrackerRef.current.classify(voiceFeatures)
+        const turn = buildTurn(seg, {
+          atMs: now - startedAtRef.current,
+          previousSpeaker: runningPrev,
+          forcedSpeaker,
+          voiceMatch,
+          voiceFeatures,
+        })
+        if (!turn) continue
+        newTurns.push(turn)
+        runningPrev = turn.speaker
 
-        if (shouldEnroll) {
-          voiceTrackerRef.current.enroll(forcedSpeaker || turn.speaker, voiceFeatures)
-          setVoiceProfiles(voiceTrackerRef.current.getProfiles())
+        if (voiceFeatures) {
+          const shouldEnroll =
+            Boolean(forcedSpeaker) ||
+            turn.basis === "label" ||
+            (turn.basis === "cues" && turn.confidence >= 0.5)
+          if (shouldEnroll) {
+            voiceTrackerRef.current.enroll(forcedSpeaker || turn.speaker, voiceFeatures)
+          }
         }
       }
+      if (!newTurns.length) return
 
       lastUtteranceAtRef.current = now
-      const next = [...turnsRef.current, turn]
+      const next = [...turnsRef.current, ...newTurns]
       turnsRef.current = next
       emittedRef.current = next
       onTurns(next, Math.round((now - startedAtRef.current) / 1000))
@@ -3429,8 +3436,8 @@ function ConsultationConversation({
               {[
                 {
                   key: "auto" as const,
-                  label: "Auto (Voice + Context)",
-                  hint: "Automatically separates Doctor and Patient by voice style and what is said",
+                  label: "Auto (By Content)",
+                  hint: "Instantly separates Doctor and Patient based on clinical terms and what is said",
                 },
                 {
                   key: "doctor" as const,
@@ -3468,54 +3475,18 @@ function ConsultationConversation({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-[11px]">
-            <span
-              className={`px-2 py-0.5 rounded border font-semibold ${
-                voiceProfiles.doctor
-                  ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8]"
-                  : "bg-white border-[#E2E8F0] text-[#64748B]"
-              }`}
-              title={
-                voiceProfiles.doctor
-                  ? `Doctor voice learned (~${voiceProfiles.doctor.pitchHz} Hz from ${voiceProfiles.doctor.sampleCount} samples)`
-                  : "Doctor voice profile is learned automatically as you speak"
-              }
-            >
-              Doctor Voice: {voiceProfiles.doctor ? "Ready ✓" : "Learning"}
-            </span>
-            <span
-              className={`px-2 py-0.5 rounded border font-semibold ${
-                voiceProfiles.patient
-                  ? "bg-[#F0FDF4] border-[#BBF7D0] text-[#15803D]"
-                  : "bg-white border-[#E2E8F0] text-[#64748B]"
-              }`}
-              title={
-                voiceProfiles.patient
-                  ? `Patient voice learned (~${voiceProfiles.patient.pitchHz} Hz from ${voiceProfiles.patient.sampleCount} samples)`
-                  : "Patient voice profile is learned automatically as they speak"
-              }
-            >
-              Patient Voice: {voiceProfiles.patient ? "Ready ✓" : "Learning"}
+            <span className="px-2.5 py-0.5 rounded border border-[#DBEAFE] bg-[#EFF6FF] text-[#1D4ED8] font-semibold">
+              {speakerMode === "auto"
+                ? "Instant Content & Medical Term Separation"
+                : `Locked to ${speakerMode === "doctor" ? "Doctor" : "Patient"}`}
             </span>
             {listening && livePitchHz && (
               <span
                 className="px-2 py-0.5 rounded border border-[#C7D2FE] bg-[#EEF2FF] text-[#4338CA] font-semibold"
-                title={`Live detected pitch: ${livePitchHz} Hz`}
+                title={`Live mic audio detected (${livePitchHz} Hz)`}
               >
-                Voice Active
+                Mic Active
               </span>
-            )}
-            {(voiceProfiles.doctor || voiceProfiles.patient) && (
-              <button
-                type="button"
-                onClick={() => {
-                  voiceTrackerRef.current.reset()
-                  setVoiceProfiles({ doctor: null, patient: null })
-                }}
-                className="text-[11px] font-semibold text-[#64748B] hover:text-[#0F172A] underline cursor-pointer"
-                title="Reset learned Doctor & Patient voice profiles"
-              >
-                Reset
-              </button>
             )}
             {!speechSupported && (
               <span className="font-semibold text-[#B45309] bg-[#FFFBEB] border border-[#FDE68A] px-2 py-0.5 rounded">
