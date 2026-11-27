@@ -45,6 +45,7 @@ import {
   PrescriptionSplit,
 } from "../../lib/prescriptionAI"
 import { cleanDictation } from "../../services/dictation"
+import { apiFetch } from "../../lib/api"
 import { PharmacyDatabase } from "../../services/pharmacyDb"
 import { findMatchingMedicine, matchPrescriptionToInventory } from "../../utils/medicineMatcher"
 import {
