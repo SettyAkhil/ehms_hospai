@@ -1125,167 +1125,64 @@ function NotificationPanel({
 }
 
 function NursingDashboard() {
+  const activeCases = IpCare.cases().filter((c) => !c.dischargedAt)
   return (
     <div className="flex-1 overflow-y-auto bg-[#F0F2F5]">
       <div className="bg-white border-b border-[#DDE2EC] px-6 py-3">
         <h1 className="text-base font-semibold text-gray-900">
-          Nursing Dashboard — 3N Medical
+          Nursing Dashboard
         </h1>
         <p className="text-[11.5px] text-[#64748B]">
-          RN Jessica Carter · Shift: 07:00–19:00 · Aug 23, 2026
+          Live Inpatient Ward Census · {activeCases.length} active patient{activeCases.length === 1 ? "" : "s"}
         </p>
       </div>
       <div className="p-5">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {[
-            {
-              room: "204",
-              patient: "John Smith",
-              age: 41,
-              vitals: "Due 11:00",
-              meds: "Insulin 11:00 ▲",
-              status: "Active",
-              acuity: 2,
-            },
-
-            {
-              room: "208",
-              patient: "Mary Jones",
-              age: 53,
-              vitals: "Done ✓",
-              meds: "None due",
-              status: "Stable",
-              acuity: 3,
-            },
-
-            {
-              room: "212",
-              patient: "Frank Torres",
-              age: 55,
-              vitals: "Due 12:00",
-              meds: "Labetalol PRN",
-              status: "Active",
-              acuity: 2,
-            },
-
-            {
-              room: "215",
-              patient: "Helen Park",
-              age: 72,
-              vitals: "Done ✓",
-              meds: "Done ✓",
-              status: "Isolation",
-              acuity: 3,
-            },
-
-            {
-              room: "221",
-              patient: "Robert Lee",
-              age: 66,
-              vitals: "Overdue ⚠",
-              meds: "Overdue ⚠",
-              status: "Concern",
-              acuity: 2,
-            },
-
-            {
-              room: "225",
-              patient: "Sandra Hill",
-              age: 48,
-              vitals: "Done ✓",
-              meds: "None due",
-              status: "Stable",
-              acuity: 4,
-            },
-          ].map((p, i) => (
-            <div
-              key={i}
-              className={`bg-white border rounded p-4 ${p.status === "Concern"
-                ? "border-[#FECACA]"
-                : p.status === "Isolation"
-                  ? "border-[#FED7AA]"
-                  : "border-[#DDE2EC]"
-                }`}
-            >
-              <div className="flex items-start justify-between mb-2">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-[11px] text-[#94A3B8]">
-                      Rm {p.room}
-                    </span>
-                    <span
-                      className={`text-[10.5px] font-semibold px-1.5 py-px rounded ${p.acuity === 2
-                        ? "bg-[#FEE2E2] text-[#B91C1C]"
-                        : p.acuity === 3
-                          ? "bg-[#FEF3C7] text-[#B45309]"
-                          : "bg-[#DCFCE7] text-[#15803D]"
-                        }`}
-                    >
-                      Acuity {p.acuity}
-                    </span>
-                  </div>
-                  <div className="text-[13px] font-semibold text-gray-900 mt-0.5">
-                    {p.patient}
-                  </div>
-                  <div className="text-[11.5px] text-[#64748B]">
-                    {p.age} yrs
-                  </div>
-                </div>
-                <span
-                  className={`text-[11px] font-semibold px-2 py-0.5 rounded ${p.status === "Concern"
-                    ? "bg-[#FEE2E2] text-[#B91C1C]"
-                    : p.status === "Isolation"
-                      ? "bg-[#FEF3C7] text-[#B45309]"
-                      : p.status === "Active"
-                        ? "bg-[#EFF6FF] text-[#1D4ED8]"
-                        : "bg-[#F0FDF4] text-[#15803D]"
-                    }`}
-                >
-                  {p.status}
-                </span>
-              </div>
-              <div className="space-y-1.5 text-[12px]">
-                <div className="flex items-center justify-between">
-                  <span className="text-[#64748B]">Vitals</span>
-                  <span
-                    className={`font-medium ${p.vitals.includes("Overdue")
-                      ? "text-[#DC2626]"
-                      : p.vitals.includes("Due")
-                        ? "text-[#D97706]"
-                        : "text-[#16A34A]"
-                      }`}
-                  >
-                    {p.vitals}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-[#64748B]">Medications</span>
-                  <span
-                    className={`font-medium ${p.meds.includes("Overdue")
-                      ? "text-[#DC2626]"
-                      : p.meds.includes("▲")
-                        ? "text-[#D97706]"
-                        : "text-[#16A34A]"
-                      }`}
-                  >
-                    {p.meds}
-                  </span>
-                </div>
-              </div>
-              <div className="flex gap-1.5 mt-3">
-                <button className="flex-1 text-[11px] font-medium py-1 rounded border border-[#DDE2EC] bg-[#F8FAFC] hover:bg-[#F1F5F9] text-gray-700">
-                  Vitals
-                </button>
-                <button className="flex-1 text-[11px] font-medium py-1 rounded border border-[#DDE2EC] bg-[#F8FAFC] hover:bg-[#F1F5F9] text-gray-700">
-                  Meds
-                </button>
-                <button className="flex-1 text-[11px] font-medium py-1 rounded border border-[#DDE2EC] bg-[#F8FAFC] hover:bg-[#F1F5F9] text-gray-700">
-                  Notes
-                </button>
-              </div>
+        {activeCases.length === 0 ? (
+          <div className="bg-white border border-[#DDE2EC] rounded p-8 text-center">
+            <div className="text-[13px] font-semibold text-[#334155]">
+              No admitted patients on the ward
             </div>
-          ))}
-        </div>
+            <p className="text-[11.5px] text-[#64748B] mt-1">
+              Admitted patients assigned to beds will appear here automatically.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {activeCases.map((c) => (
+              <div
+                key={c.id}
+                className="bg-white border border-[#DDE2EC] rounded p-4"
+              >
+                <div className="flex items-start justify-between mb-2">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-[11px] text-[#94A3B8]">
+                        Rm {c.roomNo || "—"} · Bed {c.bedNo || "—"}
+                      </span>
+                    </div>
+                    <div className="text-[13px] font-semibold text-gray-900 mt-0.5">
+                      {c.patientName}
+                    </div>
+                    <div className="text-[11.5px] text-[#64748B]">
+                      {c.age} yrs · {c.ward}
+                    </div>
+                  </div>
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-[#EFF6FF] text-[#1D4ED8]">
+                    Admitted
+                  </span>
+                </div>
+                <div className="space-y-1.5 text-[12px]">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#64748B]">Doctor</span>
+                    <span className="font-medium text-[#0F172A]">
+                      {c.attendingDoctorName || "Unassigned"}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   )
