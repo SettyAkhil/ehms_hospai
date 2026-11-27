@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react"
+import DictationTextarea from "./voice/DictationTextarea"
 import { useLiveDoctorAvailability } from "../services/doctorLiveAvailability"
 import { opRegistrationFee, opConsultationFee } from "../services/opFees"
 import { PriceMaster } from "../services/priceMaster"
@@ -1427,7 +1428,7 @@ export default function OPWorkflow({
               <label className="text-[11.5px] font-semibold text-gray-700 block mb-1.5">
                 Chief Complaint / Presenting Narrative
               </label>
-              <textarea
+              <DictationTextarea
                 value={patient.chiefComplaint}
                 onChange={(e) =>
                   setPatient({ ...patient, chiefComplaint: e.target.value })

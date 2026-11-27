@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react"
+import DictationTextarea from "../voice/DictationTextarea"
 import {
   Activity,
   AlertTriangle,
@@ -139,7 +140,7 @@ function Editor({
   const save = () => onSave(list ? draft.split("\n").map((l) => l.trim()).filter(Boolean) : draft.trim())
   return (
     <div className="no-print rounded-[10px] border border-[#BFDBFE] bg-[#F8FBFF] p-3">
-      <textarea
+      <DictationTextarea
         autoFocus
         value={draft}
         onChange={(e) => setDraft(e.target.value)}

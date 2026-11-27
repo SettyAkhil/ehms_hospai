@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react"
 import DictationInput from "./voice/DictationInput"
+import DictationTextarea from "./voice/DictationTextarea"
 import { handOff } from "../services/handoffs"
 import { Btn } from "./shared"
 import ScheduleSurgeryModal from "./surgery/ScheduleSurgeryModal"
@@ -660,7 +661,7 @@ function LabOrderModal({
         <span className="block text-[11px] font-semibold text-[#475569] mb-1">
           Clinical notes
         </span>
-        <textarea
+        <DictationTextarea
           rows={2}
           className={modalInput}
           value={notes}

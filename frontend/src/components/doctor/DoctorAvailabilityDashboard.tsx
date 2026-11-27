@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from "react"
+import DictationTextarea from "../voice/DictationTextarea"
 import {
   Stethoscope,
   Users,
@@ -895,7 +896,7 @@ export default function DoctorAvailabilityDashboard() {
               <label className="block text-[11.5px] font-bold text-slate-700 uppercase mb-1">
                 Reason for unavailability
               </label>
-              <textarea
+              <DictationTextarea
                 value={overrideReason}
                 onChange={(e) => setOverrideReason(e.target.value)}
                 placeholder="e.g. In emergency procedure, administrative meeting, personal emergency..."
