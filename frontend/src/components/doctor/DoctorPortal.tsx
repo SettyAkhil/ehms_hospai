@@ -3033,15 +3033,16 @@ function ConsultationConversation({
     setListening(false)
   }, [commitUtterance])
 
-  const startWebSpeech = useCallback(async () => {
+  const startWebSpeech = useCallback(() => {
     setMicError(null)
     const SpeechRecognitionCtor =
       (window as any).SpeechRecognition ||
       (window as any).webkitSpeechRecognition
     if (!SpeechRecognitionCtor) {
-      setMicError(
-        "This browser has no WebSpeech recognition. Use Type / Paste or switch to Whisper AI.",
-      )
+      const msg =
+        "This browser does not support live WebSpeech recognition (use Chrome/Edge or Type / Paste)."
+      setMicError(msg)
+      toast.error(msg)
       setPasteOpen(true)
       return
     }
@@ -3058,31 +3059,6 @@ function ConsultationConversation({
     streamRef.current?.getTracks().forEach((track) => track.stop())
     streamRef.current = null
 
-    if (navigator.mediaDevices?.getUserMedia) {
-      try {
-        streamRef.current = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-        })
-      } catch (err: any) {
-        if (err?.name === "NotAllowedError" || err?.name === "PermissionDeniedError") {
-          setMicError(
-            "The microphone is blocked. Allow it for this site, or use Type / Paste below.",
-          )
-          setPasteOpen(true)
-          return
-        }
-        try {
-          streamRef.current = await navigator.mediaDevices.getUserMedia({ audio: true })
-        } catch {
-          streamRef.current = null
-        }
-      }
-    }
-
     startedAtRef.current = Date.now() - elapsed * 1000
     lastUtteranceAtRef.current = 0
     interimRef.current = ""
@@ -3096,7 +3072,10 @@ function ConsultationConversation({
         const raw = String(alt?.transcript || "").trim()
         if (!raw) continue
         const cleaned = cleanDictation(raw) || raw
-        const conf = typeof alt.confidence === "number" && alt.confidence > 0 ? alt.confidence : 0.7 - k * 0.08
+        const conf =
+          typeof alt.confidence === "number" && alt.confidence > 0
+            ? alt.confidence
+            : 0.7 - k * 0.08
         const medicalBonus =
           /\b(bp|spo2|pulse|temp|fever|cough|pain|mg|tablet|tab|syrup|diabetes|sugar|allergy|doctor|patient)\b/i.test(
             cleaned,
@@ -3150,43 +3129,67 @@ function ConsultationConversation({
     recognition.onerror = (event: any) => {
       const err = event?.error
       if (err === "not-allowed" || err === "service-not-allowed") {
-        setMicError(
-          "Speech recognition was denied. Allow microphone access or use Type / Paste.",
-        )
+        const msg =
+          "Microphone / speech recognition was denied. Allow mic permission or use Type / Paste."
+        setMicError(msg)
+        toast.error(msg)
         stopWebSpeech()
       } else if (err === "audio-capture") {
-        setMicError(
-          "No microphone was detected. Check your mic connection and try again.",
-        )
+        const msg =
+          "No microphone was detected. Check your mic connection and try again."
+        setMicError(msg)
+        toast.error(msg)
         stopWebSpeech()
       } else if (err === "network") {
-        setMicError(
-          "Browser speech service could not reach the network. Check your connection or use Type / Paste.",
-        )
+        const msg =
+          "Browser speech service could not reach the network. Check internet or use Type / Paste."
+        setMicError(msg)
+        toast.error(msg)
       }
     }
 
     try {
       recognition.start()
     } catch (err: any) {
-      streamRef.current?.getTracks().forEach((track) => track.stop())
-      streamRef.current = null
-      setMicError(
+      const msg =
         err?.message ||
-          "Could not start microphone speech recognition. Try again or use Type / Paste.",
-      )
+        "Could not start microphone speech recognition. Try again or use Type / Paste."
+      setMicError(msg)
+      toast.error(msg)
       return
     }
 
     recognitionRef.current = recognition
-    voiceSamplerRef.current = streamRef.current
-      ? createLiveVoiceSampler(streamRef.current, setLivePitchHz)
-      : null
     setListening(true)
     if (timerRef.current) clearInterval(timerRef.current)
     timerRef.current = setInterval(() => {
       setElapsed(Math.round((Date.now() - startedAtRef.current) / 1000))
     }, 1000)
+
+    // Attach acoustic voice-style sampler in the background without blocking recognition.start()
+    if (navigator.mediaDevices?.getUserMedia) {
+      navigator.mediaDevices
+        .getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        })
+        .catch(() => navigator.mediaDevices.getUserMedia({ audio: true }))
+        .then((stream) => {
+          if (recognitionRef.current !== recognition) {
+            stream.getTracks().forEach((track) => track.stop())
+            return
+          }
+          streamRef.current = stream
+          voiceSamplerRef.current?.stop()
+          voiceSamplerRef.current = createLiveVoiceSampler(stream, setLivePitchHz)
+        })
+        .catch(() => {
+          /* Acoustic voice-style sampler optional; WebSpeech still runs */
+        })
+    }
   }, [commitUtterance, elapsed, language, stopWebSpeech])
 
   const toggleRecording = () => {
