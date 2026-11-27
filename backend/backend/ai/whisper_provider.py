@@ -31,11 +31,16 @@ class WhisperTranscriptionProvider:
         self._model = None
 
     def status(self):
-        """available = the library is installed (the model itself loads on first use). Never loads the model."""
-        import importlib.util
+        """available = faster-whisper actually imports cleanly (not blocked by OS DLL policy). Never loads the model."""
+        available = False
+        try:
+            import faster_whisper  # noqa: F401
+            available = True
+        except (ImportError, OSError):
+            available = False
 
         return {
-            "available": importlib.util.find_spec("faster_whisper") is not None,
+            "available": available,
             "model": WHISPER_MODEL_SIZE,
             "device": WHISPER_DEVICE,
         }

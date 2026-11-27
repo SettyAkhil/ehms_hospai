@@ -97,6 +97,29 @@ def transcribe_status():
     return jsonify(transcription_status())
 
 
+@ai_exports_bp.post("/api/ai/clean-transcript")
+@require_permissions("patients.clinical.write")
+def clean_clinical_transcript():
+    """Use configured vLLM (e.g. qwen3-vl-8b) to refine dictated medical transcripts for spelling and clinical formatting."""
+    payload = request.get_json(silent=True) or {}
+    text = (payload.get("text") or "").strip()
+    if not text:
+        return jsonify({"text": ""})
+    try:
+        from ai.vllm_provider import generate_text, is_configured
+        if is_configured():
+            prompt = (
+                "Fix only medical spelling, drug names, dosages, and punctuation in this clinical transcript. "
+                "Do not add or invent any clinical facts. Return only the corrected text:\n\n" + text[:4000]
+            )
+            cleaned = generate_text(prompt)
+            if cleaned and cleaned.strip():
+                return jsonify({"text": cleaned.strip(), "provider": "vllm"})
+    except Exception:
+        pass
+    return jsonify({"text": text, "provider": "passthrough"})
+
+
 @ai_exports_bp.post("/api/ai/prescription-parse")
 @require_permissions("patients.clinical.write")
 def prescription_parse():
