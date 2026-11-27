@@ -1380,20 +1380,20 @@ function rescueShortFormMedications(
                       diagnoses: Array.from(
                         new Set(
                           [
-                            ...history.consultations.map((c) => c.diagnosis).filter(Boolean),
-                            ...history.previousVisits.map((v) => v.diagnosis).filter(Boolean),
+                            ...(history?.consultations || []).map((c) => c.diagnosis).filter(Boolean),
+                            ...(history?.previousVisits || []).map((v) => v.diagnosis).filter(Boolean),
                           ] as string[],
                         ),
                       ),
                       medications: Array.from(
                         new Set(
-                          history.consultations
+                          (history?.consultations || [])
                             .flatMap((c) => c.medications || [])
                             .map((m) => [m.name, m.strength].filter(Boolean).join(" ").trim())
                             .filter(Boolean),
                         ),
                       ),
-                      allergies: allergies.map((a) => a.text).filter(Boolean),
+                      allergies: (allergies || []).map((a) => a.text).filter(Boolean),
                     }}
                     onApplyDiagnosis={(d) => setDiagnosis(d)}
                     onTurns={handleTranscript}
