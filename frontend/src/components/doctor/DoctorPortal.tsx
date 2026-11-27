@@ -44,6 +44,7 @@ import {
   localSplit,
   PrescriptionSplit,
 } from "../../lib/prescriptionAI"
+import { cleanDictation } from "../../services/dictation"
 import { PharmacyDatabase } from "../../services/pharmacyDb"
 import { findMatchingMedicine, matchPrescriptionToInventory } from "../../utils/medicineMatcher"
 import {
@@ -1375,9 +1376,32 @@ function rescueShortFormMedications(
                     turns={transcript}
                     durationSeconds={voiceDuration}
                     summary={voiceSummary}
+                    historySummary={{
+                      diagnoses: Array.from(
+                        new Set(
+                          [
+                            ...history.consultations.map((c) => c.diagnosis).filter(Boolean),
+                            ...history.previousVisits.map((v) => v.diagnosis).filter(Boolean),
+                          ] as string[],
+                        ),
+                      ),
+                      medications: Array.from(
+                        new Set(
+                          history.consultations
+                            .flatMap((c) => c.medications || [])
+                            .map((m) => [m.name, m.strength].filter(Boolean).join(" ").trim())
+                            .filter(Boolean),
+                        ),
+                      ),
+                      allergies: allergies.map((a) => a.text).filter(Boolean),
+                    }}
+                    onApplyDiagnosis={(d) => setDiagnosis(d)}
                     onTurns={handleTranscript}
                     onBack={() => setTab("patient")}
-                    onProceed={() => setTab("sheet")}
+                    onProceed={() => {
+                      if (!diagnosis && voiceSummary?.assessment) setDiagnosis(voiceSummary.assessment)
+                      setTab("sheet")
+                    }}
                   />
                 )}
 
@@ -1388,6 +1412,8 @@ function rescueShortFormMedications(
                     key={selected.encounterId}
                     notification={selected}
                     doctor={doctor}
+                    diagnosis={diagnosis}
+                    onDiagnosis={setDiagnosis}
                     safetyPanel={safetyPanel}
                     voiceSummary={voiceSummary}
                     aiStatus={aiStatus}
@@ -2707,6 +2733,8 @@ function ConsultationConversation({
   turns,
   durationSeconds,
   summary,
+  historySummary,
+  onApplyDiagnosis,
   onTurns,
   onBack,
   onProceed,
@@ -2716,6 +2744,8 @@ function ConsultationConversation({
   turns: TranscriptTurn[]
   durationSeconds: number
   summary: ConsultationNoteSummary | null
+  historySummary?: { diagnoses: string[]; medications: string[]; allergies: string[] }
+  onApplyDiagnosis?: (diag: string) => void
   onTurns: (turns: TranscriptTurn[], durationSeconds?: number) => void
   onBack: () => void
   onProceed: () => void
@@ -2802,7 +2832,8 @@ function ConsultationConversation({
       const previousSpeaker =
         sinceLast > TURN_GAP_MS ? undefined : previous?.speaker
 
-      const turn = buildTurn(rawText, {
+      const cleanedText = cleanDictation(rawText) || rawText
+      const turn = buildTurn(cleanedText, {
         atMs: now - startedAtRef.current,
         previousSpeaker,
         forcedSpeaker:
@@ -2830,7 +2861,8 @@ function ConsultationConversation({
         setMicError("Whisper STT processed the audio but found no spoken text.")
         return
       }
-      const parsedTurns = diarizeTranscript(rawText)
+      const cleanedWhisper = cleanDictation(rawText) || rawText
+      const parsedTurns = diarizeTranscript(cleanedWhisper)
       if (parsedTurns.length > 0) {
         const updatedTurns = [...turnsRef.current, ...parsedTurns]
         turnsRef.current = updatedTurns
@@ -3231,6 +3263,47 @@ function ConsultationConversation({
             )}
           </div>
         </div>
+
+        {/* Recognized previous clinical history */}
+        {historySummary &&
+          (historySummary.diagnoses.length > 0 ||
+            historySummary.medications.length > 0 ||
+            historySummary.allergies.length > 0) && (
+            <div className="px-5 py-3 bg-[#F8FAFF] border-t border-[#DBEAFE] space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#1D4ED8]">
+                  Previous Clinical History Recognized
+                </span>
+                {historySummary.allergies.length > 0 && (
+                  <span className="text-[11px] font-semibold bg-[#FEF2F2] text-[#B91C1C] border border-[#FECACA] px-2 py-0.5">
+                    Allergies: {historySummary.allergies.join(", ")}
+                  </span>
+                )}
+              </div>
+              {historySummary.diagnoses.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-[#334155]">
+                  <span className="font-semibold">Prior Diagnoses:</span>
+                  {historySummary.diagnoses.slice(0, 5).map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => onApplyDiagnosis?.(d)}
+                      title="Click to carry forward as working diagnosis"
+                      className="px-2 py-0.5 bg-white border border-[#BFDBFE] text-[#1E40AF] hover:bg-[#EFF6FF] font-semibold cursor-pointer"
+                    >
+                      + {d}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {historySummary.medications.length > 0 && (
+                <div className="text-[11.5px] text-[#475569]">
+                  <span className="font-semibold text-[#334155]">Past Medications:</span>{" "}
+                  {historySummary.medications.slice(0, 6).join(", ")}
+                </div>
+              )}
+            </div>
+          )}
 
         {/* Who is speaking */}
         <div className="px-5 py-3 bg-[#FAFBFC] border-t border-[#F1F5F9] flex flex-wrap items-center gap-3">
@@ -3833,6 +3906,8 @@ const QUICK_LAB_CHIPS = [
 function PrescriptionSheetStep({
   notification,
   doctor,
+  diagnosis,
+  onDiagnosis,
   voiceSummary,
   aiStatus,
   sheetMode,
@@ -3863,6 +3938,8 @@ function PrescriptionSheetStep({
 }: {
   notification: DoctorNotification
   doctor: DoctorAccount
+  diagnosis: string
+  onDiagnosis: (value: string) => void
   voiceSummary: ConsultationNoteSummary | null
   aiStatus: { online: boolean ;reason?: string } | null
   sheetMode: SheetMode
@@ -3997,6 +4074,18 @@ function PrescriptionSheetStep({
               </p>
             </div>
           </header>
+
+          <div className="px-4 pt-3">
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-[#475569] mb-1">
+              Working Diagnosis (drives SmartRx &amp; National Guideline checks)
+            </label>
+            <DictationInput
+              value={diagnosis}
+              onChange={(e) => onDiagnosis(e.target.value)}
+              placeholder="e.g. Dengue Fever, Hypertension (HTN), Type 2 Diabetes (T2DM)..."
+              className="w-full h-9 bg-white border border-[#CBD5E1] rounded-none px-3 text-[12.5px] font-semibold text-[#0F172A] focus:outline-none focus:border-[#1B4FD8]"
+            />
+          </div>
 
           {/* Three equal ways to produce the sheet. Cards rather than a toggle:
               the doctor picks a working method here, and uploading a photo of
@@ -4318,8 +4407,27 @@ function PrescriptionSheetStep({
           </div>
         </section>
 
-        {/* What was read off the sheet */}
+        {/* Live SmartRx & National Guidelines + What was read off the sheet */}
         <section className="xl:col-span-5 space-y-4 sticky top-4">
+          <div className="bg-white border border-[#BFDBFE] rounded-none shadow-sm overflow-hidden">
+            <header className="px-4 py-2.5 bg-[#EFF6FF] border-b border-[#BFDBFE] flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h3 className="text-[13px] font-bold text-[#1E3A8A]">
+                  SmartRx Safety &amp; National Guidelines
+                </h3>
+                <span className="text-[10px] font-bold bg-white text-[#1D4ED8] border border-[#BFDBFE] px-1.5 py-0.5">
+                  Auto-check
+                </span>
+              </div>
+              {diagnosis && (
+                <span className="text-[11px] font-semibold text-[#1E40AF] truncate max-w-[180px]">
+                  {diagnosis}
+                </span>
+              )}
+            </header>
+            <div className="p-3 space-y-3">{safetyPanel}</div>
+          </div>
+
           <div className="bg-white border border-[#E2E8F0] rounded-none shadow-sm overflow-hidden">
             <header className="px-4 py-3 border-b border-[#F1F5F9] flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -4391,8 +4499,6 @@ function PrescriptionSheetStep({
                   </li>
                 ))}
               </OrderGroup>
-
-              {safetyPanel}
 
               <OrderGroup
                 tone="amber"
