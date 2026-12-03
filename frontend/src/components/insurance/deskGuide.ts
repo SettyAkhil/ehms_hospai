@@ -171,14 +171,17 @@ export function stepEvidence(c: ComprehensiveClaimRecord, id: DeskStepId): boole
     case "admission":
       return !!c.policy?.insurerName
     case "eligibility":
-      return !!c.eligibility && c.eligibility.status !== "Not Eligible"
+      return !!(c.eligibility && c.eligibility.status !== "Not Eligible") || !!(c.preAuth?.approvalCode || (c.approvedPreAuthAmount ?? 0) > 0)
     case "preauth":
       // Approved pre-auth, or a policy that does not need one (treatment started without it).
       return !!(c.preAuth?.approvalCode || (c.approvedPreAuthAmount ?? 0) > 0 || (c.eligibility && c.policy.preAuthRequired === false && st !== "ELIGIBLE" && st !== "ELIGIBILITY_PENDING"))
     case "treatment":
-      return !!c.dischargeDate || ["DISCHARGE_INITIATED", "FINAL_BILL_READY"].includes(st) || claimStage
+      return (
+        !!(c.treatmentCompletedAt || c.dischargeDate || ["DISCHARGE_INITIATED", "FINAL_BILL_READY"].includes(st) || claimStage) &&
+        (c.totalHospitalBill > 0 || c.consumedBillAmount > 0)
+      )
     case "discharge":
-      return st === "FINAL_BILL_READY" || claimStage
+      return (st === "FINAL_BILL_READY" || claimStage) && (c.totalHospitalBill > 0 || c.consumedBillAmount > 0) && !!c.invoiceNo
     case "submission":
       return claimStage && st !== "REJECTED"
     case "adjudication":

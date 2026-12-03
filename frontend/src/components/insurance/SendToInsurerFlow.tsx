@@ -1,7 +1,10 @@
-import React, { useMemo, useState, useRef } from "react"
+import React, { useEffect, useMemo, useState, useRef } from "react"
 import { X, Send, Receipt, Pill, Package as PackageIcon, FileCheck2, FileText, Check, Building2, Upload, Trash2, Paperclip } from "lucide-react"
 import { inr, type Notify } from "./ui"
 import { InsuranceEngineService as E } from "../../services/insuranceDb"
+import { buildClaimEmailPackage } from "../../services/insuranceEmailTemplate"
+import { InsuranceMail, type MailboxSettings as MailboxState, type OutgoingAttachment } from "../../services/insuranceMail"
+import { fetchClaimDocumentPreview } from "../../utils/claimDocumentPreview"
 import { PharmacyDatabase } from "../../services/pharmacyDb"
 import { BillingDatabase } from "../../services/billingDb"
 import type { ComprehensiveClaimRecord } from "../../types/insurance"
@@ -59,7 +62,14 @@ export default function SendToInsurerFlow({ c, notify, onClose, onSent }: { c: C
   const [docSel, setDocSel] = useState<string[]>(verifiedDocs.map((d) => d.id))
   const [discharge, setDischarge] = useState(true)
   const manualFileInputRef = useRef<HTMLInputElement>(null)
-  const [manualDocs, setManualDocs] = useState<{ id: string; name: string; size: string }[]>([])
+  const [manualDocs, setManualDocs] = useState<{ id: string; name: string; size: string; file: File }[]>([])
+  const [mailbox, setMailbox] = useState<MailboxState | null>(null)
+  const [sending, setSending] = useState(false)
+
+  useEffect(() => {
+    InsuranceMail.getSettings().then(setMailbox).catch(() => setMailbox({ configured: false }))
+  }, [])
+  const linked = !!mailbox?.configured
 
   const handleManualUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || [])
@@ -67,7 +77,8 @@ export default function SendToInsurerFlow({ c, notify, onClose, onSent }: { c: C
     const newDocs = files.map((file, idx) => ({
       id: `manual-${Date.now()}-${idx}`,
       name: file.name,
-      size: `${Math.round(file.size / 1024)} KB`
+      size: `${Math.round(file.size / 1024)} KB`,
+      file,
     }))
     setManualDocs((prev) => [...prev, ...newDocs])
     try {
@@ -97,24 +108,95 @@ export default function SendToInsurerFlow({ c, notify, onClose, onSent }: { c: C
   const billsTotal = selectedBills.reduce((a, b) => a + b.amount, 0)
   const itemCount = billSel.length + docSel.length + (discharge ? 1 : 0) + manualDocs.length
 
-  function send() {
+  const sendingRef = useRef(false)
+
+  async function send() {
+    if (sendingRef.current) return
     const extra = [
       ...selectedBills.map((b) => `${b.label} — ${inr(b.amount)}`),
       ...(discharge ? ["Discharge Summary"] : []),
-      ...manualDocs.map((d) => `${d.name} (${d.size})`)
+      ...manualDocs.map((d) => `${d.name} (${d.size})`),
     ]
     if (!itemCount) { notify("Select at least one item to send", "error"); return }
+    if (!to.trim()) { notify("Recipient email address is required", "error"); return }
+    if (!linked) {
+      notify("Hospital mailbox is not linked. Link it under Email & TPA Communication Hub before sending.", "error")
+      return
+    }
+
+    sendingRef.current = true
+    setSending(true)
     try {
+      const mailPayload = {
+        purpose: "Claim" as const,
+        to: to.trim(),
+        cc: cc.trim(),
+        subject,
+        body,
+        attachmentIds: docSel,
+        extraAttachments: extra,
+      }
+      E.checkMailSend(c.id, mailPayload)
+
+      // Collect actual file attachments from verified claim documents + manual files
+      const attachments: OutgoingAttachment[] = []
+      const selectedDocs = verifiedDocs.filter((d) => docSel.includes(d.id))
+      for (const d of selectedDocs) {
+        try {
+          const loaded = await fetchClaimDocumentPreview(c, d)
+          const f = new File([loaded.blob], loaded.fileName, { type: loaded.mimeType || "application/pdf" })
+          attachments.push(await InsuranceMail.toAttachment(f))
+        } catch {
+          // Skip if file binary unavailable; still listed in email summary
+        }
+      }
+      for (const md of manualDocs) {
+        attachments.push(await InsuranceMail.toAttachment(md.file))
+      }
+
+      const htmlAttNames = [
+        ...selectedDocs.map((d) => (d.fileName ? `${d.documentType} — ${d.fileName}` : d.documentType)),
+        ...extra,
+      ]
+      const htmlPkg = buildClaimEmailPackage(c, "Claim", {
+        attachments: htmlAttNames,
+        extraNote: body !== draft.body ? body : undefined,
+      })
+
+      const sent = await InsuranceMail.send({
+        caseId: c.id,
+        to: to.trim(),
+        cc: cc.trim(),
+        subject,
+        body,
+        html: htmlPkg.html,
+        inlineImages: htmlPkg.inlineImages,
+        attachments,
+      })
+
       if (billSel.some((id) => id.startsWith("fixed:"))) {
         const fb = E.getFixedPackageBillForCase(c.id)
         if (fb) E.saveFixedPackageBill({ ...fb, status: "Submitted" })
       }
-      E.sendInsurerEmail(c.id, { purpose: "General", to, cc, subject, body, attachmentIds: docSel, extraAttachments: extra })
-      notify(`Sent ${itemCount} item${itemCount !== 1 ? "s" : ""} (including ${manualDocs.length} manual docs) to insurer`, "success")
+      E.sendInsurerEmail(c.id, {
+        ...mailPayload,
+        delivered: {
+          messageId: sent.messageId,
+          from: sent.from,
+          subject: sent.subject,
+          deliveryStatus: sent.deliveryStatus ?? "Sent",
+          smtpResponse: sent.smtpResponse,
+          sentAt: sent.sentAt,
+        },
+      })
+      notify(`Email sent from ${sent.from} to ${to.trim()} with ${attachments.length} attachment(s).`, "success")
       onSent?.()
       onClose()
     } catch (err) {
-      notify(err instanceof Error ? err.message : "Could not send to insurer", "error")
+      notify(err instanceof Error ? err.message : "Could not send email to insurer", "error")
+    } finally {
+      sendingRef.current = false
+      setSending(false)
     }
   }
 
@@ -236,9 +318,9 @@ export default function SendToInsurerFlow({ c, notify, onClose, onSent }: { c: C
             {itemCount === 0 ? "Nothing selected" : <><span className="font-semibold text-slate-900">{itemCount} item{itemCount !== 1 ? "s" : ""}</span>{billsTotal > 0 && <> · <span className="font-mono font-semibold text-slate-900">{inr(billsTotal)}</span></>}</>}
           </div>
           <div className="flex items-center gap-2">
-            <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-50 cursor-pointer">Cancel</button>
-            <button type="button" disabled={itemCount === 0} onClick={send} className="inline-flex items-center gap-1.5 px-5 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold rounded-lg transition-colors cursor-pointer shadow-xs">
-              <Send size={14} /> Send to insurer
+            <button type="button" onClick={onClose} disabled={sending} className="px-4 py-2 rounded-lg border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-50 cursor-pointer disabled:opacity-50">Cancel</button>
+            <button type="button" disabled={itemCount === 0 || sending} onClick={() => void send()} className="inline-flex items-center gap-1.5 px-5 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold rounded-lg transition-colors cursor-pointer shadow-xs">
+              <Send size={14} /> {sending ? "Sending email..." : "Send to insurer"}
             </button>
           </div>
         </footer>

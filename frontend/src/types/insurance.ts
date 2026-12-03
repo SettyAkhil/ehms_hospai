@@ -104,6 +104,15 @@ export type DocumentCategory =
   | "Query"
   | "Settlement"
 
+export interface DocumentVerificationEvent {
+  status: "Verified" | "Rejected" | "Re-Verification Required" | "Reset"
+  by: string
+  byId?: string
+  at: string
+  note?: string
+  contentHash?: string
+}
+
 export interface DocumentChecklistItem {
   id: string
   category: DocumentCategory
@@ -117,6 +126,17 @@ export interface DocumentChecklistItem {
   fileUrl?: string
   uploadedAt?: string
   uploadedBy?: string
+  sourceModule?: "HospAI Clinical Summaries" | "Billing" | "Patient" | "Insurance" | "Pre-Auth" | "Manual Upload"
+  sourceRecordId?: string
+  invoiceNo?: string
+  contentHash?: string
+  generatedAt?: string
+  verifiedAt?: string
+  verifiedBy?: string
+  verifiedById?: string
+  needsReverification?: boolean
+  reverificationReason?: string
+  verificationHistory?: DocumentVerificationEvent[]
 }
 
 export interface PreAuthProcedureLine {
@@ -136,6 +156,18 @@ export type PreAuthStatusName =
   | "Approved"
   | "Partially Approved"
   | "Rejected"
+
+export interface PreAuthResponseRecord {
+  id: string
+  outcome: "Approved" | "Partially Approved" | "Query" | "Rejected"
+  amount?: number
+  approvalCode?: string
+  respondedAt: string
+  recordedAt: string
+  recordedBy: string
+  note: string
+  allowedRoomCategory?: string
+}
 
 export interface PreAuthRequest {
   id: string // "PA-2026-00098"
@@ -159,8 +191,13 @@ export interface PreAuthRequest {
   externalReference?: string
   submittedAt?: string
   submittedBy?: string
+  respondedAt?: string
+  allowedRoomCategory?: string
   responseNote?: string
+  responseHistory?: PreAuthResponseRecord[]
   proposedTreatment?: string
+  tariffItems?: { id: number; catCode: string; catColor: string; category: string; description: string; amount: number }[]
+  attachedDocuments?: { id: number; name: string; size: string; iconBg: string; type?: string }[]
   enhancements: { at: string ;amount: number ;reason: string ;status: "Requested" | "Approved" | "Rejected" }[]
   createdAt: string
   updatedAt: string
@@ -242,6 +279,10 @@ export interface FixedPackageBill {
   claimNo: string
   admissionDate?: string
   dischargeDate?: string
+  treatmentCompletedAt?: string
+  treatmentCompletedBy?: string
+  treatmentNotes?: string
+  dischargeSummaryRecorded?: boolean
   /** Primary package shown at the top of the form. */
   packageCode: string
   procedureName: string
@@ -362,6 +403,8 @@ export type MailPurpose = "Eligibility" | "Pre-Auth" | "Enhancement" | "Claim" |
 /** An email exchanged with the insurer / TPA, kept on the case. */
 export interface MailRecord {
   id: string
+  messageId?: string
+  inReplyTo?: string
   direction: "out" | "in"
   purpose: MailPurpose
   at: string
@@ -373,6 +416,9 @@ export interface MailRecord {
   attachments: string[]
   by: string
   queryId?: string
+  deliveryStatus?: "Pending" | "Sending" | "Sent" | "Failed" | "Delivered"
+  smtpResponse?: string
+  error?: string
 }
 
 export interface DischargeReadiness {
@@ -508,6 +554,10 @@ export interface ComprehensiveClaimRecord {
   dateOfService: string
   admissionDate?: string
   dischargeDate?: string
+  treatmentCompletedAt?: string
+  treatmentCompletedBy?: string
+  treatmentNotes?: string
+  dischargeSummaryRecorded?: boolean
 
   /** Captured quickly (ER) with the minimum details; the rest is completed later. */
   quickCapture?: boolean

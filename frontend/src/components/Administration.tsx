@@ -1,17 +1,19 @@
 import React, { useState, useEffect } from "react"
 import RatesAndCharges from "./RatesAndCharges"
 import { toast } from "react-hot-toast"
-import { Stethoscope, Users as UsersIcon } from "lucide-react"
+import { Stethoscope, Users as UsersIcon, ShieldCheck, CheckCircle2, XCircle, Clock } from "lucide-react"
+import { PermissionRequestsApi, type PermissionRequestRecord } from "../services/permissionRequests"
 import DoctorsOverview from "./doctor/DoctorsOverview"
 import DoctorPortal from "./doctor/DoctorPortal"
 import DoctorAvailabilityDashboard from "./doctor/DoctorAvailabilityDashboard"
 import { DoctorAccount, getDoctorById } from "../services/doctorPortalDb"
-import { clearAllApplicationData } from "../services/legacySeedPurge"
+import { purgeConfirmedTestSeeds } from "../services/legacySeedPurge"
 import {
   getDoctorMaster,
   addDoctorMaster,
   updateDoctorMaster,
   deleteDoctorMaster,
+  syncDoctorMasterFromBackend,
   MasterDoctor,
   DoctorSection,
   availabilityOf,
@@ -153,6 +155,7 @@ const DEFAULT_SPECIALTIES: SpecialtyOption[] = [
   { id: 18, specialty_name: "Oncology", status: "Active" },
   { id: 19, specialty_name: "Psychiatry", status: "Active" },
   { id: 20, specialty_name: "Critical Care", status: "Active" },
+  { id: 21, specialty_name: "Emergency", status: "Active" },
 ]
 
 type RoleCatalogueItem = {
@@ -169,6 +172,21 @@ const roleFromCatalogue = (role: RoleCatalogueItem): AppRole => ({
   status: "Active",
   isSystem: Boolean(role.is_system),
 })
+
+const USER_MODAL_MODULE_ALIASES: Record<string, string[]> = {
+  outpatient: ["outpatient", "op"],
+  emergency: ["emergency", "er"],
+  inpatient: ["inpatient", "beds"],
+  intelligence: ["intelligence", "symptom_ai"],
+}
+
+const getCanonicalModuleKey = (key: string): string => {
+  if (key === "outpatient") return "op"
+  if (key === "emergency") return "er"
+  if (key === "inpatient") return "beds"
+  if (key === "intelligence") return "symptom_ai"
+  return key
+}
 
 /** Full / blanket module grant (e.g. `patients` or `*`) */
 const hasFullModuleAccess = (rules: string[], moduleKey: string) =>
@@ -250,15 +268,15 @@ export default function Administration({
   initialDoctorSubTab,
   onNavigateToDoctorPortal,
 }: {
-  initialTab?: "overview" | "roles" | "users" | "doctors" | "doctor_availability" | "audit" | "settings" | "tariffs" | "rates"
-  initialDoctorSubTab?: "workspace" | "directory" | "availability"
+  initialTab?: "overview" | "roles" | "users" | "permission_requests" | "doctors" | "doctor_availability" | "audit" | "settings" | "tariffs" | "rates"
+  initialDoctorSubTab?: "workspace" | "directory"
   onNavigateToDoctorPortal?: () => void
 } = {}) {
   const [activeTab, setActiveTab] =
-    useState<"overview" | "roles" | "users" | "doctors" | "doctor_availability" | "audit" | "settings" | "tariffs" | "rates">(initialTab === "tariffs" ? "rates" : initialTab || "overview")
+    useState<"overview" | "roles" | "users" | "permission_requests" | "doctors" | "doctor_availability" | "audit" | "settings" | "tariffs" | "rates">(initialTab === "tariffs" ? "rates" : initialTab || "overview")
 
-  const [doctorSubTab, setDoctorSubTab] = useState<"workspace" | "directory" | "availability">(
-    initialDoctorSubTab || "availability"
+  const [doctorSubTab, setDoctorSubTab] = useState<"workspace" | "directory">(
+    initialDoctorSubTab === "workspace" ? "workspace" : "directory"
   )
   const [adminInspectingDoctor, setAdminInspectingDoctor] = useState<DoctorAccount | null>(null)
 
@@ -302,8 +320,73 @@ export default function Administration({
   const [auditTotal, setAuditTotal] = useState(0)
   const [auditLoadingMore, setAuditLoadingMore] = useState(false)
 
+  // Permission Requests Tab State
+  const [permissionRequests, setPermissionRequests] = useState<PermissionRequestRecord[]>([])
+  const [permReqFilter, setPermReqFilter] = useState<"ALL" | "PENDING" | "APPROVED" | "REJECTED">("ALL")
+  const [permReqLoading, setPermReqLoading] = useState(false)
+  const [processingReqId, setProcessingReqId] = useState<number | null>(null)
+  const [rejectingReqId, setRejectingReqId] = useState<number | null>(null)
+  const [rejectionReasonInput, setRejectionReasonInput] = useState("")
+
+  const refreshPermissionRequests = async () => {
+    setPermReqLoading(true)
+    try {
+      const res = await PermissionRequestsApi.adminList()
+      if (Array.isArray(res.requests)) {
+        setPermissionRequests(res.requests)
+      }
+    } catch {
+      /* ignore when unauthenticated */
+    } finally {
+      setPermReqLoading(false)
+    }
+  }
+
+  const handleApprovePermissionRequest = async (req: PermissionRequestRecord, scope: "INDIVIDUAL" | "ROLE_WIDE") => {
+    if (scope === "ROLE_WIDE") {
+      const ok = window.confirm(
+        `Grant "${req.requestedModuleLabel || req.requestedModule}" to ALL users assigned to role ${req.assignedRole}?`
+      )
+      if (!ok) return
+    }
+    setProcessingReqId(req.id)
+    try {
+      const res = await PermissionRequestsApi.approve(req.id, scope)
+      toast.success(
+        scope === "ROLE_WIDE"
+          ? `Approved role-wide for ${req.assignedRole} (${res.affectedUsers} user(s) updated).`
+          : `Approved individually for ${req.employeeName} (${req.employeeUsername}).`
+      )
+      await Promise.all([refreshPermissionRequests(), refreshAccessGovernance()])
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to approve permission request.")
+    } finally {
+      setProcessingReqId(null)
+    }
+  }
+
+  const handleRejectPermissionRequest = async (req: PermissionRequestRecord) => {
+    const reason = rejectionReasonInput.trim()
+    if (reason.length < 3) {
+      toast.error("Please enter a rejection reason (at least 3 characters).")
+      return
+    }
+    setProcessingReqId(req.id)
+    try {
+      await PermissionRequestsApi.reject(req.id, reason)
+      toast.success(`Rejected request from ${req.employeeName}.`)
+      setRejectingReqId(null)
+      setRejectionReasonInput("")
+      await refreshPermissionRequests()
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to reject permission request.")
+    } finally {
+      setProcessingReqId(null)
+    }
+  }
+
   // Roles Tab State
-  const [selectedRoleId, setSelectedRoleId] = useState<string>("ROLE_ADMIN")
+  const [selectedRoleId, setSelectedRoleId] = useState<string>("ROLE_DOCTOR")
   const [roleSearch, setRoleSearch] = useState("")
   const [moduleSearch, setModuleSearch] = useState("")
   const [matrixViewMode, setMatrixViewMode] = useState<"grid" | "table">("grid")
@@ -513,7 +596,7 @@ export default function Administration({
       name: String(user.name || user.full_name || user.username || ""),
       staffId: String(user.staffId || user.employee_id || `STF-${user.id}`),
       status: String(user.status || "active").toLowerCase() === "active" ? "Active" : "Inactive",
-      customModules: user.customModules || user.allowedModules,
+      customModules: user.customModules,
       allowedModules: user.allowedModules || user.customModules,
       department: user.department,
       email: user.email || undefined,
@@ -530,25 +613,56 @@ export default function Administration({
       localUsers = []
     }
     const mergedUsersMap = new Map<string, AppUser>()
-    localUsers.forEach((u) => {
-      if (u.username) mergedUsersMap.set(u.username.toLowerCase(), { ...u })
-    })
-    serverUsers.forEach((u) => {
-      const key = u.username.toLowerCase()
-      const existing = mergedUsersMap.get(key)
-      mergedUsersMap.set(key, {
-        ...existing,
-        ...u,
-        customModules: existing?.customModules || u.customModules,
-        allowedModules: existing?.allowedModules || u.allowedModules,
-        department: existing?.department || u.department,
-        email: u.email || existing?.email,
-        phone: u.phone || existing?.phone,
-        jobRole: u.jobRole || existing?.jobRole,
-        createdAt: u.createdAt || existing?.createdAt,
+
+    if (usersResult.status === "fulfilled") {
+      // Server returned the authoritative staff directory: index local users only to
+      // enrich matching server records (e.g. department) and prune stale removed ghosts
+      // such as deleted accounts lingering in browser localStorage.
+      const localByUsername = new Map<string, AppUser>()
+      const localByStaffId = new Map<string, AppUser>()
+      localUsers.forEach((u) => {
+        if (u.username) localByUsername.set(u.username.toLowerCase(), u)
+        if (u.staffId) localByStaffId.set(u.staffId.toLowerCase(), u)
       })
-    })
-    setUsers(Array.from(mergedUsersMap.values()))
+      serverUsers.forEach((u) => {
+        if (
+          !u.username ||
+          u.username.toLowerCase().startsWith("removed_") ||
+          String(u.staffId || "").toLowerCase().startsWith("removed_")
+        ) {
+          return
+        }
+        const key = u.username.toLowerCase()
+        const existing =
+          localByUsername.get(key) ||
+          (u.staffId ? localByStaffId.get(u.staffId.toLowerCase()) : undefined)
+        mergedUsersMap.set(key, {
+          ...existing,
+          ...u,
+          customModules: u.customModules,
+          allowedModules: u.allowedModules || existing?.allowedModules,
+          department: u.department || existing?.department,
+          email: u.email || existing?.email,
+          phone: u.phone || existing?.phone,
+          jobRole: u.jobRole || existing?.jobRole,
+          createdAt: u.createdAt || existing?.createdAt,
+        })
+      })
+      const authoritativeUsers = Array.from(mergedUsersMap.values())
+      RoleDatabase.saveUsers(authoritativeUsers)
+      setUsers(authoritativeUsers)
+    } else {
+      localUsers.forEach((u) => {
+        if (
+          u.username &&
+          !u.username.toLowerCase().includes("parijatham") &&
+          !String(u.name || "").toLowerCase().includes("parijatham")
+        ) {
+          mergedUsersMap.set(u.username.toLowerCase(), { ...u })
+        }
+      })
+      setUsers(Array.from(mergedUsersMap.values()))
+    }
   }
 
   const loadRoleCatalogueFallback = async () => {
@@ -583,6 +697,7 @@ export default function Administration({
   }
 
   const refreshData = () => {
+    void refreshPermissionRequests()
     void refreshAccessGovernance().catch((error) => {
       void loadRoleCatalogueFallback()
         .then(() => setRoleNotice("Role templates loaded. Sign in again if you need to edit permissions or assign staff."))
@@ -599,12 +714,21 @@ export default function Administration({
     let usersReconciled = false
     masterDocs.forEach((doc) => {
       if (!doc || !doc.name) return
+      if (
+        String(doc.name || "").toLowerCase().includes("parijatham") ||
+        String(doc.username || "").toLowerCase().includes("parijatham")
+      ) return
       const cleanName = (doc.name || "").toLowerCase().replace(/dr\.?\s*/, "").replace(/[^a-z0-9]/g, "")
       const docUser = (doc.username || cleanName || `doc_${doc.id.toLowerCase()}`).trim().toLowerCase()
-      const exists = currentUsers.some(
-        (u) => u.username.toLowerCase() === docUser || u.id === `U_${doc.id}`,
+      const existingUser = currentUsers.find(
+        (u) =>
+          (doc.staffId && u.staffId && u.staffId.trim().toLowerCase() === doc.staffId.trim().toLowerCase()) ||
+          (doc.id && u.staffId && u.staffId.trim().toLowerCase() === doc.id.trim().toLowerCase()) ||
+          u.id === doc.id ||
+          u.id === `U_${doc.id}` ||
+          (u.username && u.username.toLowerCase() === docUser),
       )
-      if (!exists) {
+      if (!existingUser) {
         RoleDatabase.upsertUser({
           id: `U_${doc.id}`,
           name: doc.name,
@@ -639,12 +763,15 @@ export default function Administration({
 
   useEffect(() => {
     refreshData()
+    void syncDoctorMasterFromBackend()
+      .then((syncedDocs) => setDoctors(syncedDocs))
+      .catch(() => {})
     void refreshSpecialties().catch(() => {
       setSpecialtyNotice("Unable to load the Specialty Master.")
     })
 
-    const handleDoctorUpdate = () => refreshData()
-    const handleTariffUpdate = () => refreshData()
+    const handleDoctorUpdate = () => setDoctors(getDoctorMaster())
+    const handleTariffUpdate = () => setTariffs(DiagnosticTariffDatabase.getTariffs())
 
     window.addEventListener("doctor_master_updated", handleDoctorUpdate)
     window.addEventListener("diagnostic_tariffs_updated", handleTariffUpdate)
@@ -881,8 +1008,41 @@ export default function Administration({
       const savedRole: AppRole = { ...selectedRole, allowedModules: finalAllowed }
       RoleDatabase.upsertRole(savedRole)
 
-      // Ensure React state maintains the updated role and allowedModules
+      // Ensure React state maintains the updated role and allowedModules, and sync assigned users
       setRoles((prev) => prev.map((r) => (r.id === selectedRole.id ? savedRole : r)))
+      const syncedUsers = RoleDatabase.getUsers().map((u) =>
+        u.roleId === savedRole.id
+          ? { ...u, allowedModules: [...savedRole.allowedModules], customModules: undefined }
+          : u,
+      )
+      syncedUsers.forEach((u) => {
+        if (u.roleId === savedRole.id) RoleDatabase.upsertUser(u)
+      })
+      setUsers(syncedUsers)
+
+      // Sync role updates to doctor master for doctors assigned to this role
+      try {
+        const masterDocs = getDoctorMaster()
+        let docChanged = false
+        masterDocs.forEach((d) => {
+          const linkedUser = syncedUsers.find(
+            (u) =>
+              (d.staffId && u.staffId && u.staffId.trim().toLowerCase() === d.staffId.trim().toLowerCase()) ||
+              u.id === d.id ||
+              u.id === `U_${d.id}` ||
+              (d.username && u.username && u.username.toLowerCase() === d.username.toLowerCase()),
+          )
+          if (d.roleId === savedRole.id || linkedUser?.roleId === savedRole.id) {
+            updateDoctorMaster({ ...d, roleId: savedRole.id }, false)
+            docChanged = true
+          }
+        })
+        if (docChanged) {
+          setDoctors(getDoctorMaster())
+        }
+      } catch {}
+
+      void refreshAccessGovernance().catch(() => {})
 
       setSaveStatus("saved")
       setRoleNotice(
@@ -917,7 +1077,15 @@ export default function Administration({
 
     let newModules: string[]
     if (isCurrentlyFull) {
-      newModules = currentModules.filter(
+      const expanded = currentModules.includes("*")
+        ? Array.from(
+            new Set([
+              ...currentModules.filter((m) => m !== "*"),
+              ...MODULE_CATEGORIES.flatMap((c) => c.modules),
+            ]),
+          )
+        : currentModules
+      newModules = expanded.filter(
         (m) =>
           m !== moduleKey &&
           m !== "*" &&
@@ -938,7 +1106,7 @@ export default function Administration({
 
     const updatedRole = { ...selectedRole, allowedModules: newModules }
     RoleDatabase.upsertRole(updatedRole)
-    setRoles(roles.map((r) => (r.id === selectedRole.id ? updatedRole : r)))
+    setRoles((prev) => prev.map((r) => (r.id === selectedRole.id ? updatedRole : r)))
   }
 
   const isActionGranted = (rules: string[], moduleKey: string, actionKey: string): boolean => {
@@ -979,7 +1147,7 @@ export default function Administration({
 
     const updatedRole = { ...selectedRole, allowedModules: newRules }
     RoleDatabase.upsertRole(updatedRole)
-    setRoles(roles.map((r) => (r.id === selectedRole.id ? updatedRole : r)))
+    setRoles((prev) => prev.map((r) => (r.id === selectedRole.id ? updatedRole : r)))
   }
 
   const selectAllCategoryModules = (categoryModules: string[]) => {
@@ -989,8 +1157,8 @@ export default function Administration({
     )
     const updatedRole = { ...selectedRole, allowedModules: combined }
     RoleDatabase.upsertRole(updatedRole)
-    setRoles(
-      roles.map((r) =>
+    setRoles((prev) =>
+      prev.map((r) =>
         r.id === selectedRole.id ? updatedRole : r,
       ),
     )
@@ -998,14 +1166,22 @@ export default function Administration({
 
   const clearCategoryModules = (categoryModules: string[]) => {
     if (!selectedRole || selectedRoleIsProtected) return
-    const updated = selectedRole.allowedModules.filter((m) => {
+    const expanded = selectedRole.allowedModules.includes("*")
+      ? Array.from(
+          new Set([
+            ...selectedRole.allowedModules.filter((m) => m !== "*"),
+            ...MODULE_CATEGORIES.flatMap((c) => c.modules),
+          ]),
+        )
+      : selectedRole.allowedModules
+    const updated = expanded.filter((m) => {
       const baseMod = m.split(/[.:]/, 1)[0]
-      return !categoryModules.includes(baseMod)
+      return !categoryModules.includes(baseMod) && m !== "*"
     })
     const updatedRole = { ...selectedRole, allowedModules: updated }
     RoleDatabase.upsertRole(updatedRole)
-    setRoles(
-      roles.map((r) =>
+    setRoles((prev) =>
+      prev.map((r) =>
         r.id === selectedRole.id ? updatedRole : r,
       ),
     )
@@ -1114,6 +1290,18 @@ export default function Administration({
     }
     RoleDatabase.upsertUser({ ...user, status: nextStatus })
     setUsers((prev) => prev.map((u) => (u.id === user.id ? { ...u, status: nextStatus } : u)))
+    const linkedDoc = getDoctorMaster().find(
+      (d) =>
+        (user.staffId && d.staffId && d.staffId.trim().toLowerCase() === user.staffId.trim().toLowerCase()) ||
+        (user.staffId && d.id && d.id.trim().toLowerCase() === user.staffId.trim().toLowerCase()) ||
+        d.id === user.id ||
+        (user.id && user.id.startsWith("U_") && d.id === user.id.replace(/^U_/, "")) ||
+        (d.username && user.username && d.username.trim().toLowerCase() === user.username.trim().toLowerCase()),
+    )
+    if (linkedDoc) {
+      updateDoctorMaster({ ...linkedDoc, verified: nextStatus === "Active" })
+      setDoctors(getDoctorMaster())
+    }
     setUserNotice(`User @${user.username} is now ${nextStatus}.`)
     try {
       await refreshAccessGovernance()
@@ -1155,9 +1343,11 @@ export default function Administration({
     }
 
     const currentUsers = RoleDatabase.getUsers()
+    const targetStaffId = (editingUser.staffId || "").trim().toLowerCase()
     const existingIndex = currentUsers.findIndex(
       (u) =>
         u.id === editingUser.id ||
+        (targetStaffId && u.staffId && u.staffId.trim().toLowerCase() === targetStaffId) ||
         (u.username && u.username.toLowerCase() === trimmedUsername),
     )
     const existingUser = existingIndex >= 0 ? currentUsers[existingIndex] : null
@@ -1175,13 +1365,13 @@ export default function Administration({
         : existingUser?.password || ""
 
     const role = roles.find((item) => item.id === editingUser.roleId)
-    const effectiveAllowed =
-      Array.isArray(editingUser.customModules) && editingUser.customModules.length > 0
-        ? editingUser.customModules
-        : role?.allowedModules || []
+    const hasExplicitOverrides = Array.isArray(editingUser.customModules)
+    const effectiveAllowed = hasExplicitOverrides
+      ? editingUser.customModules!
+      : role?.allowedModules || []
 
     const userToSave: AppUser = {
-      id: editingUser.id || existingUser?.id || `U_${Date.now()}`,
+      id: existingUser?.id || editingUser.id || `U_${Date.now()}`,
       name: trimmedName,
       username: trimmedUsername,
       password: passwordToSave,
@@ -1193,57 +1383,63 @@ export default function Administration({
       status: editingUser.status || "Active",
       department: editingUser.department || existingUser?.department,
       allowedModules: effectiveAllowed,
-      customModules:
-        editingUser.customModules && editingUser.customModules.length > 0
-          ? editingUser.customModules
-          : undefined,
+      customModules: hasExplicitOverrides ? editingUser.customModules : undefined,
     }
 
     // 1. Instantly save to RoleDatabase (localStorage + memory)
     const updatedUsers = RoleDatabase.upsertUser(userToSave)
     setUsers(updatedUsers)
 
-    // 2. If assigned role is a doctor, automatically sync to doctor master
+    // 2. Synchronize with Doctor Master (both local and backend)
     const isDoctor =
       userToSave.roleId === "ROLE_DOCTOR" ||
       userToSave.roleId.toLowerCase().includes("doctor") ||
       userToSave.roleId.toLowerCase().includes("surgeon")
 
-    if (isDoctor) {
-      try {
-        const masterDocs = getDoctorMaster()
-        const existingDoc = masterDocs.find(
-          (d) =>
-            d.id === userToSave.id ||
-            (d.username && d.username.toLowerCase() === userToSave.username.toLowerCase()),
-        )
-        if (existingDoc) {
-          updateDoctorMaster({
-            ...existingDoc,
-            name: userToSave.name,
-            specialty: userDoctorDetails.specialty,
-            qualification: userDoctorDetails.qualification,
-            room: userDoctorDetails.room,
-            consultationFee: userDoctorDetails.consultationFee,
-          })
-        } else {
-          addDoctorMaster({
-            id: userToSave.id,
-            name: userToSave.name,
-            username: userToSave.username,
-            staffId: userToSave.staffId,
-            specialty: userDoctorDetails.specialty,
-            qualification: userDoctorDetails.qualification,
-            room: userDoctorDetails.room,
-            consultationFee: userDoctorDetails.consultationFee,
-            section: "Main",
-            verified: true,
-          })
-        }
+    try {
+      const masterDocs = getDoctorMaster()
+      const existingDoc = masterDocs.find(
+        (d) =>
+          (userToSave.staffId && d.staffId && d.staffId.trim().toLowerCase() === userToSave.staffId.trim().toLowerCase()) ||
+          (userToSave.staffId && d.id && d.id.trim().toLowerCase() === userToSave.staffId.trim().toLowerCase()) ||
+          d.id === userToSave.id ||
+          (userToSave.id && userToSave.id.startsWith("U_") && d.id === userToSave.id.replace(/^U_/, "")) ||
+          (d.username && userToSave.username && d.username.trim().toLowerCase() === userToSave.username.toLowerCase()),
+      )
+      if (existingDoc) {
+        updateDoctorMaster({
+          ...existingDoc,
+          name: userToSave.name,
+          username: userToSave.username,
+          staffId: userToSave.staffId || existingDoc.staffId,
+          roleId: userToSave.roleId,
+          verified: userToSave.status === "Active",
+          specialty: userDoctorDetails.specialty || existingDoc.specialty,
+          qualification: userDoctorDetails.qualification || existingDoc.qualification,
+          room: userDoctorDetails.room || existingDoc.room,
+          consultationFee: userDoctorDetails.consultationFee ?? existingDoc.consultationFee,
+        })
         setDoctors(getDoctorMaster())
-      } catch (err) {
-        console.warn("Could not sync doctor master:", err)
+      } else if (isDoctor) {
+        addDoctorMaster({
+          id: userToSave.staffId && userToSave.staffId.startsWith("DOC-")
+            ? userToSave.staffId
+            : (userToSave.id.startsWith("DOC-") ? userToSave.id : `DOC-${userToSave.staffId.replace(/\D/g, "") || Date.now()}`),
+          name: userToSave.name,
+          username: userToSave.username,
+          staffId: userToSave.staffId,
+          roleId: userToSave.roleId,
+          specialty: userDoctorDetails.specialty || userToSave.department || "General Medicine",
+          qualification: userDoctorDetails.qualification || "M.B.B.S.",
+          room: userDoctorDetails.room || "Room 101",
+          consultationFee: userDoctorDetails.consultationFee || 500,
+          section: "Main",
+          verified: userToSave.status === "Active",
+        })
+        setDoctors(getDoctorMaster())
       }
+    } catch (err) {
+      console.warn("Could not sync doctor master:", err)
     }
 
     // 3. Immediately close modal card and clear editing state
@@ -1282,6 +1478,28 @@ export default function Administration({
           body: JSON.stringify(payload),
         },
       )
+      if (role && !role.id.toUpperCase().includes("ADMIN") && Array.isArray(userToSave.customModules)) {
+        const syncedRole: AppRole = { ...role, allowedModules: [...effectiveAllowed] }
+        RoleDatabase.upsertRole(syncedRole)
+        setRoles((prev) => prev.map((r) => (r.id === syncedRole.id ? syncedRole : r)))
+        const syncedUsers = RoleDatabase.getUsers().map((u) =>
+          u.roleId === syncedRole.id
+            ? { ...u, allowedModules: [...effectiveAllowed], customModules: undefined }
+            : u,
+        )
+        syncedUsers.forEach((u) => {
+          if (u.roleId === syncedRole.id) RoleDatabase.upsertUser(u)
+        })
+        setUsers(syncedUsers)
+        await apiFetch(`/api/admin/roles/${encodeURIComponent(syncedRole.id)}`, {
+          method: "PUT",
+          body: JSON.stringify({
+            allowedModules: effectiveAllowed,
+            name: syncedRole.name,
+            status: syncedRole.status,
+          }),
+        }).catch(() => {})
+      }
       void refreshAccessGovernance().catch(() => {})
     } catch (apiError) {
       console.warn("Backend user sync notice:", apiError)
@@ -1433,7 +1651,7 @@ export default function Administration({
       return
     }
 
-    const isNew = !doctors.some((d) => d.id === editingDoctor.id)
+    const isNew = !doctors.some((d) => d.id === editingDoctor.id || (d.staffId && editingDoctor.staffId && d.staffId === editingDoctor.staffId))
     let updatedDocs: MasterDoctor[]
 
     // Generate clean authoritative DOC-xxxx ID if needed
@@ -1561,21 +1779,63 @@ export default function Administration({
     ]
     const roleAllowed = baseAllowed.includes("doctor_portal") ? baseAllowed : ["doctor_portal", ...baseAllowed]
 
+    const currentUsers = RoleDatabase.getUsers()
+    const targetStaffId = (finalDoc.staffId || "").trim().toLowerCase()
+    const targetDocId = (finalDoc.id || "").trim().toLowerCase()
+    const targetUsername = (finalDoc.username || "").trim().toLowerCase()
+    const existingUser = currentUsers.find(
+      (u) =>
+        (targetStaffId && u.staffId && u.staffId.trim().toLowerCase() === targetStaffId) ||
+        (targetDocId && u.staffId && u.staffId.trim().toLowerCase() === targetDocId) ||
+        u.id === finalDoc.id ||
+        u.id === `U_${finalDoc.id}` ||
+        (targetUsername && u.username && u.username.trim().toLowerCase() === targetUsername),
+    )
+
     const docUser: AppUser = {
-      id: `U_${finalDoc.id}`,
+      id: existingUser ? existingUser.id : (finalDoc.id.startsWith("U_") ? finalDoc.id : `U_${finalDoc.id}`),
       name: finalDoc.name,
       username: finalDoc.username,
-      password: docPassword,
-      staffId: finalDoc.staffId || finalDoc.id,
+      password: docPassword || existingUser?.password || "",
+      staffId: finalDoc.staffId || existingUser?.staffId || finalDoc.id,
       roleId: assignedRoleId,
       status: finalDoc.verified ? "Active" : "Inactive",
-      department: finalDoc.specialty || "Clinical",
-      allowedModules: roleAllowed,
+      department: finalDoc.specialty || existingUser?.department || "Clinical",
+      allowedModules: existingUser?.customModules || roleAllowed,
+      customModules: existingUser?.customModules,
     }
 
     // 1. Instantly update RoleDatabase and users state
     const updatedUsers = RoleDatabase.upsertUser(docUser)
     setUsers(updatedUsers)
+
+    // Sync to backend user record
+    try {
+      const userPayload = {
+        username: docUser.username,
+        password: docPassword || undefined,
+        name: docUser.name,
+        staffId: docUser.staffId,
+        roleId: docUser.roleId,
+        status: docUser.status,
+        department: docUser.department,
+        allowedModules: docUser.allowedModules,
+      }
+      if (existingUser) {
+        await apiFetch(`/api/admin/users/${encodeURIComponent(docUser.id)}`, {
+          method: "PUT",
+          body: JSON.stringify(userPayload),
+        }).catch(() => {})
+      } else {
+        await apiFetch("/api/admin/users/create", {
+          method: "POST",
+          body: JSON.stringify(userPayload),
+        }).catch(() => {})
+      }
+    } catch {}
+    if (backendSynced) {
+      void refreshAccessGovernance().catch(() => {})
+    }
 
     // 2. Immediately close modal and clear editing doctor
     setShowDoctorModal(false)
@@ -1583,7 +1843,7 @@ export default function Administration({
 
     // 3. Show clear feedback toast and banner
     const syncStatusText = backendSynced ? " (Synced with Server)" : " (Saved to Local Roster)"
-    const docSuccessMsg = `Doctor "${finalDoc.name}" saved with role "${doctorRole?.name || assignedRoleId}" and login ID "@${finalDoc.username}"${docPassword ? "" : " (login inactive: set a password)"}${syncStatusText}!`
+    const docSuccessMsg = `Doctor "${finalDoc.name}" saved with role "${doctorRole?.name || assignedRoleId}" and login ID "@${finalDoc.username}"${isNew && !docPassword ? " (login inactive: set a password)" : ""}${syncStatusText}!`
     toast.success(docSuccessMsg, { duration: 5000, id: "doctor-saved-toast" })
     setDoctorNotice(docSuccessMsg)
     setTimeout(() => setDoctorNotice(""), 6000)
@@ -1755,34 +2015,47 @@ export default function Administration({
       r.id.toLowerCase().includes(roleSearch.toLowerCase()),
   )
 
-  const filteredUsers = users.filter((u) => {
-    const matchesSearch =
-      u.name.toLowerCase().includes(userSearch.toLowerCase()) ||
-      u.username.toLowerCase().includes(userSearch.toLowerCase()) ||
-      u.staffId.toLowerCase().includes(userSearch.toLowerCase())
-    const matchesRole = userRoleFilter === "all" || u.roleId === userRoleFilter
-    const matchesStatus =
-      userStatusFilter === "all" || (u.status || "Active") === userStatusFilter
-    return matchesSearch && matchesRole && matchesStatus
-  })
+  const compareNames = (a: string, b: string) =>
+    a
+      .replace(/^dr\.?\s+/i, "")
+      .trim()
+      .localeCompare(b.replace(/^dr\.?\s+/i, "").trim(), undefined, {
+        sensitivity: "base",
+        numeric: true,
+      })
 
-  const filteredDoctors = doctors.filter((d) => {
-    const q = doctorSearch.toLowerCase()
-    const matchesSearch =
-      d.name.toLowerCase().includes(q) ||
-      (d.specialty || "").toLowerCase().includes(q) ||
-      d.qualification.toLowerCase().includes(q) ||
-      d.staffId.toLowerCase().includes(q) ||
-      d.room.toLowerCase().includes(q) ||
-      (d.username || "").toLowerCase().includes(q)
-    const matchesSection =
-      doctorSectionFilter === "all" || d.section === doctorSectionFilter
-    const matchesStatus =
-      doctorStatusFilter === "all" ||
-      (doctorStatusFilter === "active" && d.verified) ||
-      (doctorStatusFilter === "unverified" && !d.verified)
-    return matchesSearch && matchesSection && matchesStatus
-  })
+  const filteredUsers = users
+    .filter((u) => {
+      const matchesSearch =
+        u.name.toLowerCase().includes(userSearch.toLowerCase()) ||
+        u.username.toLowerCase().includes(userSearch.toLowerCase()) ||
+        u.staffId.toLowerCase().includes(userSearch.toLowerCase())
+      const matchesRole = userRoleFilter === "all" || u.roleId === userRoleFilter
+      const matchesStatus =
+        userStatusFilter === "all" || (u.status || "Active") === userStatusFilter
+      return matchesSearch && matchesRole && matchesStatus
+    })
+    .sort((a, b) => compareNames(a.name || "", b.name || ""))
+
+  const filteredDoctors = doctors
+    .filter((d) => {
+      const q = doctorSearch.toLowerCase()
+      const matchesSearch =
+        d.name.toLowerCase().includes(q) ||
+        (d.specialty || "").toLowerCase().includes(q) ||
+        d.qualification.toLowerCase().includes(q) ||
+        d.staffId.toLowerCase().includes(q) ||
+        d.room.toLowerCase().includes(q) ||
+        (d.username || "").toLowerCase().includes(q)
+      const matchesSection =
+        doctorSectionFilter === "all" || d.section === doctorSectionFilter
+      const matchesStatus =
+        doctorStatusFilter === "all" ||
+        (doctorStatusFilter === "active" && d.verified) ||
+        (doctorStatusFilter === "unverified" && !d.verified)
+      return matchesSearch && matchesSection && matchesStatus
+    })
+    .sort((a, b) => compareNames(a.name || "", b.name || ""))
 
   const filteredAuditLogs = auditLogs.filter((log) => {
     const matchesSearch =
@@ -2068,6 +2341,11 @@ export default function Administration({
               label: "Hospital Staff & Users",
               count: users.length,
             },
+            {
+              id: "permission_requests",
+              label: "Permission Requests",
+              count: permissionRequests.filter((r) => r.status === "PENDING").length,
+            },
             { id: "audit", label: "Activity Log", count: auditLogs.length },
             { id: "settings", label: "Settings" },
           ].map((tab) => {
@@ -2102,6 +2380,23 @@ export default function Administration({
 
       {/* ── Main Tab Content Container ─────────────────────────────────── */}
       <div className="px-8 py-6 flex-1 flex flex-col min-h-0 bg-[#F4F7FB]">
+        {activeTab !== "permission_requests" && permissionRequests.some((r) => r.status === "PENDING") && (
+          <div className="mb-4 bg-amber-50 border border-amber-300 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-2xs">
+            <div className="flex items-center gap-2 text-[12.5px] text-amber-950 font-semibold">
+              <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>
+                {permissionRequests.filter((r) => r.status === "PENDING").length} pending module permission request(s) awaiting administrator review.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab("permission_requests")}
+              className="px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white text-[12px] font-semibold cursor-pointer shrink-0"
+            >
+              Review Permission Requests →
+            </button>
+          </div>
+        )}
         {activeTab === "overview" && (
           <div className="space-y-5 w-full">
             <div className="rounded-xl border border-blue-100 bg-gradient-to-r from-[#0C2461] via-[#1447A6] to-[#2563D9] px-6 py-5 text-white shadow-sm">
@@ -2572,23 +2867,6 @@ export default function Administration({
                   <Stethoscope size={15} />
                   <span>Live Doctors Workspace & Patient Oversight</span>
                 </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDoctorSubTab("availability")
-                    setAdminInspectingDoctor(null)
-                  }}
-                  className={`flex items-center gap-2 px-3.5 py-1.5 text-[12.5px] font-bold rounded-md transition-all cursor-pointer ${
-                    doctorSubTab === "availability"
-                      ? "bg-[#1B4FD8] text-white shadow-xs"
-                      : "bg-[#F1F5F9] text-[#475569] hover:bg-[#E2E8F0] hover:text-[#0F172A]"
-                  }`}
-                >
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                  <Stethoscope size={15} />
-                  <span>Availability & Assignment Engine</span>
-                </button>
               </div>
 
               {doctorSubTab === "directory" ? (
@@ -2860,6 +3138,8 @@ export default function Administration({
                                       .replace(/[^a-z0-9]/g, "")
                                     const docUser = users.find(
                                       (u) =>
+                                        (d.staffId && u.staffId && u.staffId.trim().toLowerCase() === d.staffId.trim().toLowerCase()) ||
+                                        (d.id && u.staffId && u.staffId.trim().toLowerCase() === d.id.trim().toLowerCase()) ||
                                         u.id === d.id ||
                                         u.id === `U_${d.id}` ||
                                         (u.username &&
@@ -2871,8 +3151,10 @@ export default function Administration({
                                     )
                                     setEditingDoctor({
                                       ...d,
+                                      staffId: d.staffId || docUser?.staffId || d.id,
                                       roleId: d.roleId || docUser?.roleId || "ROLE_DOCTOR",
                                       password: d.password || docUser?.password || "",
+                                      verified: docUser ? docUser.status === "Active" : (d.verified !== false),
                                     })
                                     setShowDoctorModal(true)
                                   }}
@@ -2899,11 +3181,6 @@ export default function Administration({
                 </table>
               </div>
             </div>
-            )}
-
-            {/* DOCTOR AVAILABILITY & ASSIGNMENT ENGINE VIEW */}
-            {doctorSubTab === "availability" && (
-              <DoctorAvailabilityDashboard />
             )}
           </div>
         )}
@@ -3169,9 +3446,35 @@ export default function Administration({
                             <div className="flex items-center justify-end gap-2">
                               <button
                                 onClick={() => {
+                                  const matchedDoc = doctors.find(
+                                    (d) =>
+                                      (u.staffId && d.staffId && d.staffId.trim().toLowerCase() === u.staffId.trim().toLowerCase()) ||
+                                      (u.staffId && d.id && d.id.trim().toLowerCase() === u.staffId.trim().toLowerCase()) ||
+                                      d.id === u.id ||
+                                      (u.id && u.id.startsWith("U_") && d.id === u.id.replace(/^U_/, "")) ||
+                                      (d.username && u.username && d.username.trim().toLowerCase() === u.username.trim().toLowerCase()),
+                                  )
+                                  if (matchedDoc) {
+                                    setUserDoctorDetails({
+                                      specialty: matchedDoc.specialty || u.department || "General Medicine",
+                                      qualification: matchedDoc.qualification || "MBBS, MD",
+                                      room: matchedDoc.room || "Room 101",
+                                      consultationFee: matchedDoc.consultationFee ?? 0,
+                                    })
+                                  } else {
+                                    setUserDoctorDetails({
+                                      specialty: u.department || "General Medicine",
+                                      qualification: "MBBS, MD",
+                                      room: "Room 101",
+                                      consultationFee: 0,
+                                    })
+                                  }
                                   setEditingUser({
                                     ...u,
-                                    customModules: u.customModules || (u.allowedModules && u.allowedModules.length > 0 ? u.allowedModules : undefined),
+                                    customModules:
+                                      Array.isArray(u.customModules) && u.customModules.length > 0
+                                        ? [...u.customModules]
+                                        : undefined,
                                   })
                                   setShowUserModal(true)
                                 }}
@@ -3404,9 +3707,13 @@ export default function Administration({
                         </span>
                       </div>
                       <p className="text-[12px] text-[#64748B] mt-0.5">
-                        {selectedRoleIsProtected
-                          ? "This protected System Administrator role maintains unrestricted access across all hospital suites."
-                          : "Configure granular action-level permissions (View, Create, Edit, Delete, Approve, Export) for this role."}
+                        {selectedRoleIsProtected ? (
+                          <span className="inline-flex items-center gap-1.5 text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded font-semibold">
+                            🔒 Protected Root Role: Select any other role from the left sidebar (e.g. Doctor, Pharmacist, Nurse) to edit permissions.
+                          </span>
+                        ) : (
+                          "Configure granular action-level permissions (View, Create, Edit, Delete, Approve, Export) for this role."
+                        )}
                       </p>
                     </div>
 
@@ -3827,6 +4134,195 @@ export default function Administration({
           </div>
         )}
 
+        {/* ── PERMISSION REQUESTS TAB ──────────────────────────────────── */}
+        {activeTab === "permission_requests" && (
+          <div className="bg-white border border-[#DDE2EC] flex flex-col flex-1 overflow-hidden shadow-sm">
+            <div className="p-4 border-b border-[#DDE2EC] bg-[#F8FAFC] flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-[14px] font-bold text-[#0F172A] flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-[#1B4FD8]" />
+                  <span>Employee Module Permission Requests</span>
+                </h2>
+                <p className="text-[12px] text-[#64748B] mt-0.5">
+                  Review staff access requests. Individual approval grants access only to the requesting employee; Role-Wide approval updates the role template and all assigned staff.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                {(["ALL", "PENDING", "APPROVED", "REJECTED"] as const).map((st) => {
+                  const cnt =
+                    st === "ALL"
+                      ? permissionRequests.length
+                      : permissionRequests.filter((r) => r.status === st).length
+                  const active = permReqFilter === st
+                  return (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setPermReqFilter(st)}
+                      className={`px-3 py-1.5 text-[12px] font-semibold border cursor-pointer transition-colors ${
+                        active
+                          ? "bg-[#1B4FD8] text-white border-[#1B4FD8]"
+                          : "bg-white text-[#475569] border-[#DDE2EC] hover:border-blue-300"
+                      }`}
+                    >
+                      {st === "ALL" ? "All" : st.charAt(0) + st.slice(1).toLowerCase()} ({cnt})
+                    </button>
+                  )
+                })}
+                <button
+                  type="button"
+                  onClick={() => void refreshPermissionRequests()}
+                  disabled={permReqLoading}
+                  className="px-3 py-1.5 text-[12px] font-semibold bg-white border border-[#DDE2EC] text-[#334155] hover:bg-slate-50 cursor-pointer"
+                >
+                  {permReqLoading ? "Refreshing..." : "Refresh"}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              {permissionRequests.filter((r) => permReqFilter === "ALL" || r.status === permReqFilter).length === 0 ? (
+                <div className="py-12 text-center text-[13px] text-[#64748B]">
+                  No {permReqFilter === "ALL" ? "" : permReqFilter.toLowerCase() + " "}permission requests found.
+                </div>
+              ) : (
+                permissionRequests
+                  .filter((r) => permReqFilter === "ALL" || r.status === permReqFilter)
+                  .map((req) => {
+                    const isPending = req.status === "PENDING"
+                    const isApproved = req.status === "APPROVED"
+                    const isRejecting = rejectingReqId === req.id
+                    const isBusy = processingReqId === req.id
+                    return (
+                      <div
+                        key={req.id}
+                        className="border border-[#DDE2EC] bg-white p-4 space-y-3 shadow-2xs"
+                      >
+                        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-[13.5px] font-bold text-[#0F172A]">{req.employeeName}</span>
+                              <span className="px-2 py-0.5 text-[11px] font-mono bg-slate-100 text-slate-700 border border-slate-200">
+                                {req.employeeId} · @{req.employeeUsername}
+                              </span>
+                              <span className="px-2 py-0.5 text-[11px] font-semibold bg-blue-50 text-[#1B4FD8] border border-blue-200">
+                                {req.assignedRole}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 text-[10.5px] font-bold uppercase border inline-flex items-center gap-1 ${
+                                  isPending
+                                    ? "bg-amber-50 text-amber-800 border-amber-200"
+                                    : isApproved
+                                      ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                      : "bg-rose-50 text-rose-800 border-rose-200"
+                                }`}
+                              >
+                                {isPending && <Clock className="w-3 h-3" />}
+                                {isApproved && <CheckCircle2 className="w-3 h-3" />}
+                                {!isPending && !isApproved && <XCircle className="w-3 h-3" />}
+                                {req.status}
+                              </span>
+                            </div>
+                            <div className="text-[12.5px] text-[#334155]">
+                              Requested Module:{" "}
+                              <strong className="text-[#0F172A]">
+                                {req.requestedModuleLabel || req.requestedModule}
+                              </strong>{" "}
+                              <span className="font-mono text-[11px] text-[#64748B]">({req.requestedModule})</span>
+                            </div>
+                            <div className="text-[12px] text-[#475569]">
+                              <strong>Reason:</strong> {req.reason}
+                            </div>
+                            <div className="text-[11px] text-[#64748B]">
+                              Submitted: {req.createdAt ? new Date(req.createdAt).toLocaleString("en-IN") : "—"}
+                              {req.reviewedBy && (
+                                <>
+                                  {" · "}
+                                  Reviewed by <strong>{req.reviewedBy}</strong>
+                                  {req.reviewedAt ? ` on ${new Date(req.reviewedAt).toLocaleString("en-IN")}` : ""}
+                                  {req.approvalScope ? ` (${req.approvalScope === "ROLE_WIDE" ? "Role-Wide" : "Individual"})` : ""}
+                                </>
+                              )}
+                            </div>
+                            {req.status === "REJECTED" && req.rejectionReason && (
+                              <div className="text-[12px] text-rose-800 bg-rose-50 border border-rose-200 px-3 py-1.5 mt-1">
+                                <strong>Rejection Reason:</strong> {req.rejectionReason}
+                              </div>
+                            )}
+                          </div>
+
+                          {isPending && (
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleApprovePermissionRequest(req, "INDIVIDUAL")}
+                                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-[12px] font-semibold cursor-pointer disabled:opacity-50"
+                              >
+                                Approve (Individual)
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleApprovePermissionRequest(req, "ROLE_WIDE")}
+                                className="px-3 py-1.5 bg-[#1B4FD8] hover:bg-[#1740B4] text-white text-[12px] font-semibold cursor-pointer disabled:opacity-50"
+                              >
+                                Approve (Role-Wide)
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => {
+                                  setRejectingReqId(isRejecting ? null : req.id)
+                                  setRejectionReasonInput("")
+                                }}
+                                className="px-3 py-1.5 bg-white hover:bg-rose-50 text-rose-700 border border-rose-300 text-[12px] font-semibold cursor-pointer disabled:opacity-50"
+                              >
+                                Reject
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        {isPending && isRejecting && (
+                          <div className="bg-rose-50/70 border border-rose-200 p-3 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                            <input
+                              type="text"
+                              value={rejectionReasonInput}
+                              onChange={(e) => setRejectionReasonInput(e.target.value)}
+                              placeholder="Enter required rejection reason..."
+                              className="flex-1 bg-white border border-rose-300 px-3 py-1.5 text-[12.5px] text-[#0F172A] focus:outline-none focus:border-rose-500"
+                            />
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleRejectPermissionRequest(req)}
+                                className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-[12px] font-semibold cursor-pointer disabled:opacity-50"
+                              >
+                                Confirm Reject
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRejectingReqId(null)
+                                  setRejectionReasonInput("")
+                                }}
+                                className="px-3 py-1.5 bg-white border border-slate-300 text-slate-700 text-[12px] font-semibold cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })
+              )}
+            </div>
+          </div>
+        )}
+
         {/* ── TAB 4: AUDIT LOGS ─────────────────────────────────────────── */}
         {activeTab === "audit" && (
           <div className="bg-white border border-[#DDE2EC] flex flex-col flex-1 overflow-hidden shadow-sm">
@@ -3877,6 +4373,16 @@ export default function Administration({
               </div>
 
               <div className="flex items-center gap-2">
+                <button
+                  onClick={() => {
+                    AuditDatabase.clearLogs()
+                    setAuditLogs([])
+                    setAuditTotal(0)
+                  }}
+                  className="bg-white hover:bg-red-50 text-red-600 text-[12.5px] font-semibold px-3 py-1.5 border border-red-200 transition-colors shadow-sm cursor-pointer"
+                >
+                  Clear Logs
+                </button>
                 <button
                   onClick={() => alert("Audit log report exported to CSV.")}
                   className="bg-white hover:bg-gray-50 text-[#334155] text-[12.5px] font-semibold px-3 py-1.5 border border-[#CBD5E1] transition-colors shadow-sm cursor-pointer"
@@ -4062,10 +4568,10 @@ export default function Administration({
                 <div className="flex items-center justify-between p-4 bg-rose-50/50 border border-rose-200">
                   <div>
                     <div className="font-bold text-rose-900 text-[13.5px]">
-                      Wipe All Patient &amp; Test Data
+                      Purge Confirmed Test Seeds
                     </div>
                     <div className="text-[11.5px] text-rose-700">
-                      Remove all patients, encounters, queue entries, visits, and billing claims to start from a completely clean slate.
+                      Targeted removal of confirmed legacy test patients, test encounters, and test doctor seeds. Genuine records and admin credentials are preserved.
                     </div>
                   </div>
                   <button
@@ -4073,15 +4579,16 @@ export default function Administration({
                     onClick={() => {
                       if (
                         window.confirm(
-                          "⚠️ Reset Application to Clean Slate?\n\nThis will completely remove all patients, visits, queue records, lab orders, pharmacy dispensing, and invoices so you can test from scratch.\n\nUser logins, roles, and rate cards will be preserved.\n\nClick OK to proceed.",
+                          "Purge confirmed legacy seed test data?\n\nThis will remove only known sample test patients and encounters while preserving genuine patients, doctors, logins, and configurations.\n\nClick OK to proceed.",
                         )
                       ) {
-                        clearAllApplicationData()
+                        const res = purgeConfirmedTestSeeds()
+                        toast.success(`Test records purged: ${res.patientsRemoved} patients, ${res.encountersRemoved} encounters, ${res.doctorsRemoved} doctors.`)
                       }
                     }}
                     className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-[12.5px] font-bold shadow-xs transition-colors cursor-pointer whitespace-nowrap"
                   >
-                    🧹 Clear All Data
+                    🧹 Clean Test Data
                   </button>
                 </div>
               </div>
@@ -4468,6 +4975,7 @@ export default function Administration({
                   </div>
                   <input
                     type="text"
+                    autoComplete="new-password"
                     value={editingDoctor.password || ""}
                     onChange={(e) =>
                       setEditingDoctor({
@@ -4475,11 +4983,13 @@ export default function Administration({
                         password: e.target.value,
                       })
                     }
-                    placeholder="Min. 8 characters"
+                    placeholder={doctors.some((d) => d.id === editingDoctor.id || (d.staffId && editingDoctor.staffId && d.staffId === editingDoctor.staffId)) ? "Leave blank to keep existing password" : "Min. 8 characters"}
                     className="w-full bg-white border border-[#DDE2EC] px-3.5 py-2 text-[13px] text-[#0F172A] font-mono focus:outline-none focus:border-[#1B4FD8]"
                   />
                   <p className="mt-1 text-[11px] text-[#64748B]">
-                    Leave blank to create the login inactive until a password is set.
+                    {doctors.some((d) => d.id === editingDoctor.id || (d.staffId && editingDoctor.staffId && d.staffId === editingDoctor.staffId))
+                      ? "Leave blank to keep the doctor's current login password unchanged."
+                      : "Leave blank to create the login inactive until a password is set."}
                   </p>
                 </div>
               </div>
@@ -4943,7 +5453,7 @@ export default function Administration({
                   <select
                     value={editingUser.roleId}
                     onChange={(e) =>
-                      setEditingUser({ ...editingUser, roleId: e.target.value })
+                      setEditingUser({ ...editingUser, roleId: e.target.value, customModules: undefined })
                     }
                     disabled={editingUser.roleId === "ROLE_ADMIN" || editingUser.username === "admin"}
                     className="w-full bg-white border border-[#DDE2EC] px-3.5 py-2 text-[13px] text-[#0F172A] focus:outline-none focus:border-[#1B4FD8] font-semibold cursor-pointer disabled:bg-gray-100 disabled:text-gray-600"
@@ -5047,6 +5557,7 @@ export default function Administration({
                         <option value="Obstetrics & Gynecology">Obstetrics & Gynecology</option>
                         <option value="Neurology">Neurology</option>
                         <option value="General Surgery">General Surgery</option>
+                        <option value="Emergency">Emergency</option>
                         <option value="Emergency Medicine">Emergency Medicine</option>
                         <option value="Pathology">Pathology</option>
                         <option value="Radiology">Radiology</option>
@@ -5129,11 +5640,11 @@ export default function Administration({
                   <label className="flex items-center gap-2 cursor-pointer bg-white px-3 py-1.5 border border-slate-300 rounded shadow-xs">
                     <input
                       type="checkbox"
-                      checked={Array.isArray(editingUser.customModules) && editingUser.customModules.length > 0}
+                      checked={Array.isArray(editingUser.customModules)}
                       onChange={(e) => {
                         if (e.target.checked) {
                           const baseRole = roles.find((r) => r.id === editingUser.roleId)
-                          const initialModules = baseRole?.allowedModules?.length
+                          const initialModules = Array.isArray(baseRole?.allowedModules)
                             ? [...baseRole.allowedModules]
                             : ["dashboard"]
                           setEditingUser({ ...editingUser, customModules: initialModules })
@@ -5150,7 +5661,7 @@ export default function Administration({
                 </div>
 
                 {/* If custom overrides are OFF: show role default info */}
-                {(!editingUser.customModules || editingUser.customModules.length === 0) ? (
+                {!Array.isArray(editingUser.customModules) ? (
                   <div className="bg-blue-50/60 border border-blue-200 p-3 text-[12px] text-blue-900 flex items-center justify-between">
                     <div className="flex items-center gap-2">
                       <span className="text-blue-600 font-bold">ℹ️</span>
@@ -5219,7 +5730,11 @@ export default function Administration({
                     {/* Categorized module checkboxes */}
                     <div className="grid grid-cols-2 gap-2 max-h-56 overflow-y-auto p-2 bg-white border border-slate-200">
                       {ALL_ADMIN_ASSIGNABLE_MODULES.map((mod) => {
-                        const isChecked = editingUser.customModules?.includes(mod.key)
+                        const aliases = USER_MODAL_MODULE_ALIASES[mod.key] || [mod.key]
+                        const canonicalKey = getCanonicalModuleKey(mod.key)
+                        const isChecked = editingUser.customModules?.some((m) =>
+                          aliases.some((a) => m === a || m === "*" || m.startsWith(a + ":") || m.startsWith(a + ".")),
+                        )
                         return (
                           <label
                             key={mod.key}
@@ -5234,15 +5749,26 @@ export default function Administration({
                               checked={Boolean(isChecked)}
                               onChange={(e) => {
                                 const current = editingUser.customModules || []
+                                const expanded = current.includes("*")
+                                  ? Array.from(
+                                      new Set([
+                                        ...current.filter((k) => k !== "*"),
+                                        ...ALL_ADMIN_ASSIGNABLE_MODULES.map((m) => getCanonicalModuleKey(m.key)),
+                                      ]),
+                                    )
+                                  : current
+                                const cleaned = expanded.filter(
+                                  (k) => !aliases.some((a) => k === a || k.startsWith(a + ":") || k.startsWith(a + ".")),
+                                )
                                 if (e.target.checked) {
                                   setEditingUser({
                                     ...editingUser,
-                                    customModules: [...current, mod.key],
+                                    customModules: [...cleaned, canonicalKey],
                                   })
                                 } else {
                                   setEditingUser({
                                     ...editingUser,
-                                    customModules: current.filter((k) => k !== mod.key),
+                                    customModules: cleaned,
                                   })
                                 }
                               }}

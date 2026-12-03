@@ -24,6 +24,19 @@ import toast from "react-hot-toast"
 import PageHeader from "../components/PageHeader"
 import InvoicePrintModal from "../components/InvoicePrintModal"
 
+/** Shared line-item calculation using split CGST/SGST rounding so row totals always equal Subtotal + CGST + SGST. */
+function computeLineAmounts(mrp: number, qty: number, taxRate: number, itemDisc = 0) {
+  const gross = +(qty * mrp).toFixed(2)
+  const discAmt = +(gross * (itemDisc / 100)).toFixed(2)
+  const taxable = +(gross - discAmt).toFixed(2)
+  const cgstRate = +(taxRate / 2).toFixed(2)
+  const sgstRate = +(taxRate / 2).toFixed(2)
+  const cgst = +(taxable * (cgstRate / 100)).toFixed(2)
+  const sgst = +(taxable * (sgstRate / 100)).toFixed(2)
+  const total = +(taxable + cgst + sgst).toFixed(2)
+  return { gross, discAmt, taxable, cgstRate, sgstRate, cgst, sgst, total }
+}
+
 const paymentMethods = [
   { id: "cash", label: "Cash", icon: Wallet },
   { id: "upi", label: "UPI", icon: Smartphone },
@@ -453,7 +466,7 @@ export default function Dispensing({ onNavigate }: DispensingProps) {
         const batchRate = b.purchasePrice !== undefined && b.purchasePrice !== null ? Number(b.purchasePrice) : (medPurchasePrice || +(batchMrp * 0.75).toFixed(2))
         const qty = split.usedQty || reqQty
         const taxRate = med!.taxPercentage ?? 5
-        const itemTotal = batchMrp * qty * (1 + taxRate / 100)
+        const itemTotal = computeLineAmounts(batchMrp, qty, taxRate).total
 
         newCart.push({
           id: Date.now() + Math.random(),
@@ -519,17 +532,14 @@ export default function Dispensing({ onNavigate }: DispensingProps) {
   let totalCGST = 0
   let totalSGST = 0
   cart.forEach((item) => {
-    const itemDisc = Number(item.discount || 0)
-    const itemQty = Number(item.qty || 1)
-    const itemRate = Number(item.mrp || 0)
-    const itemGross = itemQty * itemRate
-    const itemDiscAmt = +(itemGross * (itemDisc / 100)).toFixed(2)
-    const taxable = +(itemGross - itemDiscAmt).toFixed(2)
-    const taxRate = Number(item.tax !== undefined ? item.tax : 5)
-    const cgst = +(taxable * (taxRate / 200)).toFixed(2)
-    const sgst = +(taxable * (taxRate / 200)).toFixed(2)
-    totalCGST += cgst
-    totalSGST += sgst
+    const line = computeLineAmounts(
+      Number(item.mrp || 0),
+      Number(item.qty || 1),
+      Number(item.tax !== undefined ? item.tax : 5),
+      Number(item.discount || 0),
+    )
+    totalCGST += line.cgst
+    totalSGST += line.sgst
   })
 
   totalCGST = +totalCGST.toFixed(2)
@@ -557,14 +567,12 @@ export default function Dispensing({ onNavigate }: DispensingProps) {
           return i
         }
 
-        const itemDisc = Number(i.discount || 0)
-        const gross = +(newQty * i.mrp).toFixed(2)
-        const discAmt = +(gross * (itemDisc / 100)).toFixed(2)
-        const taxable = +(gross - discAmt).toFixed(2)
-        const taxRate = Number(i.tax !== undefined ? i.tax : 5)
-        const cgst = +(taxable * (taxRate / 200)).toFixed(2)
-        const sgst = +(taxable * (taxRate / 200)).toFixed(2)
-        const itemTotal = +(taxable + cgst + sgst).toFixed(2)
+        const itemTotal = computeLineAmounts(
+          Number(i.mrp || 0),
+          newQty,
+          Number(i.tax !== undefined ? i.tax : 5),
+          Number(i.discount || 0),
+        ).total
 
         return {
           ...i,
@@ -687,7 +695,7 @@ export default function Dispensing({ onNavigate }: DispensingProps) {
       mnf: (med as any).mnfCode || (med.manufacturer ? med.manufacturer.substring(0, 3).toUpperCase() : "MAN"),
       sh: med.schedule || "H",
       binNo: (b as any).location || (med as any).binNo || "",
-      total: itemMrp * (1 + taxPct / 100),
+      total: computeLineAmounts(itemMrp, 1, taxPct).total,
     }
     setCart((prev) => [...prev, newItem])
     setSearchQuery("")

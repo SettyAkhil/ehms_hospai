@@ -487,7 +487,27 @@ export default function ClaimsHome({
                     let ActionIcon = Upload
                     let actionToneStyle = "bg-blue-50 text-blue-700 border-blue-200/80 hover:bg-blue-100/90"
 
-                    if (openQs.length > 0) {
+                    if (c.status === "CLOSED") {
+                      actionLabel = "Claim closed"
+                      ActionIcon = CheckCircle2
+                      actionToneStyle = "bg-slate-100 text-slate-600 border-slate-200/80 hover:bg-slate-200/70"
+                    } else if (c.status === "RECONCILED") {
+                      actionLabel = "Close settled claim"
+                      ActionIcon = CheckCircle2
+                      actionToneStyle = "bg-emerald-50 text-emerald-800 border-emerald-200/80 hover:bg-emerald-100"
+                    } else if (c.status === "PAYMENT_RECEIVED") {
+                      actionLabel = "Reconcile payment"
+                      ActionIcon = CheckCircle2
+                      actionToneStyle = "bg-emerald-50 text-emerald-800 border-emerald-200/80 hover:bg-emerald-100"
+                    } else if (c.status === "SETTLEMENT_PENDING") {
+                      actionLabel = "Record payment / UTR"
+                      ActionIcon = ArrowRight
+                      actionToneStyle = "bg-emerald-50 text-emerald-800 border-emerald-200/80 hover:bg-emerald-100"
+                    } else if (c.status === "REJECTED" || c.status === "PREAUTH_REJECTED" || c.status === "NOT_ELIGIBLE") {
+                      actionLabel = "View rejection details"
+                      ActionIcon = AlertTriangle
+                      actionToneStyle = "bg-rose-50 text-rose-800 border-rose-200/80 hover:bg-rose-100"
+                    } else if (openQs.length > 0) {
                       actionLabel = isOverdue ? "Overdue query — reply now" : "Answer insurer query"
                       ActionIcon = AlertTriangle
                       actionToneStyle = isOverdue

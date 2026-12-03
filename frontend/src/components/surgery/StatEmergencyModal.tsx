@@ -3,6 +3,7 @@ import DictationTextarea from "../voice/DictationTextarea"
 import { toast } from "react-hot-toast";
 import { Btn } from "../shared";
 import { SurgeryDatabase, SurgicalCase } from "../../services/surgeryDb";
+import { getDoctorMaster } from "../../services/doctorMaster";
 
 interface StatEmergencyModalProps {
   isOpen: boolean;
@@ -21,8 +22,9 @@ export const StatEmergencyModal: React.FC<StatEmergencyModalProps> = ({
   const [gender, setGender] = useState<"Male" | "Female" | "Other">("Male");
   const [procedureName, setProcedureName] = useState("Emergency Exploratory Laparotomy / Hemostasis");
   const [specialty, setSpecialty] = useState("General Surgery");
-  const [primarySurgeon, setPrimarySurgeon] = useState("Dr. Chen");
-  const [anesthesiologist, setAnesthesiologist] = useState("Dr. Rodriguez");
+  const availableDocs = getDoctorMaster().filter((d) => d && d.name);
+  const [primarySurgeon, setPrimarySurgeon] = useState(availableDocs[0]?.name || "Duty Surgeon");
+  const [anesthesiologist, setAnesthesiologist] = useState(availableDocs[1]?.name || availableDocs[0]?.name || "Duty Anesthesiologist");
   const [urgencyReason, setUrgencyReason] = useState("Massive intra-abdominal hemorrhage / Polytrauma Code Red");
   const [bloodRequired, setBloodRequired] = useState("4 Units O-Neg PRBC requested STAT");
   const [bypassPac, setBypassPac] = useState(true);
@@ -44,8 +46,8 @@ export const StatEmergencyModal: React.FC<StatEmergencyModalProps> = ({
         gender: gender as any,
         surgeon: primarySurgeon,
         anesthesiologist: anesthesiologist,
-        scrubNurse: "RN Murphy (STAT Scrub)",
-        circulatingNurse: "RN Davis (Emergency Lead)",
+        scrubNurse: "Scrub Nurse (STAT)",
+        circulatingNurse: "Circulating Nurse (Emergency)",
         cptCode: "49000",
         icd10Code: "S36.9XXA",
         procedureName: procedureName.trim() || "Emergency Exploratory Laparotomy",
@@ -210,10 +212,10 @@ export const StatEmergencyModal: React.FC<StatEmergencyModalProps> = ({
                 onChange={(e) => setPrimarySurgeon(e.target.value)}
                 className="w-full border border-slate-300 rounded-none px-2.5 py-1.5 bg-white text-slate-900 font-medium"
               >
-                <option value="Dr. Chen">Dr. Chen (General & Trauma)</option>
-                <option value="Dr. Adams">Dr. Adams (Orthopedic Trauma)</option>
-                <option value="Dr. Rodriguez">Dr. Rodriguez (Vascular/Cardiac)</option>
-                <option value="Dr. Gupta">Dr. Gupta (Neurotrauma)</option>
+                {availableDocs.map((d) => (
+                  <option key={d.id} value={d.name}>{d.name} ({d.specialty || "Surgeon"})</option>
+                ))}
+                {availableDocs.length === 0 && <option value="Duty Surgeon">Emergency Duty Surgeon</option>}
               </select>
             </div>
             <div>
@@ -223,9 +225,10 @@ export const StatEmergencyModal: React.FC<StatEmergencyModalProps> = ({
                 onChange={(e) => setAnesthesiologist(e.target.value)}
                 className="w-full border border-slate-300 rounded-none px-2.5 py-1.5 bg-white text-slate-900 font-medium"
               >
-                <option value="Dr. Rodriguez">Dr. Rodriguez (STAT Lead)</option>
-                <option value="Dr. Patel">Dr. Patel (Cardiac Anesthesia)</option>
-                <option value="Dr. Vance">Dr. Vance (Neuro Anesthesia)</option>
+                {availableDocs.map((d) => (
+                  <option key={d.id} value={d.name}>{d.name} ({d.specialty || "Anesthesiology"})</option>
+                ))}
+                {availableDocs.length === 0 && <option value="Duty Anesthesiologist">Emergency Duty Anesthesiologist</option>}
               </select>
             </div>
           </div>

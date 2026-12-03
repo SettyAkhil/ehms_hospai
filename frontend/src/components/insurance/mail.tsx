@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Mail, MailOpen, Paperclip, Send, Receipt } from "lucide-react"
 import { InsuranceEngineService as E } from "../../services/insuranceDb"
+import { buildClaimEmailPackage } from "../../services/insuranceEmailTemplate"
 import { PharmacyDatabase } from "../../services/pharmacyDb"
 import { BillingDatabase } from "../../services/billingDb"
 import type { ComprehensiveClaimRecord, MailPurpose, MailRecord } from "../../types/insurance"
@@ -50,6 +51,7 @@ export function MailComposer({
   // Linked hospital mailbox: when present the email is really sent from here.
   const [mailbox, setMailbox] = useState<MailboxState | null>(null)
   const [sending, setSending] = useState(false)
+  const sendingRef = useRef(false)
   const [files, setFiles] = useState<File[]>([])
   const fileRef = useRef<HTMLInputElement>(null)
   useEffect(() => {
@@ -58,18 +60,42 @@ export function MailComposer({
   const linked = !!mailbox?.configured
 
   const sendNow = async () => {
+    if (sendingRef.current) return
+    sendingRef.current = true
     setSending(true)
     try {
       const m = { purpose, to, cc, subject, body, attachmentIds: attach, extraAttachments: [...billAttachments, ...files.map((f) => f.name)], queryId }
       E.checkMailSend(c.id, m) // nothing is sent unless the case can record it
       const attachments: OutgoingAttachment[] = await Promise.all(files.map((f) => InsuranceMail.toAttachment(f)))
-      const sent = await InsuranceMail.send({ caseId: c.id, to, cc, subject, body, attachments })
-      E.sendInsurerEmail(c.id, { ...m, delivered: { messageId: sent.messageId, from: sent.from, subject: sent.subject } })
+      const attNames = [
+        ...c.documents.filter((d) => attach.includes(d.id)).map((d) => (d.fileName ? `${d.documentType} — ${d.fileName}` : d.documentType)),
+        ...billAttachments,
+        ...files.map((f) => f.name),
+      ]
+      const initialBody = purpose === "Query Response" && draft.body_for_query ? draft.body_for_query : draft.body
+      const htmlPkg = buildClaimEmailPackage(c, purpose, {
+        queryId,
+        attachments: attNames,
+        extraNote: body !== initialBody ? body : undefined,
+      })
+      const sent = await InsuranceMail.send({ caseId: c.id, to, cc, subject, body, html: htmlPkg.html, inlineImages: htmlPkg.inlineImages, attachments })
+      E.sendInsurerEmail(c.id, {
+        ...m,
+        delivered: {
+          messageId: sent.messageId,
+          from: sent.from,
+          subject: sent.subject,
+          deliveryStatus: sent.deliveryStatus ?? "Sent",
+          smtpResponse: sent.smtpResponse,
+          sentAt: sent.sentAt,
+        },
+      })
       setFiles([])
       notify(`Email sent from ${sent.from} to ${to} and recorded on the case.`, "success")
     } catch (e) {
       notify(e instanceof Error ? e.message : "Could not send the email", "error")
     } finally {
+      sendingRef.current = false
       setSending(false)
     }
   }

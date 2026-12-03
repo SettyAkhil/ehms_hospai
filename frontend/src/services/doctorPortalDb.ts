@@ -143,7 +143,7 @@ export function getAllDoctorAccounts(): DoctorAccount[] {
         qualification: "Consultant Physician",
       })
     }
-  } catch {}
+  } catch { }
 
   return accounts
 }
@@ -166,8 +166,8 @@ export function doesDoctorMatchEncounter(
   encounter: DBOPEncounter,
 ): boolean {
   if (!doctor || !encounter) return false
-  // Booked but the consultation fee is unpaid: the patient is still at reception, not with a doctor.
-  if (isHeldForPayment(encounter)) return false
+  // Booked but the consultation fee is unpaid: keep hidden until vitals/dispatch to doctor queue.
+  if (isHeldForPayment(encounter) && !encounter.timestamps?.vitalsRecorded && encounter.status !== "In Queue") return false
 
   // 1. Direct ID / StaffId / Username match
   const encAssignedId = ((encounter as any).assignedDoctorId || (encounter as any).doctorId || "").trim().toLowerCase()
@@ -241,19 +241,29 @@ export function getDoctorById(doctorId?: string | null): DoctorAccount | undefin
         normalizeDoctorName(u.name) === normTid,
     )
     if (matchedUser) {
-      const userSpecialty = matchedUser.department || "General Medicine"
+      const roleUpper = (matchedUser.roleId || "").toUpperCase()
       const docName = (matchedUser.name || "").trim()
-      return {
-        id: matchedUser.staffId || matchedUser.id,
-        username: matchedUser.username.toLowerCase(),
-        name: docName.startsWith("Dr.") ? docName : `Dr. ${docName || matchedUser.username}`,
-        specialty: userSpecialty,
-        room: "Room 101",
-        staffId: matchedUser.staffId || matchedUser.id,
-        qualification: "Consultant Physician",
+      const isDoc =
+        roleUpper === "ROLE_DOCTOR" ||
+        roleUpper.includes("DOCTOR") ||
+        roleUpper.includes("SURGEON") ||
+        roleUpper.includes("PHYSICIAN") ||
+        roleUpper.includes("CLINICIAN") ||
+        docName.toLowerCase().startsWith("dr.")
+      if (isDoc) {
+        const userSpecialty = matchedUser.department || "General Medicine"
+        return {
+          id: matchedUser.staffId || matchedUser.id,
+          username: matchedUser.username.toLowerCase(),
+          name: docName.startsWith("Dr.") ? docName : `Dr. ${docName || matchedUser.username}`,
+          specialty: userSpecialty,
+          room: "Room 101",
+          staffId: matchedUser.staffId || matchedUser.id,
+          qualification: "Consultant Physician",
+        }
       }
     }
-  } catch {}
+  } catch { }
 
   // 4. Synthesize account for unknown named doctor with their exact ID/name
   if (/[a-zA-Z]/.test(tid)) {
@@ -309,18 +319,28 @@ export function getDoctorByName(
         (normTarget && normalizeDoctorName(u.name) === normTarget),
     )
     if (matchedUser) {
+      const roleUpper = (matchedUser.roleId || "").toUpperCase()
       const docName = (matchedUser.name || "").trim()
-      return {
-        id: matchedUser.staffId || matchedUser.id,
-        username: matchedUser.username.toLowerCase(),
-        name: docName.startsWith("Dr.") ? docName : `Dr. ${docName}`,
-        specialty: matchedUser.department || "General Medicine",
-        room: "Room 101",
-        staffId: matchedUser.staffId || matchedUser.id,
-        qualification: "Consultant Physician",
+      const isDoc =
+        roleUpper === "ROLE_DOCTOR" ||
+        roleUpper.includes("DOCTOR") ||
+        roleUpper.includes("SURGEON") ||
+        roleUpper.includes("PHYSICIAN") ||
+        roleUpper.includes("CLINICIAN") ||
+        docName.toLowerCase().startsWith("dr.")
+      if (isDoc) {
+        return {
+          id: matchedUser.staffId || matchedUser.id,
+          username: matchedUser.username.toLowerCase(),
+          name: docName.startsWith("Dr.") ? docName : `Dr. ${docName}`,
+          specialty: matchedUser.department || "General Medicine",
+          room: "Room 101",
+          staffId: matchedUser.staffId || matchedUser.id,
+          qualification: "Consultant Physician",
+        }
       }
     }
-  } catch {}
+  } catch { }
 
   return undefined
 }
@@ -427,7 +447,7 @@ export function resolveDoctorAccount(hint?: {
         }
       }
     }
-  } catch {}
+  } catch { }
 
   // 5. If specific doctor details were provided in hint (must have doctor indicator)
   const isDocHint =
@@ -450,7 +470,7 @@ export function resolveDoctorAccount(hint?: {
     }
   }
 
-  return allAccounts[0] || null
+  return null
 }
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -1025,7 +1045,7 @@ export class DoctorPortalDatabase {
  */
 export async function readPrescriptionFile(
   file: File,
-): Promise<{ dataUrl: string ;kind: "image" | "document" }> {
+): Promise<{ dataUrl: string; kind: "image" | "document" }> {
   const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name)
   if (!isPdf) {
     try {

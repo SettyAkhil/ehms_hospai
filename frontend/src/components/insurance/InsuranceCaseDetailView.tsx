@@ -169,12 +169,26 @@ export default function InsuranceCaseDetailView({
 
   const initials = c.patientName.split(" ").map(n => n[0]).join("").slice(0, 2).toUpperCase()
   const threshold = InsuranceEngineService.checkThresholdWarning(c)
+  const liveLedger = InsuranceEngineService.getPatientTreatmentExpenses(c)
+  const clinicalCtx = InsuranceEngineService.resolveAdmissionClinicalContext(c)
+  const approvedAmt = c.approvedPreAuthAmount || c.preAuth?.approvedAmount || 0
+  const consumedAmt = liveLedger.totalBilledAmount > 0 ? liveLedger.totalBilledAmount : (c.consumedBillAmount || 0)
+  const remainingAmt = Math.max(0, approvedAmt - consumedAmt)
+  const effectiveClaimAmt = liveLedger.totalBilledAmount > 0 ? liveLedger.insuranceShare : (c.finalClaimAmount || 0)
 
   const uploadedDocs = c.documents?.filter(d => d.status === "Uploaded" || d.status === "Verified").length ?? 0
   const verifiedDocs = c.documents?.filter(d => d.status === "Verified").length ?? 0
   const totalDocs = c.documents?.length || DOC_LIST.length
+  const allMandVerified = (c.documents || []).filter(d => d.isMandatory).every(d => d.isUploaded && d.status === "Verified")
+  const finalClaimStatusLabel = ["CLAIM_SUBMITTED", "CLAIM_QUERY_RAISED", "APPROVED", "PARTIALLY_APPROVED", "SETTLEMENT_PENDING", "PAYMENT_RECEIVED", "RECONCILED", "CLOSED"].includes(c.status)
+    ? `${inr(effectiveClaimAmt)} · Submitted`
+    : allMandVerified && effectiveClaimAmt > 0
+      ? `${inr(effectiveClaimAmt)} · Ready`
+      : effectiveClaimAmt > 0
+        ? `${inr(effectiveClaimAmt)} · Docs Incomplete`
+        : "Pending / Unavailable"
   const stayDays = (() => {
-    const a = c.admissionDate ? new Date(c.admissionDate).getTime() : NaN
+    const a = (clinicalCtx.admissionDate || c.admissionDate) ? new Date(clinicalCtx.admissionDate || c.admissionDate).getTime() : NaN
     if (Number.isNaN(a)) return null
     const e = c.dischargeDate ? new Date(c.dischargeDate).getTime() : Date.now()
     return Math.max(1, Math.ceil((e - a) / 86400000))
@@ -341,10 +355,10 @@ export default function InsuranceCaseDetailView({
               {/* Claim snapshot grid */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                 {[
-                  { label: "Approved Amount", value: inr(c.approvedPreAuthAmount || 0), color: "text-blue-700" },
-                  { label: "Consumed", value: inr(c.consumedBillAmount || 0), color: "text-amber-700" },
-                  { label: "Remaining", value: inr((c.approvedPreAuthAmount || 0) - (c.consumedBillAmount || 0)), color: "text-emerald-700" },
-                  { label: "Final Claim", value: c.finalClaimAmount ? inr(c.finalClaimAmount) : "Pending", color: "text-slate-700" },
+                  { label: "Approved Amount", value: approvedAmt > 0 ? inr(approvedAmt) : "Unavailable", color: approvedAmt > 0 ? "text-blue-700" : "text-amber-700" },
+                  { label: "Consumed", value: inr(consumedAmt), color: "text-amber-700" },
+                  { label: "Remaining", value: approvedAmt > 0 ? inr(remainingAmt) : "Unavailable", color: approvedAmt > 0 ? "text-emerald-700" : "text-amber-700" },
+                  { label: "Final Claim", value: finalClaimStatusLabel, color: "text-slate-700" },
                 ].map((s, i) => (
                   <div key={i} className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
                     <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1">{s.label}</div>
@@ -358,12 +372,12 @@ export default function InsuranceCaseDetailView({
                 <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-2xs">
                   <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider border-b border-slate-100 pb-3 mb-4">Clinical Details</h3>
                   <div className="space-y-2">
-                    <KV k="Department" v={c.department || "—"} />
-                    <KV k="Consultant" v={c.attendingDoctor || "—"} />
-                    <KV k="Admission" v={fmtDate(c.admissionDate) || "—"} />
-                    <KV k="Diagnosis" v={c.preAuth?.diagnosis || c.carePathway || "—"} />
-                    <KV k="Procedure" v={c.preAuth?.procedures?.map((p) => p.procedureName).filter(Boolean).join(", ") || c.encounterType || "—"} />
-                    <KV k="Room Category" v={c.policy.roomCategoryEligible || "—"} />
+                    <KV k="Department" v={c.department || "Unavailable"} />
+                    <KV k="Consultant" v={clinicalCtx.consultant || "Unavailable (missing in source)"} />
+                    <KV k="Admission" v={clinicalCtx.admissionDate ? fmtDate(clinicalCtx.admissionDate) : "Unavailable (missing in source)"} />
+                    <KV k="Diagnosis" v={c.preAuth?.diagnosis || c.carePathway || "Unavailable"} />
+                    <KV k="Procedure" v={c.preAuth?.procedures?.map((p) => p.procedureName).filter(Boolean).join(", ") || c.encounterType || "Unavailable"} />
+                    <KV k="Room Category" v={clinicalCtx.roomCategory || "Unavailable (missing in source)"} />
                     <KV k="Expected Discharge" v={fmtDate(c.dischargeDate) || "—"} />
                   </div>
                 </div>

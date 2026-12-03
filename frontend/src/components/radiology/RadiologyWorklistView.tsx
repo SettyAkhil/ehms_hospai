@@ -357,7 +357,7 @@ export default function RadiologyWorklistView({
 
   // Authorized Exception modal state
   const [authExceptionStudy, setAuthExceptionStudy] = useState<ExtendedRadiologyRecord | null>(null)
-  const [authUserName, setAuthUserName] = useState("Dr. Supervisor, MD")
+  const [authUserName, setAuthUserName] = useState("")
   const [authUserRole, setAuthUserRole] = useState("Clinical Supervisor")
   const [authReason, setAuthReason] = useState("Emergency clinical urgency / supervisor authorization")
   const [authRef, setAuthRef] = useState("AUTH-RAD-" + Math.floor(1000 + Math.random() * 9000))

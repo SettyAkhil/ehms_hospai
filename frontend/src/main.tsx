@@ -3,12 +3,8 @@ import ReactDOM from "react-dom/client"
 import App from "./App"
 import PatientRecordPage from "./components/patientRecord/PatientRecordPage"
 import { cardTokenFromHash, patientCodeFromHash } from "./components/patientRecord/patientRecord"
-import { purgeAllLegacySeedData } from "./services/legacySeedPurge"
 import { startServerSync } from "./lib/serverSync"
 import "./index.css"
-
-// Purge any legacy browser storage seeds and reset to clean state
-purgeAllLegacySeedData()
 
 // After a new version is deployed, a tab that was already open still points at the OLD
 // lazy-loaded files (lab screens, reports ...), which no longer exist, so the page

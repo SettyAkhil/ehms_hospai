@@ -259,7 +259,6 @@ export default function NurseStation({
   const handleCallPatient = (enc: DBOPEncounter, e?: React.MouseEvent) => {
     if (e) e.stopPropagation()
     db.callToNurseStation(enc.id, nurseName)
-    notifyPatientCalledToNurse(enc, nurseName)
     const token = enc.queueToken ? `#${enc.queueToken}` : enc.opNumber || "OP"
     setCallAlert({
       message: `Token ${token} - ${enc.patientName} called to Nurse Station. Patient message being sent (status in Patient Messages).`,
@@ -268,6 +267,7 @@ export default function NurseStation({
     setTimeout(() => {
       setCallAlert((curr) => (curr?.message.includes(enc.patientName) ? null : curr))
     }, 6000)
+    queueMicrotask(() => notifyPatientCalledToNurse(enc, nurseName))
   }
 
   useEffect(() => {
@@ -299,10 +299,10 @@ export default function NurseStation({
           ) {
             return false
           }
-          if (isHeldForPayment(e)) return false // consultation fee not paid yet
           if (e.timestamps?.calledToNurse) {
             return !e.timestamps?.vitalsRecorded
           }
+          if (isHeldForPayment(e)) return false // consultation fee not paid yet
           return AWAITING_VITALS.includes(e.status) && !e.timestamps?.vitalsRecorded
         })
         .sort((a, b) => {
@@ -344,12 +344,13 @@ export default function NurseStation({
 
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 30000)
+    const t = setInterval(() => setNow(Date.now()), 10000)
     return () => clearInterval(t)
   }, [])
 
   const waitMinutes = (e: DBOPEncounter) => {
     const candidates = [
+      e.timestamps?.calledToNurse,
       e.timestamps?.arrival,
       e.timestamps?.registration,
       e.createdAt,
@@ -368,7 +369,20 @@ export default function NurseStation({
     const diffMins = Math.floor((now - dateObj.getTime()) / 60000)
     return Math.max(0, diffMins)
   }
-  const longestWait = waiting.reduce((m, e) => Math.max(m, waitMinutes(e)), 0)
+  const waitMinsById = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const e of waiting) {
+      map.set(e.id, waitMinutes(e))
+    }
+    return map
+  }, [waiting, now])
+  const longestWait = useMemo(() => {
+    let m = 0
+    waitMinsById.forEach((v) => {
+      if (v > m) m = v
+    })
+    return m
+  }, [waitMinsById])
 
   const selected = waiting.find((e) => e.id === selectedId) || null
 
@@ -699,7 +713,7 @@ export default function NurseStation({
             ) : (
               filteredWaiting.map((e) => {
                 const active = e.id === selectedId
-                const waitMins = waitMinutes(e)
+                const waitMins = waitMinsById.get(e.id) ?? 0
                 // Not a <button>: the card holds the Call / Re-call buttons, and a
                 // button inside a button is invalid HTML (React logs it on every render).
                 return (
@@ -1018,7 +1032,7 @@ export default function NurseStation({
                     </span>
                   </div>
                   <span className="text-[11px] text-slate-500 font-mono font-bold">
-                    Waiting: {waitMinutes(selected)} mins
+                    Waiting: {waitMinsById.get(selected.id) ?? waitMinutes(selected)} mins
                   </span>
                 </div>
               </div>

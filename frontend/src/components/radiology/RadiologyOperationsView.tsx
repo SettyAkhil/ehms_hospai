@@ -201,7 +201,7 @@ export default function RadiologyOperationsView({
   const [actionMenuOpenId, setActionMenuOpenId] = useState<string | null>(null)
 
   // Technologist & completion form states
-  const [performingTech, setPerformingTech] = useState("Alex Rivera, RT(R)")
+  const [performingTech, setPerformingTech] = useState("Duty Radiographer")
   const [actualProtocol, setActualProtocol] = useState("Standard diagnostic protocol as ordered")
   const [operationalNotes, setOperationalNotes] = useState("Diagnostic images acquired successfully. Artifact free.")
   const [incompleteReason, setIncompleteReason] = useState("Patient motion artifact / claustrophobia")
@@ -1792,7 +1792,7 @@ export default function RadiologyOperationsView({
                   <div>
                     <div className="text-[11px] text-[#64748B]">Ordered By</div>
                     <div className="font-semibold text-slate-900 leading-tight">
-                      {selectedStudy.provider || "Dr. Neha Patel"}
+                      {selectedStudy.provider || "Attending Physician"}
                     </div>
                     <div className="text-[10.5px] text-[#64748B]">General Medicine</div>
                   </div>
@@ -2414,7 +2414,7 @@ export default function RadiologyOperationsView({
                         </div>
                         <div>
                           <div className="font-bold text-slate-900">Doctor Requisition Slip.pdf</div>
-                          <div className="text-[10.5px] text-slate-500">Signed by Dr. Neha Patel · 240 KB</div>
+                          <div className="text-[10.5px] text-slate-500">Signed Requisition Slip · 240 KB</div>
                         </div>
                       </div>
                       <button

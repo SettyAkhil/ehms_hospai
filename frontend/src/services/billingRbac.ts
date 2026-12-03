@@ -250,8 +250,8 @@ export const PRESET_BILLING_USERS: Record<BillingRole, BillingUserProfile> = {
   },
   dept_billing: {
     id: "STAFF-ED-06",
-    name: "Dr. Vikram Seth (ER Dept Billing Lead)",
-    email: "vikram.er@generalhospital.org",
+    name: "ER Dept Billing Lead",
+    email: "billing.er@generalhospital.org",
     role: "dept_billing",
     roleLabel: "Department Billing User (ER)",
     department: "Emergency",

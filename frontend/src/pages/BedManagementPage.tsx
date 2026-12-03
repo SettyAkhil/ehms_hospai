@@ -55,6 +55,7 @@ import { WardAlertsNotificationPanel } from "../components/bed/WardAlertsNotific
 import AttendingAssignPanel from "../components/ip/AttendingAssignPanel"
 import ConcernDoctorPicker from "../components/ip/ConcernDoctorPicker"
 import { IpCare, listDoctors, currentActor } from "../services/ipCare"
+import { db } from "../services/db"
 import {
   BedDatabase,
   type BedTransferNotification,
@@ -491,6 +492,46 @@ export default function BedManagementPage({
     } finally {
       setErRequestsLoading(false)
     }
+    // Ensure any IP Admission appointment stuck in "Ward Pending" is queued in Bed Management.
+    try {
+      const occupiedIds = new Set(
+        BedDatabase.load()
+          .filter((b) => b.status === "Occupied" && b.patient_id)
+          .map((b) => b.patient_id!),
+      )
+      const pendingIds = new Set(
+        BedDatabase.getTransferNotifications()
+          .filter((n) => n.status === "pending" || n.status === "in_transit")
+          .map((n) => n.patient_id),
+      )
+      for (const enc of db.getEncounters()) {
+        if (
+          (enc.room === "Ward Pending" || enc.registryType === "IP") &&
+          enc.umr &&
+          !occupiedIds.has(enc.umr) &&
+          !pendingIds.has(enc.umr)
+        ) {
+          BedDatabase.addTransferNotification({
+            patient_id: enc.umr,
+            patient_name: enc.patientName || enc.umr,
+            patient_age: enc.age ?? null,
+            patient_gender: enc.sex || null,
+            patient_phone: enc.phone || null,
+            source_department: `Appointment Booking (IP Admission · ${enc.opNumber || enc.id})`,
+            target_destination: `${enc.dept || "Inpatient"} Ward`,
+            target_bed_type: "General",
+            target_ward: enc.dept || "General Ward",
+            priority: "Routine",
+            clinical_reason: enc.chiefComplaint || "IP Admission requested at appointment booking",
+            sent_by: enc.assignedDoctor || "Appointment Desk",
+            status: "pending",
+          })
+          pendingIds.add(enc.umr)
+        }
+      }
+    } catch {
+      // best-effort
+    }
   }
 
   const availableBedsForAllocation = useMemo(() => {
@@ -598,11 +639,12 @@ export default function BedManagementPage({
     if (!allocatingRequest || !allocateBedId) return
     const referral = allocatingRequest.patient_id ? IpCare.openReferralFor(allocatingRequest.patient_id) : undefined
     const concernId = allocateDoctorId || referral?.concernDoctorId || ""
-    const concern = listDoctors().find((d) => d.id === concernId)
-    if (!concern) {
-      setNotice({ type: "error", message: "Choose the concern doctor who will look after this patient before allocating the bed." })
-      return
-    }
+    const assignedDocName = String((allocatingRequest as any).assigned_doctor_name || "").toLowerCase().replace(/^dr\.?\s*/i, "").trim()
+    const concern =
+      listDoctors().find((d) => d.id === concernId) ||
+      (assignedDocName
+        ? listDoctors().find((d) => d.name.toLowerCase().replace(/^dr\.?\s*/i, "").trim() === assignedDocName)
+        : undefined)
     setAllocating(true)
     try {
       const hasServerRequest =
@@ -686,8 +728,16 @@ export default function BedManagementPage({
         }
       }
 
+      try {
+        db.getEncounters()
+          .filter((e) => e.umr === allocatingRequest.patient_id && e.room === "Ward Pending")
+          .forEach((e) => db.updateEncounter(e.id, { room: bedLabel }))
+      } catch {
+        // best-effort
+      }
+
       // The concern doctor: keep the ER choice, or record the one named here, and open the case now.
-      if (allocatingRequest.patient_id && referral?.concernDoctorId !== concern.id) {
+      if (concern && allocatingRequest.patient_id && referral?.concernDoctorId !== concern.id) {
         IpCare.recordReferral({
           patientId: allocatingRequest.patient_id,
           patientName: erRequestPatientLabel(allocatingRequest),
@@ -1075,10 +1125,6 @@ export default function BedManagementPage({
 
     const erReferral = IpCare.openReferralFor(patientToAssign.patient_id)
     const assignConcern = listDoctors().find((d) => d.id === (assignDoctorId || erReferral?.concernDoctorId || ""))
-    if (!assignConcern) {
-      alert("Choose the concern doctor who will look after this patient before admitting.")
-      return
-    }
 
     setAssigning(true)
     try {
@@ -1133,11 +1179,16 @@ export default function BedManagementPage({
             }),
           }).catch(() => {})
         }
+
+        const assignedLabel = `${selectedBed.ward} (Room ${selectedBed.room_no} / Bed ${selectedBed.bed_no})`
+        db.getEncounters()
+          .filter((e) => e.umr === patientToAssign.patient_id && e.room === "Ward Pending")
+          .forEach((e) => db.updateEncounter(e.id, { room: assignedLabel }))
       } catch {
         // best-effort
       }
 
-      if (erReferral?.concernDoctorId !== assignConcern.id) {
+      if (assignConcern && erReferral?.concernDoctorId !== assignConcern.id) {
         IpCare.recordReferral({
           patientId: patientToAssign.patient_id,
           patientName: patientToAssign.name || patientToAssign.patient_id,
@@ -1315,6 +1366,7 @@ export default function BedManagementPage({
           roomChargeSegments.length > 0
             ? roomChargeSegments.map((seg, idx) => ({
                 id: `ITEM-BED-${selectedBed.id}-${Date.now()}-${idx}`,
+                code: "IP-BED",
                 description: `Room & Bed Charges: ${seg.ward} (Room ${seg.room_no} / Bed ${seg.bed_no}) [${seg.days} Day${seg.days > 1 ? "s" : ""} @ ₹${seg.daily_rate}/day]`,
                 category: "Room / Bed Charges" as const,
                 cptCode: "99231",
@@ -1327,6 +1379,7 @@ export default function BedManagementPage({
             : [
                 {
                   id: `ITEM-BED-${selectedBed.id}-${Date.now()}-0`,
+                  code: "IP-BED",
                   description: `Inpatient Room Charges: ${selectedBed.ward} (Room ${selectedBed.room_no} / Bed ${selectedBed.bed_no})`,
                   category: "Room / Bed Charges" as const,
                   cptCode: "99231",
@@ -2278,6 +2331,17 @@ export default function BedManagementPage({
                     {(() => {
                       const los = losProgress(selectedBed)
                       const name = bedOccupantName(selectedBed)
+                      const ipCase = selectedBed.patient_id
+                        ? IpCare.caseFor(selectedBed.patient_id)
+                        : undefined
+                      const ipClearance = selectedBed.patient_id
+                        ? BillingDatabase.getInpatientFinancialClearance(
+                            selectedBed.patient_id,
+                            name,
+                          )
+                        : null
+                      const admitIso =
+                        selectedBed.allocated_at || selectedBed.admission_date
                       const initials =
                         name
                           .split(/\s+/)
@@ -2289,8 +2353,13 @@ export default function BedManagementPage({
                         <div className="bed-pop">
                           <div className="bed-pop-tags">
                             <span className="bed-pop-pill bed-pop-pill-occupied">
-                              <i aria-hidden /> Occupied
+                              <i aria-hidden /> Occupied · Admitted
                             </span>
+                            {selectedBed.admission_id && (
+                              <span className="bed-pop-pill">
+                                IP-{selectedBed.admission_id}
+                              </span>
+                            )}
                             <span className="bed-pop-pill">{selectedBed.bed_type}</span>
                             {selectedBed.daily_rate != null && (
                               <span className="bed-pop-pill">
@@ -2312,6 +2381,9 @@ export default function BedManagementPage({
                                 {selectedBed.patient_age ? <span>{selectedBed.patient_age} yrs</span> : null}
                                 {selectedBed.patient_gender ? <span>{selectedBed.patient_gender}</span> : null}
                                 {selectedBed.patient_phone ? <span>{selectedBed.patient_phone}</span> : null}
+                                {ipCase?.attendingDoctorName && (
+                                  <span>🩺 {ipCase.attendingDoctorName}</span>
+                                )}
                               </div>
                             </div>
                           </div>
@@ -2320,10 +2392,10 @@ export default function BedManagementPage({
                             <div className="bed-pop-stat">
                               <span className="bed-pop-stat-label">Admitted</span>
                               <span className="bed-pop-stat-value">
-                                {selectedBed.allocated_at ? formatDateIST(selectedBed.allocated_at) : "-"}
+                                {admitIso ? formatDateIST(admitIso) : "-"}
                               </span>
                               <span className="bed-pop-stat-sub">
-                                {selectedBed.allocated_at ? formatTimeIST(selectedBed.allocated_at) : ""}
+                                {admitIso ? formatTimeIST(admitIso) : ""}
                               </span>
                             </div>
                             <div className="bed-pop-stat">
@@ -2354,6 +2426,20 @@ export default function BedManagementPage({
                                   ₹{Math.round(selectedBed.room_charges_so_far).toLocaleString("en-IN")}
                                 </span>
                                 <span className="bed-pop-stat-sub">Accruing daily</span>
+                              </div>
+                            )}
+                            {ipClearance && (ipClearance.totalAmount > 0 || ipClearance.balanceDue > 0) && (
+                              <div className="bed-pop-stat">
+                                <span className="bed-pop-stat-label">IP Billing</span>
+                                <span className="bed-pop-stat-value">
+                                  {ipClearance.balanceDue > 0
+                                    ? `Due ₹${Math.round(ipClearance.balanceDue).toLocaleString("en-IN")}`
+                                    : "Cleared"}
+                                </span>
+                                <span className="bed-pop-stat-sub">
+                                  Total ₹{Math.round(ipClearance.totalAmount).toLocaleString("en-IN")}
+                                  {ipClearance.invoiceNo ? ` · ${ipClearance.invoiceNo}` : ""}
+                                </span>
                               </div>
                             )}
                           </div>

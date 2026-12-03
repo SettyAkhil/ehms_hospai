@@ -68,7 +68,7 @@ export default function LabOrdersView({ onOpenReport, onOpenBench, onCollectSamp
   }
 
   const [orderSource, setOrderSource] = useState<"OPD" | "IPD" | "Emergency" | "ICU" | "OT" | "Direct">("OPD")
-  const [orderingDoctor, setOrderingDoctor] = useState("Dr. P. R. K. Varma")
+  const [orderingDoctor, setOrderingDoctor] = useState("")
   const [department, setDepartment] = useState("Cardiology")
   const [clinicalNotes, setClinicalNotes] = useState("")
   const [priority, setPriority] = useState<"Routine" | "Urgent" | "STAT">("Routine")

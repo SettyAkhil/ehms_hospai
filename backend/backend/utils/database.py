@@ -7168,29 +7168,7 @@ def ensure_op_tables(conn):
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_op_timeline_appt ON op_timeline(appointment_id)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_op_timeline_patient ON op_timeline(patient_id)")
 
-    # Seed default gender-balanced doctors only if explicitly requested
-    cursor.execute("SELECT COUNT(*) FROM doctors")
-    count_row = cursor.fetchone()
-    doc_count = count_row[0] if count_row else 0
-    if doc_count == 0 and os.getenv("SEED_DEMO_DOCTORS", "").lower() in ("1", "true"):
-        default_docs = [
-            ("Dr. Emily Chen", "Cardiology", "Female", 500.0, 250.0, "available"),
-            ("Dr. Robert Davis", "Cardiology", "Male", 500.0, 250.0, "available"),
-            ("Dr. Sarah Patel", "General Medicine", "Female", 400.0, 200.0, "available"),
-            ("Dr. Michael Johnson", "General Medicine", "Male", 400.0, 200.0, "available"),
-            ("Dr. Priya Sharma", "Pediatrics", "Female", 450.0, 200.0, "available"),
-            ("Dr. David Wilson", "Orthopedics", "Male", 600.0, 300.0, "available"),
-            ("Dr. Lisa Martinez", "Neurology", "Female", 650.0, 300.0, "available"),
-            ("Dr. James Taylor", "Dermatology", "Male", 400.0, 200.0, "available"),
-        ]
-        for name, dept, gen, fee, rfee, stat in default_docs:
-            cursor.execute(
-                "INSERT INTO doctors (doctor_name, department, gender, consultation_fee, review_fee, status) VALUES (?, ?, ?, ?, ?, ?)",
-                (name, dept, gen, fee, rfee, stat),
-            )
-    else:
-        cursor.execute("UPDATE doctors SET gender = 'Male' WHERE gender IS NULL")
-        cursor.execute("UPDATE doctors SET gender = 'Female' WHERE doctor_name ILIKE '%Sarah%' OR doctor_name ILIKE '%Emily%' OR doctor_name ILIKE '%Priya%' OR doctor_name ILIKE '%Lisa%' OR doctor_name ILIKE '%Anita%'")
+    cursor.execute("UPDATE doctors SET gender = 'Male' WHERE gender IS NULL")
 
     conn.commit()
 
@@ -7531,6 +7509,14 @@ def release_bed(
             "SELECT patient_id FROM bed_allocations WHERE id = ?", (allocation["id"],)
         )
         patient_id = cursor.fetchone()["patient_id"]
+
+        cursor.execute(
+            "UPDATE er_visits SET status = 'closed', closed_at = COALESCE(closed_at, CURRENT_TIMESTAMP) "
+            "WHERE hospital_id = ? AND status IN ('bed_allocated', 'transferred') "
+            "AND (id IN (SELECT er_visit_id FROM er_bed_requests WHERE allocated_bed_id = ? AND er_visit_id IS NOT NULL) "
+            "     OR patient_id = ?)",
+            (hospital_id, bed_id, patient_id),
+        )
         conn.commit()
 
     # released_at is now set, so this call prices every segment definitively
@@ -8792,11 +8778,13 @@ def list_er_visits(patient_id=None, hospital_id=None, status=None, active_only=F
         if patient_id:
             clauses.append("v.patient_id = ?")
             params.append(patient_id)
-        if status:
+        if status == "closed":
+            clauses.append("v.status IN ('closed', 'transferred')")
+        elif status:
             clauses.append("v.status = ?")
             params.append(status)
         if active_only:
-            clauses.append("v.status != 'closed'")
+            clauses.append("v.status NOT IN ('closed', 'transferred')")
         where_clause = f" WHERE {' AND '.join(clauses)}"
         cursor.execute(
             f"""
@@ -9267,6 +9255,7 @@ def assign_er_doctor(hospital_id, er_visit_id, specialty, doctor_name=None):
     from services.doctor_availability_service import (
         is_doctor_eligible_for_assignment,
         get_eligible_doctors_for_department,
+        get_doctor_record,
     )
 
     final_doctor = (doctor_name or "").strip()
@@ -9277,8 +9266,17 @@ def assign_er_doctor(hospital_id, er_visit_id, specialty, doctor_name=None):
         is_ok, reason, doc_details = is_doctor_eligible_for_assignment(
             final_doctor, hospital_id=hospital_id
         )
-        if not is_ok or not doc_details:
-            final_doctor = ""
+        if is_ok and doc_details:
+            matched_specialty = doc_details.get("department") or specialty
+        else:
+            # Allow explicit manual assignment of any active roster doctor even if
+            # they do not currently have an active login session or shift window.
+            rec = get_doctor_record(final_doctor, hospital_id=hospital_id)
+            if rec and rec.get("is_account_active", True):
+                final_doctor = rec.get("doctor_name") or final_doctor
+                matched_specialty = rec.get("department") or specialty
+            else:
+                final_doctor = ""
 
     if not final_doctor:
         candidates = get_eligible_doctors_for_department(specialty, hospital_id=hospital_id)
@@ -9292,6 +9290,18 @@ def assign_er_doctor(hospital_id, er_visit_id, specialty, doctor_name=None):
                 final_doctor = top["doctor_name"]
                 matched_specialty = top["department"]
                 used_fallback = True
+            else:
+                # Fall back to active roster doctors in the requested specialty, then any active roster doctor
+                roster_dept = list_doctors(department=specialty, hospital_id=hospital_id)
+                if roster_dept:
+                    final_doctor = roster_dept[0]["doctor_name"]
+                    matched_specialty = roster_dept[0]["department"] or specialty
+                else:
+                    roster_all = list_doctors(hospital_id=hospital_id)
+                    if roster_all:
+                        final_doctor = roster_all[0]["doctor_name"]
+                        matched_specialty = roster_all[0]["department"] or specialty
+                        used_fallback = True
 
     with get_connection() as conn:
         cursor = conn.cursor()
@@ -9505,17 +9515,63 @@ def allocate_er_bed_request(
             conn.commit()
 
     if not patient_id:
-        _release_claim()
-        raise ValueError(
-            "This ER visit isn't linked to a confirmed patient record yet -- "
-            "merge the unknown patient before allocating a bed."
-        )
+        # Auto-create a confirmed patient record from the ER visit's unknown_details/label
+        # so receptionists can allocate a ward/ICU bed directly for unidentified or renamed ER patients.
+        try:
+            with get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    "SELECT unknown_patient_label, unknown_details FROM er_visits WHERE id = ? AND hospital_id = ?",
+                    (er_visit_id, hospital_id),
+                )
+                vinfo = cursor.fetchone() or {}
+                details = {}
+                raw_details = vinfo.get("unknown_details")
+                if raw_details:
+                    try:
+                        details = json.loads(raw_details) if isinstance(raw_details, str) else dict(raw_details)
+                    except Exception:
+                        details = {}
+                pat_name = (details.get("name") or vinfo.get("unknown_patient_label") or "Unidentified ER Patient").strip()
+                new_pid = generate_er_patient_id(hospital_id)
+                cursor.execute(
+                    """
+                    INSERT INTO patients (
+                        hospital_id, patient_id, name, last_name,
+                        dob, age, gender, allergies, phone, address, blood_group,
+                        emergency_contact, registration_source, patient_type
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'emergency', 'emergency')
+                    """,
+                    (
+                        hospital_id,
+                        new_pid,
+                        pat_name,
+                        details.get("last_name", ""),
+                        details.get("dob"),
+                        details.get("age"),
+                        details.get("gender"),
+                        details.get("allergies", ""),
+                        details.get("phone", ""),
+                        details.get("address", ""),
+                        details.get("blood_group", ""),
+                        details.get("emergency_contact", ""),
+                    ),
+                )
+                cursor.execute(
+                    "UPDATE er_visits SET patient_id = ?, is_unknown_patient = FALSE WHERE id = ? AND hospital_id = ?",
+                    (new_pid, er_visit_id, hospital_id),
+                )
+                conn.commit()
+                patient_id = new_pid
+        except Exception as exc:
+            _release_claim()
+            raise ValueError(f"Failed to register patient record before bed allocation: {exc}")
 
     # Ensure patient actually exists in the patients table
     with get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute(
-            "SELECT id FROM patients WHERE id = ? AND (hospital_id = ? OR hospital_id IS NULL)",
+            "SELECT id FROM patients WHERE patient_id = ? AND (hospital_id = ? OR hospital_id IS NULL)",
             (patient_id, hospital_id),
         )
         if not cursor.fetchone():
@@ -10110,6 +10166,30 @@ def create_invoice(data, hospital_id=None):
         total_amount = float(data["total_amount"])
         due_amount = max(total_amount - collected_amount, 0.0)
 
+        # Idempotency: if an invoice with the same invoice_no or the same OP
+        # encounter already exists, return it instead of inserting a duplicate.
+        if data.get("invoice_no"):
+            cursor.execute(
+                _to_sql_params(
+                    "SELECT id FROM invoices WHERE invoice_no = ? AND hospital_id = ? AND deleted_at IS NULL LIMIT 1"
+                ),
+                (data["invoice_no"], scoped_hospital_id),
+            )
+            by_no = cursor.fetchone()
+            if by_no:
+                return by_no[0]
+
+        if data.get("patient_id") and data.get("encounter_id") is not None and str(data.get("module") or "").upper() == "OP":
+            cursor.execute(
+                _to_sql_params(
+                    "SELECT id FROM invoices WHERE hospital_id = ? AND patient_id = ? AND UPPER(module) = 'OP' AND encounter_id = ? AND deleted_at IS NULL ORDER BY id DESC LIMIT 1"
+                ),
+                (scoped_hospital_id, data.get("patient_id"), data.get("encounter_id")),
+            )
+            by_enc = cursor.fetchone()
+            if by_enc:
+                return by_enc[0]
+
         # Idempotency: the same bill raised twice in quick succession (double click,
         # two screens firing for one event) must not become two invoices. An identical
         # open invoice -- same patient, module, amount and visit -- from the last minute
@@ -10249,16 +10329,26 @@ def get_invoice_by_id(invoice_id, hospital_id=None):
         return cursor.fetchone()
 
 
-def add_invoice_items(invoice_id, items):
+def add_invoice_items(invoice_id, items, idempotent=False):
     """Bulk-insert line items for one invoice. `items` is a list of dicts
     with description/category/cpt_code/quantity/unit_price/total/
     insurance_covered/patient_payable -- unset fields default sensibly."""
     with get_connection() as conn:
         cursor = conn.cursor()
+        existing_keys = set()
+        if idempotent:
+            cursor.execute(
+                "SELECT LOWER(COALESCE(description, '')), LOWER(COALESCE(category, '')) FROM invoice_items WHERE invoice_id = ?",
+                (invoice_id,),
+            )
+            existing_keys = {(r[0], r[1]) for r in cursor.fetchall()}
         for item in items:
             # Older callers sent service_name / amount / department; keep them working so no line is
             # ever stored without a description.
             description = (item.get("description") or item.get("service_name") or item.get("name") or "").strip()
+            cat = item.get("category") or item.get("department")
+            if idempotent and (description.lower(), str(cat or "").lower()) in existing_keys:
+                continue
             quantity = item.get("quantity", 1) or 1
             unit_price = item.get("unit_price", item.get("rate", 0)) or 0
             total = item.get("total", item.get("amount"))
@@ -10274,7 +10364,7 @@ def add_invoice_items(invoice_id, items):
                 (
                     invoice_id,
                     description,
-                    item.get("category") or item.get("department"),
+                    cat,
                     item.get("cpt_code") or item.get("code"),
                     quantity,
                     unit_price,
@@ -10283,6 +10373,8 @@ def add_invoice_items(invoice_id, items):
                     item.get("patient_payable", total),
                 ),
             )
+            if idempotent:
+                existing_keys.add((description.lower(), str(cat or "").lower()))
         conn.commit()
         cursor.execute(
             "SELECT * FROM invoice_items WHERE invoice_id = ? ORDER BY id", (invoice_id,)
@@ -11983,6 +12075,12 @@ def get_audit_logs(module_name=None, limit=100, offset=0, hospital_id=None):
         if hospital_id:
             clauses.append("hospital_id = ?")
             params.append(hospital_id)
+        clauses.append("actor_username NOT LIKE 'removed_%'")
+        clauses.append("LOWER(actor_username) NOT LIKE '%demo%'")
+        clauses.append("LOWER(actor_username) NOT LIKE '%parijatham%'")
+        clauses.append("LOWER(actor_username) NOT LIKE '%vikram%'")
+        clauses.append("LOWER(actor_username) NOT LIKE '%alex%'")
+        clauses.append("LOWER(actor_username) NOT LIKE '%manoj%'")
         where_clause = f" WHERE {' AND '.join(clauses)}" if clauses else ""
         cursor.execute(
             f"""

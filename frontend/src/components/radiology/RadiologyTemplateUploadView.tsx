@@ -594,8 +594,8 @@ export default function RadiologyTemplateUploadView({
       else if (eLow.includes("usg") || eLow.includes("ultrasound")) setDepartment("US")
       else if (eLow.includes("mammography")) setDepartment("MG")
     }
-    if (!templateName || templateName.includes("Report")) {
-      setTemplateName(`${examName} Report`)
+    if (examName.trim() && (!templateName || templateName.endsWith(" Report"))) {
+      setTemplateName(`${examName.trim()} Report`)
     }
   }
 
@@ -1052,36 +1052,61 @@ export default function RadiologyTemplateUploadView({
                   <label className="block text-[12px] font-semibold text-slate-700 mb-1">
                     Examination / Test <span className="text-red-500">*</span>
                   </label>
-                  <select
-                    value={examinationType}
-                    onChange={(e) => handleSelectExam(e.target.value)}
-                    className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-md font-semibold text-slate-900 focus:outline-none focus:border-blue-600 shadow-2xs cursor-pointer"
-                  >
-                    <option value="">-- Select Examination / Test --</option>
-                    {examinationType &&
-                      !["CT Brain", "Chest X-Ray", "MRI Spine", "USG Abdomen", "Mammography", "CT Chest", "CT Abdomen", "USG Pelvis", "Knee Radiograph"].includes(examinationType) &&
-                      !allTariffs.some((t) => t.name.toLowerCase() === examinationType.toLowerCase()) && (
-                        <option value={examinationType}>
-                          {examinationType} (Uploaded Study)
-                        </option>
-                      )}
-                    <option value="CT Brain">CT Brain</option>
-                    <option value="Chest X-Ray">Chest X-Ray</option>
-                    <option value="MRI Spine">MRI Spine</option>
-                    <option value="USG Abdomen">USG Abdomen</option>
-                    <option value="Mammography">Mammography</option>
-                    <option value="CT Chest">CT Chest</option>
-                    <option value="CT Abdomen">CT Abdomen</option>
-                    <option value="USG Pelvis">USG Pelvis</option>
-                    <option value="Knee Radiograph">Knee Radiograph</option>
-                    <optgroup label="Hospital Radiology Catalogue">
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      list="radiology-exam-options"
+                      value={examinationType}
+                      onChange={(e) => handleSelectExam(e.target.value)}
+                      placeholder="Select or enter Examination / Test..."
+                      className="flex-1 min-w-0 px-3 py-1.5 bg-white border border-slate-300 rounded-md font-semibold text-slate-900 focus:outline-none focus:border-blue-600 shadow-2xs"
+                    />
+                    <select
+                      aria-label="Select Examination / Test from list"
+                      value={
+                        ["CT Brain", "Chest X-Ray", "MRI Spine", "USG Abdomen", "Mammography", "CT Chest", "CT Abdomen", "USG Pelvis", "Knee Radiograph"].includes(examinationType) ||
+                        allTariffs.some((t) => t.name === examinationType)
+                          ? examinationType
+                          : ""
+                      }
+                      onChange={(e) => {
+                        if (e.target.value) handleSelectExam(e.target.value)
+                      }}
+                      className="w-36 shrink-0 px-2 py-1.5 bg-slate-50 border border-slate-300 rounded-md text-[11.5px] font-semibold text-slate-700 focus:outline-none focus:border-blue-600 shadow-2xs cursor-pointer"
+                    >
+                      <option value="">-- Select --</option>
+                      <option value="CT Brain">CT Brain</option>
+                      <option value="Chest X-Ray">Chest X-Ray</option>
+                      <option value="MRI Spine">MRI Spine</option>
+                      <option value="USG Abdomen">USG Abdomen</option>
+                      <option value="Mammography">Mammography</option>
+                      <option value="CT Chest">CT Chest</option>
+                      <option value="CT Abdomen">CT Abdomen</option>
+                      <option value="USG Pelvis">USG Pelvis</option>
+                      <option value="Knee Radiograph">Knee Radiograph</option>
+                      <optgroup label="Hospital Radiology Catalogue">
+                        {allTariffs.map((t) => (
+                          <option key={t.id} value={t.name}>
+                            [{t.code}] {t.name} ({t.department || t.modality})
+                          </option>
+                        ))}
+                      </optgroup>
+                    </select>
+                    <datalist id="radiology-exam-options">
+                      <option value="CT Brain" />
+                      <option value="Chest X-Ray" />
+                      <option value="MRI Spine" />
+                      <option value="USG Abdomen" />
+                      <option value="Mammography" />
+                      <option value="CT Chest" />
+                      <option value="CT Abdomen" />
+                      <option value="USG Pelvis" />
+                      <option value="Knee Radiograph" />
                       {allTariffs.map((t) => (
-                        <option key={t.id} value={t.name}>
-                          [{t.code}] {t.name} ({t.department || t.modality})
-                        </option>
+                        <option key={t.id} value={t.name} />
                       ))}
-                    </optgroup>
-                  </select>
+                    </datalist>
+                  </div>
                 </div>
               </div>
 

@@ -351,7 +351,7 @@ def billing_add_invoice_items(invoice_id):
     items = payload.get("items")
     if not isinstance(items, list) or not items:
         return jsonify({"error": "items must be a non-empty array"}), 400
-    rows = add_invoice_items(invoice_id, items)
+    rows = add_invoice_items(invoice_id, items, idempotent=bool(payload.get("idempotent")))
     log_audit_event(
         "create", "invoice_items", str(invoice_id), {"count": len(items)}
     )

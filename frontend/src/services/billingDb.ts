@@ -41,6 +41,7 @@ import {
   applyServerPaymentLocally,
   getServerClaims,
   syncServerBilling,
+  syncOpVisitPaymentToServer,
   onBillingSync,
   postServerPayment,
   retainBillingSync,
@@ -59,7 +60,7 @@ export interface InvoiceItem {
 
   description: string
 
-  category: "Consultation" | "Room / Bed Charges" | "Nursing" | "Procedure / Surgery" | "Laboratory" | "Radiology / Imaging" | "Consumables" | "Pharmacy" | string
+  category: "Registration" | "Consultation" | "Room / Bed Charges" | "Nursing" | "Procedure / Surgery" | "Laboratory" | "Radiology / Imaging" | "Consumables" | "Pharmacy" | string
 
   cptCode: string
 
@@ -840,6 +841,33 @@ function syncOpFeeLines(items: InvoiceItem[], enc: any, regFee: number, consultF
   return out
 }
 
+function ensureOpRegistrationItem(items: InvoiceItem[], enc: any): InvoiceItem[] {
+  if (items.some((it) => it.id === `ITEM-REG-${enc.id}` || String(it.category) === "Registration")) {
+    return items
+  }
+  const actualRegFee =
+    enc.billing?.registrationFee !== undefined && Number(enc.billing.registrationFee) > 0
+      ? Number(enc.billing.registrationFee)
+      : opRegistrationFee(enc)
+  if (!(actualRegFee > 0)) return items
+  return [
+    {
+      id: `ITEM-REG-${enc.id}`,
+      description: `Patient Registration Fee – ₹${actualRegFee}`,
+      category: "Registration",
+      cptCode: "99201",
+      quantity: 1,
+      unitPrice: actualRegFee,
+      total: actualRegFee,
+      insuranceCovered: 0,
+      patientPayable: actualRegFee,
+      orderedBy: "Front Desk Registration",
+      orderedAt: enc.registrationTime,
+    },
+    ...items,
+  ]
+}
+
 export const DEPARTMENT_TARIFF_CATALOG: Record<DepartmentType, {
   category: InvoiceItem["category"]
   description: string
@@ -1435,12 +1463,28 @@ export class BillingDatabase {
           let itemsChanged = false
           const currentItems = [...(existing.items || [])]
 
-          // 1. Bed accommodation
-          const bedItemIdx = currentItems.findIndex((it) => it.code === "IP-BED" || it.id.includes("-bed-") || it.description.toLowerCase().includes("accommodation"))
+          // 1. Bed accommodation (deduplicate if both Room & Bed Charges and IP-BED exist)
+          const isBedItem = (it: InvoiceItem) =>
+            it.code === "IP-BED" ||
+            it.category === "Room / Bed Charges" ||
+            /-bed-/i.test(it.id || "") ||
+            /accommodation|room & bed charges|inpatient room charges/i.test(it.description || "")
+          const bedItemIdxs: number[] = []
+          currentItems.forEach((it, idx) => {
+            if (isBedItem(it)) bedItemIdxs.push(idx)
+          })
+          if (bedItemIdxs.length > 1) {
+            for (let k = bedItemIdxs.length - 1; k >= 1; k--) {
+              currentItems.splice(bedItemIdxs[k], 1)
+            }
+            itemsChanged = true
+          }
+          const bedItemIdx = currentItems.findIndex(isBedItem)
           if (bedItemIdx >= 0) {
-            if (currentItems[bedItemIdx].quantity !== days || currentItems[bedItemIdx].total !== roomTotal) {
+            if (currentItems[bedItemIdx].quantity !== days || currentItems[bedItemIdx].total !== roomTotal || currentItems[bedItemIdx].code !== "IP-BED") {
               currentItems[bedItemIdx] = {
                 ...currentItems[bedItemIdx],
+                code: "IP-BED",
                 quantity: days,
                 unitPrice: dailyRate,
                 total: roomTotal,
@@ -1711,14 +1755,14 @@ export class BillingDatabase {
           const normUmr = normalizeUmr(enc.umr)
 
           const existingClaimIdx = claims.findIndex((c) => {
-            if (c.id === claimId || c.invoiceNo === invoiceNo) return true
-            if (enc.opNumber && c.id === `CLM-${enc.opNumber}`) return true
+            if (c.id === claimId) return true
             const cEnc = cleanEnc(c.encounterId)
-            if (cEnc && (cEnc === cleanId || (cleanOp && cEnc === cleanOp))) return true
+            if (cEnc && cleanId && cEnc === cleanId) return true
             const cUmr = normalizeUmr(c.patientId || c.mrn)
             if (cUmr && normUmr && cUmr === normUmr) {
-              if (c.encounterId && (c.encounterId.toLowerCase() === enc.id.toLowerCase() || (enc.opNumber && c.encounterId.toLowerCase() === enc.opNumber.toLowerCase()))) return true
-              if (c.id === `CLM-${enc.id}` || (enc.opNumber && c.id === `CLM-${enc.opNumber}`)) return true
+              if (c.invoiceNo === invoiceNo && (!c.encounterId || cEnc === cleanId || (cleanOp && cEnc === cleanOp))) return true
+              if (enc.opNumber && c.id === `CLM-${enc.opNumber}`) return true
+              if (cEnc && cleanOp && cEnc === cleanOp) return true
             }
             return false
           })
@@ -1788,6 +1832,7 @@ export class BillingDatabase {
           // A bill nobody has paid on yet follows the current registration / consultation rates.
           const untouchedBill = !existingClaim || (existingClaim.status !== "Paid" && !(existingClaim.amountPaid > 0) && !(existingClaim.payments || []).length)
           if (untouchedBill) items = syncOpFeeLines(items, enc, opRegistrationFee(enc), opConsultationFee(enc))
+          else items = ensureOpRegistrationItem(items, enc)
           const subtotal = items.reduce((s, it) => s + (it.total || 0), 0)
           const recordedPayments = (existingClaim?.payments || []).reduce((sum, p) => sum + (p.amount || 0), 0)
 
@@ -1869,14 +1914,14 @@ export class BillingDatabase {
           const normUmr = normalizeUmr(enc.umr)
 
           const existingClaimIdx = claims.findIndex((c) => {
-            if (c.id === claimId || c.invoiceNo === invoiceNo) return true
-            if (enc.opNumber && c.id === `CLM-${enc.opNumber}`) return true
+            if (c.id === claimId) return true
             const cEnc = cleanEnc(c.encounterId)
-            if (cEnc && (cEnc === cleanId || (cleanOp && cEnc === cleanOp))) return true
+            if (cEnc && cleanId && cEnc === cleanId) return true
             const cUmr = normalizeUmr(c.patientId || c.mrn)
             if (cUmr && normUmr && cUmr === normUmr) {
-              if (c.encounterId && (c.encounterId.toLowerCase() === enc.id.toLowerCase() || (enc.opNumber && c.encounterId.toLowerCase() === enc.opNumber.toLowerCase()))) return true
-              if (c.id === `CLM-${enc.id}` || (enc.opNumber && c.id === `CLM-${enc.opNumber}`)) return true
+              if (c.invoiceNo === invoiceNo && (!c.encounterId || cEnc === cleanId || (cleanOp && cEnc === cleanOp))) return true
+              if (enc.opNumber && c.id === `CLM-${enc.opNumber}`) return true
+              if (cEnc && cleanOp && cEnc === cleanOp) return true
             }
             return false
           })
@@ -1911,6 +1956,8 @@ export class BillingDatabase {
               } else if (regIdx >= 0) items.splice(regIdx, 1)
               const conIdx = items.findIndex((it) => it.id === `ITEM-CONSULT-${enc.id}`)
               if (conIdx >= 0) items[conIdx] = { ...items[conIdx], unitPrice: consultFee, total: consultFee, patientPayable: consultFee }
+            } else {
+              items = ensureOpRegistrationItem(items, enc)
             }
           } else {
             if (regFee > 0) {
@@ -2247,11 +2294,15 @@ export class BillingDatabase {
     const dedupedMap = new Map<string, ClaimRecord>()
 
     claims.forEach((claim) => {
-      const recordedPayments = (claim.payments || []).reduce((s, p) => s + (p.amount || 0), 0)
-      const currentPaid = Math.max(claim.amountPaid || 0, recordedPayments)
-      const patientTotal = claim.patientPortion !== undefined ? claim.patientPortion : claim.totalAmount
+      const recordedPayments = Math.round((claim.payments || []).reduce((s, p) => s + (p.amount || 0), 0))
+      const currentPaid = Math.round(Math.max(claim.amountPaid || 0, recordedPayments))
+      const roundedTotal = Math.round(claim.totalAmount || 0)
+      const roundedSubtotal = Math.round(claim.subtotal ?? roundedTotal)
+      const patientTotal = Math.round(claim.patientPortion !== undefined ? claim.patientPortion : roundedTotal)
 
-      let balanceDue = claim.balanceDue !== undefined ? claim.balanceDue : Math.max(0, patientTotal - currentPaid)
+      let balanceDue = Math.round(
+        claim.balanceDue !== undefined ? claim.balanceDue : Math.max(0, patientTotal - currentPaid),
+      )
       let status = claim.status
 
       const isIns = (claim.insuranceProvider && claim.insuranceProvider !== "Self-Pay") || (claim.insurancePortion || 0) > 0 || !!claim.tpa
@@ -2276,6 +2327,9 @@ export class BillingDatabase {
 
       const reconciledClaim: ClaimRecord = {
         ...claim,
+        subtotal: roundedSubtotal,
+        totalAmount: roundedTotal,
+        patientPortion: patientTotal,
         amountPaid: status === "Paid" && balanceDue === 0 ? Math.max(currentPaid, patientTotal) : currentPaid,
         balanceDue,
         status,
@@ -2330,12 +2384,21 @@ export class BillingDatabase {
           }
         })
 
-        const mergedItems = [...(existing.items || [])]
+        const isBedChargeLine = (it: InvoiceItem) =>
+          it.code === "IP-BED" ||
+          it.category === "Room / Bed Charges" ||
+          /-bed-/i.test(it.id || "") ||
+          /accommodation|room & bed charges|inpatient room charges/i.test(it.description || "")
+        const mergedItems: InvoiceItem[] = []
+        ;(existing.items || []).forEach((it) => {
+          if (isBedChargeLine(it) && mergedItems.some(isBedChargeLine)) return
+          mergedItems.push(it)
+        })
         ;(reconciledClaim.items || []).forEach((it) => {
           const existingItemIdx = mergedItems.findIndex((ei) =>
             ei.id === it.id ||
             (it.code && ei.code === it.code) ||
-            (ei.code === "IP-BED" && it.code === "IP-BED") ||
+            (isBedChargeLine(ei) && isBedChargeLine(it)) ||
             (ei.code === "IP-NURS" && it.code === "IP-NURS") ||
             (ei.code === "IP-DOC" && it.code === "IP-DOC") ||
             (ei.description === it.description && ei.category === it.category)
@@ -2353,7 +2416,8 @@ export class BillingDatabase {
         const winner = (newIsPaid && !existingIsPaid) ? reconciledClaim : existing
         const loser = (winner === reconciledClaim) ? existing : reconciledClaim
 
-        const subtotal = Math.max(winner.subtotal || 0, loser.subtotal || 0, mergedItems.reduce((s, it) => s + (it.total || 0), 0))
+        const itemsSum = Math.round(mergedItems.reduce((s, it) => s + (it.total || 0), 0))
+        const subtotal = mergedItems.length > 0 ? itemsSum : Math.round(Math.max(winner.subtotal || 0, loser.subtotal || 0))
         const totalAmount = subtotal
         const patientPortion = subtotal
         const recordedTotalPaid = mergedPayments.reduce((s, p) => s + (p.amount || 0), 0)
@@ -3289,17 +3353,23 @@ export class BillingDatabase {
       input?.policyNumber?.trim() ||
       claim.policyNumber ||
       "Pending KYC"
+    const isUnverifiedHandover =
+      !provider ||
+      /pending/i.test(provider) ||
+      !policyNumber ||
+      /pending/i.test(policyNumber)
 
-    const claimAmount = Math.max(0, claim.totalAmount - (claim.amountPaid || 0))
-    if (claimAmount <= 0) throw new Error("Nothing left on this bill to claim.")
+    const remainingAmount = Math.max(0, claim.totalAmount - (claim.amountPaid || 0))
+    if (remainingAmount <= 0) throw new Error("Nothing left on this bill to claim.")
 
-    // Spread the claim across the lines in proportion; the last line takes
-    // the rounding so the lines add up to the claim exactly.
+    // Do not allocate the invoice to the insurer when policy/KYC is still pending verification.
+    const claimAmount = isUnverifiedHandover ? 0 : remainingAmount
     const ratio = claim.totalAmount > 0 ? claimAmount / claim.totalAmount : 0
     let assigned = 0
     const items = claim.items.map((it, i) => {
-      const insuranceCovered =
-        i === claim.items.length - 1
+      const insuranceCovered = isUnverifiedHandover
+        ? 0
+        : i === claim.items.length - 1
           ? claimAmount - assigned
           : Math.round(it.total * ratio)
       assigned += insuranceCovered
@@ -3761,27 +3831,33 @@ export class BillingDatabase {
       const dup = (claim.payments || []).find((p) => p.idempotencyKey === payment.idempotencyKey)
       if (dup) return { claim, payment: dup }
     }
-    const discount = Math.max(0, Number(payment.discount) || 0)
-    const outstandingNow = Math.max(0, (claim.patientPortion || 0) - (claim.amountPaid || 0))
+    const discount = Math.round(Math.max(0, Number(payment.discount) || 0))
+    const roundedPatientPortion = Math.round(claim.patientPortion || claim.totalAmount || 0)
+    const roundedAmountPaid = Math.round(claim.amountPaid || 0)
+    const outstandingNow = Math.max(0, roundedPatientPortion - roundedAmountPaid)
     if (discount > 0 && claim.serverInvoiceId) {
       throw new Error("A discount cannot be added to this bill at the counter: it lives on the server invoice.")
     }
-    if (discount > outstandingNow + 0.005) {
+    if (discount > outstandingNow) {
       throw new Error(`Discount ₹${discount.toLocaleString("en-IN")} is more than the outstanding balance ₹${outstandingNow.toLocaleString("en-IN")}.`)
     }
+    const payAmt = Math.round(Number(payment.amount) || 0)
     // Payment can never exceed what is still owed (checked here on the bill, and again by the server under a row lock).
-    if (!(payment.amount > 0)) throw new Error("Payment amount must be greater than zero.")
-    if (payment.amount > outstandingNow - discount + 0.005) {
+    if (!(payAmt > 0)) throw new Error("Payment amount must be greater than zero.")
+    if (payAmt > outstandingNow - discount) {
       throw new Error(
-        `Payment ₹${payment.amount.toLocaleString("en-IN")} is more than the outstanding balance ₹${Math.max(0, outstandingNow - discount).toLocaleString("en-IN")}. It may already have been collected at another desk.`,
+        `Payment ₹${payAmt.toLocaleString("en-IN")} is more than the outstanding balance ₹${Math.max(0, outstandingNow - discount).toLocaleString("en-IN")}. It may already have been collected at another desk.`,
       )
     }
     if (discount > 0) {
-      claim.discount = (claim.discount || 0) + discount
-      claim.totalAmount = Math.max(0, (claim.totalAmount || 0) - discount)
-      claim.patientPortion = Math.max(0, (claim.patientPortion || 0) - discount)
+      claim.discount = Math.round((claim.discount || 0) + discount)
+      claim.totalAmount = Math.max(0, Math.round(claim.totalAmount || 0) - discount)
+      claim.patientPortion = Math.max(0, roundedPatientPortion - discount)
+    } else {
+      claim.totalAmount = Math.round(claim.totalAmount || 0)
+      claim.patientPortion = roundedPatientPortion
     }
-    const newAmountPaid = (claim.amountPaid || 0) + payment.amount
+    const newAmountPaid = roundedAmountPaid + payAmt
     const newBalanceDue = Math.max(0, claim.patientPortion - newAmountPaid)
 
     const rcptNum =
@@ -3796,7 +3872,7 @@ export class BillingDatabase {
 
       receiptNo: newReceiptNo(),
 
-      amount: payment.amount,
+      amount: payAmt,
 
       paymentDate: new Date().toISOString(),
 
@@ -4084,7 +4160,7 @@ export class BillingDatabase {
     apiFetch(`/api/billing/invoices/${numericInvId}/payments`, {
       method: "POST",
       body: JSON.stringify({
-        amount: payment.amount,
+        amount: payAmt,
         payment_mode: payment.paymentMethod ? payment.paymentMethod.toLowerCase() : "cash",
         gateway_ref: payment.transactionRef || newPayment.transactionRef,
       }),
@@ -7013,8 +7089,7 @@ export class BillingDatabase {
           (pId.includes(query) ||
             encId.includes(query) ||
             pMrn.includes(mrnClean))) ||
-        (nameQuery.length >= 3 &&
-          (cName.includes(nameQuery) || nameQuery.includes(cName)))
+        (!query && nameQuery.length >= 3 && cName === nameQuery)
       )
     })
 
@@ -7034,8 +7109,7 @@ export class BillingDatabase {
         ((query && (pId === query || pMrn === mrnClean || encId === query)) ||
           (query.length >= 4 &&
             (pId.includes(query) || encId.includes(query))) ||
-          (nameQuery.length >= 3 &&
-            (dName.includes(nameQuery) || nameQuery.includes(dName))))
+          (!query && nameQuery.length >= 3 && dName === nameQuery))
       )
     })
 
@@ -7120,6 +7194,173 @@ export class BillingDatabase {
 
       pendingInvoices,
     }
+  }
+
+  /**
+   * Persist a completed OP Registration & Consultation Fee payment into Billing
+   * (both the local Billing store and the backend PostgreSQL billing tables).
+   * Idempotent: retries or page refreshes will never create duplicate invoices,
+   * line items, or payment transactions.
+   */
+  static recordOpVisitPayment(params: {
+    encounterId: string
+    opNumber?: string
+    patientId: string
+    patientName: string
+    age?: number
+    gender?: string
+    phone?: string
+    dept?: string
+    assignedDoctor?: string
+    registrationTime?: string
+    registrationFee: number
+    consultationFee: number
+    discount?: number
+    totalAmount: number
+    paymentMethod: PaymentRecord["paymentMethod"]
+    receiptNo: string
+    paidAt: string
+    collectedBy: string
+    status: "Paid" | "Pending" | "Failed"
+  }): { claim: ClaimRecord; payment: PaymentRecord } | null {
+    if (params.status !== "Paid" || !(params.totalAmount > 0)) {
+      return null
+    }
+
+    const encOp = params.opNumber || `OP-${params.patientId.replace(/\D/g, "") || "1001"}`
+    const claimId = `CLM-${params.encounterId}`
+    const invoiceNo = `INV-${params.encounterId}`
+    const idempotencyKey = `op-visit-${params.encounterId}`
+    const regFee = Math.max(0, Math.round(Number(params.registrationFee) || 0))
+    const consultFee = Math.max(0, Math.round(Number(params.consultationFee) || 0))
+    const discount = Math.max(0, Math.round(Number(params.discount) || 0))
+    const nowIso = params.paidAt || new Date().toISOString()
+
+    const items: InvoiceItem[] = []
+    if (regFee > 0) {
+      items.push({
+        id: `ITEM-REG-${params.encounterId}`,
+        description: `Patient Registration Fee – ₹${regFee}`,
+        category: "Registration",
+        cptCode: "99201",
+        quantity: 1,
+        unitPrice: regFee,
+        total: regFee,
+        insuranceCovered: 0,
+        patientPayable: regFee,
+        orderedBy: "Front Desk Registration",
+        orderedAt: params.registrationTime || nowIso,
+      })
+    }
+    if (consultFee > 0) {
+      items.push({
+        id: `ITEM-CONSULT-${params.encounterId}`,
+        description: `OP Consultation Fee (${params.assignedDoctor || params.dept || "Attending Specialist"})`,
+        category: "Consultation",
+        cptCode: "99205",
+        quantity: 1,
+        unitPrice: consultFee,
+        total: consultFee,
+        insuranceCovered: 0,
+        patientPayable: consultFee,
+        orderedBy: params.assignedDoctor || "OP Physician",
+        orderedAt: params.registrationTime || nowIso,
+      })
+    }
+
+    const subtotal = items.reduce((s, it) => s + (it.total || 0), 0)
+    const netTotal = Math.max(0, subtotal - discount)
+    const payAmt = Math.min(netTotal, Math.max(0, Math.round(Number(params.totalAmount) || netTotal)))
+    if (!(payAmt > 0)) return null
+
+    // Ensure a persisted ClaimRecord exists in STORAGE_KEY_CLAIMS before calling recordPayment
+    const stored = this.load<ClaimRecord[]>(STORAGE_KEY_CLAIMS, [])
+    const existingIdx = stored.findIndex(
+      (c) =>
+        c.id === claimId ||
+        c.invoiceNo === invoiceNo ||
+        (c.encounterId && c.encounterId.toLowerCase() === params.encounterId.toLowerCase()),
+    )
+
+    if (existingIdx >= 0) {
+      const ex = stored[existingIdx]
+      const dup = (ex.payments || []).find(
+        (p) => p.idempotencyKey === idempotencyKey || (params.receiptNo && p.transactionRef === params.receiptNo),
+      )
+      if (dup) {
+        return { claim: ex, payment: dup }
+      }
+    } else {
+      const newClaim: ClaimRecord = {
+        id: claimId,
+        invoiceNo,
+        encounterId: params.encounterId,
+        patientId: params.patientId,
+        patientName: params.patientName,
+        mrn: params.patientId.replace("UMR", ""),
+        age: params.age || 30,
+        gender: params.gender === "Female" ? "Female" : "Male",
+        phone: params.phone || "",
+        department: "Outpatient",
+        carePathway: `${params.dept || "OP"} Consultation (${encOp})`,
+        dateOfService: nowIso.slice(0, 10),
+        insuranceProvider: "Self-Pay",
+        policyNumber: "N/A",
+        status: "Ready",
+        attendingDoctor: params.assignedDoctor || "OP Physician",
+        diagnosisCodes: ["Z00.00"],
+        items,
+        subtotal,
+        discount,
+        tax: 0,
+        totalAmount: netTotal,
+        insurancePortion: 0,
+        patientPortion: netTotal,
+        amountPaid: 0,
+        balanceDue: netTotal,
+        payments: [],
+        createdAt: params.registrationTime || nowIso,
+        updatedAt: nowIso,
+      }
+      stored.push(newClaim)
+      this.save(STORAGE_KEY_CLAIMS, stored)
+    }
+
+    const result = this.recordPayment(claimId, {
+      amount: payAmt,
+      paymentMethod: params.paymentMethod || "Cash",
+      transactionRef: params.receiptNo,
+      collectedBy: params.collectedBy || "OP Billing Desk",
+      notes: `OP Registration & Consultation Fee (${encOp})`,
+      scope: "general",
+      idempotencyKey,
+    })
+
+    // Sync to backend PostgreSQL (`invoices`, `invoice_items`, `invoice_payments`)
+    const numericEncId = Number(String(params.encounterId).replace(/^ENC-/i, ""))
+    void syncOpVisitPaymentToServer({
+      invoiceNo,
+      patientId: params.patientId,
+      encounterId: Number.isFinite(numericEncId) && numericEncId > 0 ? numericEncId : undefined,
+      doctorName: params.assignedDoctor || params.dept || "OP Desk",
+      subtotal,
+      discount,
+      totalAmount: netTotal,
+      amountPaid: payAmt,
+      paymentMethod: params.paymentMethod || "Cash",
+      receiptNo: params.receiptNo,
+      idempotencyKey,
+      items: items.map((it) => ({
+        description: it.description,
+        category: it.category,
+        cpt_code: it.cptCode,
+        quantity: it.quantity,
+        unit_price: it.unitPrice,
+        total: it.total,
+      })),
+    })
+
+    return result
   }
 
   static getAllPayments(): (PaymentRecord & {

@@ -107,12 +107,12 @@ export async function buildPharmacyInvoicePdf(
   y += 3
   const billNo = bill.billNumber || "PH-BILL"
   const billDate = formatReceiptDateShort(bill.createdAt || bill.date)
-  const uhid = bill.uhid || "UMR112320"
+  const uhid = bill.uhid || "-"
   const supplyDate = formatReceiptDateTime(bill.createdAt || bill.date)
-  const patientName = bill.patientName || "Mr. G KUMAR"
-  const ageGender = `${bill.age || 45} Y / ${bill.gender || "Male"}`
-  const doctor = bill.doctorName || bill.prescribedBy || "Dr. Rajesh Varma"
-  const ipOp = bill.ipOpNumber || bill.encounterId || "OP89124"
+  const patientName = bill.patientName || "-"
+  const ageGender = `${bill.age || "-"} Y / ${bill.gender || "-"}`
+  const doctor = bill.doctorName || bill.prescribedBy || "-"
+  const ipOp = bill.ipOpNumber || bill.encounterId || "-"
 
   const metaData = [
     [

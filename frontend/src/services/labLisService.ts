@@ -205,7 +205,7 @@ const DEFAULT_QC_ENTRIES: QualityControlEntry[] = []
 const DEFAULT_SETTINGS: LisSettings = {
   hospitalName: "HospAI Super Specialty Hospital & Research Institute",
   laboratoryAccreditation: "NABL (ISO 15189:2022) & CAP Certified Clinical Diagnostic Laboratory",
-  directorName: "Dr. Arvind Swaminathan, MD (Pathology), DNB, FICP",
+  directorName: "Laboratory Director, MD (Pathology)",
   defaultAutoReleaseRoutine: false,
   barcodePrefix: "SPEC",
   departments: [

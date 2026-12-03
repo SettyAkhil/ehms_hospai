@@ -24,6 +24,7 @@ import { IpCare } from "../../services/ipCare"
 import { InsuranceEngineService } from "../../services/insuranceDb"
 import JourneyReportPrintModal from "../opcard/JourneyReportPrintModal"
 import { printJourneyDocument } from "../../utils/journeyPrint"
+import { hasActualVitalsValues } from "../../utils/opJourneyStatus"
 
 /**
  * The page a scanned OP card opens (`#/patient/<code>`, in its own tab):
@@ -393,6 +394,14 @@ export default function PatientRecordPage({ code = "", cardToken = null, embedde
     if (!r) return null
     const latestVisit = r.opVisits[0]
     const latestConsult = r.consultations[0]
+    const liveEnc = db
+      .getEncounters()
+      .find(
+        (e) =>
+          e.umr.toUpperCase() === String(r.id || "").toUpperCase() &&
+          (!latestVisit?.opNo || e.opNumber === latestVisit.opNo || e.id === latestVisit.opNo),
+      )
+    if (liveEnc) return liveEnc
     return {
       id: latestVisit?.opNo || `ENC-${r.id}`,
       umr: r.id,
@@ -404,14 +413,14 @@ export default function PatientRecordPage({ code = "", cardToken = null, embedde
       address: r.patient.address || "",
       bloodGroup: r.patient.bloodGroup || "",
       date: latestVisit?.at ? new Date(latestVisit.at).toISOString().split("T")[0] : undefined,
-      registrationTime: latestVisit?.at ? new Date(latestVisit.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "09:30 AM",
+      registrationTime: latestVisit?.at ? new Date(latestVisit.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—",
       dept: latestConsult?.department || latestVisit?.dept || "General Medicine",
-      assignedDoctor: latestConsult?.doctorName || latestVisit?.doctor || "Attending Physician",
+      assignedDoctor: latestConsult?.doctorName || latestVisit?.doctor || "",
       status: (latestVisit?.status as any) || "Registered",
       isNew: r.opVisits.length <= 1,
-      chiefComplaint: latestVisit?.complaint || "Outpatient Clinical Consultation",
+      chiefComplaint: latestVisit?.complaint || "",
       symptoms: [],
-      diagnosis: latestConsult?.diagnosis || latestVisit?.diagnosis || "Clinical evaluation completed",
+      diagnosis: latestConsult?.diagnosis || latestVisit?.diagnosis || "",
       icd10: "",
       advice: latestConsult?.advice || "",
       prescription: r.prescriptions.flatMap((pr) =>
@@ -424,19 +433,12 @@ export default function PatientRecordPage({ code = "", cardToken = null, embedde
         }))
       ),
       investigations: r.labOrders.flatMap((o) => o.tests.map((t) => t.name)),
-      vitals: {
-        bp: "120/80",
-        pulse: 74,
-        temp: 98.4,
-        spo2: 98,
-        respRate: 18,
-      },
+      vitals: {},
       billing: {
         consultationFee: 0,
         labFee: 0,
-        pharmacyFee: 0,
-        totalBilled: r.billing.billed || 0,
-        paymentStatus: r.billing.due === 0 ? "Paid" : "Due",
+        total: r.billing.billed || 0,
+        status: r.billing.billed > 0 && r.billing.due === 0 ? "Paid" : "Pending",
       } as any,
     } as DBOPEncounter
   }, [r])
@@ -958,42 +960,64 @@ export default function PatientRecordPage({ code = "", cardToken = null, embedde
                   </div>
 
                   {/* Stage 4: Nurse Station Assessment & Vitals */}
-                  <div className="relative">
-                    <div className="absolute -left-[31px] top-0 w-6 h-6 rounded-full bg-[#1B4FD8] text-white flex items-center justify-center text-xs font-bold ring-4 ring-white">
-                      4
-                    </div>
-                    <div className="bg-white border border-[#E2E8F0] rounded-[6px] p-3.5 space-y-1">
-                      <div className="flex justify-between items-center">
-                        <div className="font-bold text-[13px] text-gray-900">
-                          🩺 Nursing Assessment &amp; Baseline Vitals
+                  {(() => {
+                    const v = previewEncounter?.vitals || {}
+                    const vitalsRecorded = hasActualVitalsValues(v)
+                    return (
+                      <div className="relative">
+                        <div className="absolute -left-[31px] top-0 w-6 h-6 rounded-full bg-[#1B4FD8] text-white flex items-center justify-center text-xs font-bold ring-4 ring-white">
+                          4
                         </div>
-                        <span className="text-[11px] font-mono text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 font-bold">
-                          Recorded
-                        </span>
+                        <div className="bg-white border border-[#E2E8F0] rounded-[6px] p-3.5 space-y-1">
+                          <div className="flex justify-between items-center">
+                            <div className="font-bold text-[13px] text-gray-900">
+                              🩺 Nursing Assessment &amp; Baseline Vitals
+                            </div>
+                            <span
+                              className={`text-[11px] font-mono px-2 py-0.5 rounded border font-bold ${
+                                vitalsRecorded
+                                  ? "text-emerald-700 bg-emerald-50 border-emerald-200"
+                                  : "text-amber-700 bg-amber-50 border-amber-200"
+                              }`}
+                            >
+                              {vitalsRecorded ? "Recorded" : "Pending"}
+                            </span>
+                          </div>
+                          <p className="text-[12px] text-[#475569]">
+                            {vitalsRecorded
+                              ? "Baseline physiological indicators evaluated prior to doctor consultation."
+                              : "Vitals have not been recorded by the nurse yet."}
+                          </p>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                            <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded p-2 text-center">
+                              <div className="text-[10px] text-[#64748B] font-bold uppercase">Blood Pressure</div>
+                              <div className="text-[12.5px] font-bold text-gray-900">
+                                {vitalsRecorded && v.bp ? `${v.bp} mmHg` : "—"}
+                              </div>
+                            </div>
+                            <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded p-2 text-center">
+                              <div className="text-[10px] text-[#64748B] font-bold uppercase">Pulse Rate</div>
+                              <div className="text-[12.5px] font-bold text-gray-900">
+                                {vitalsRecorded && v.pulse ? `${v.pulse} bpm` : "—"}
+                              </div>
+                            </div>
+                            <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded p-2 text-center">
+                              <div className="text-[10px] text-[#64748B] font-bold uppercase">SpO2</div>
+                              <div className={`text-[12.5px] font-bold ${vitalsRecorded && v.spo2 ? "text-emerald-700" : "text-gray-900"}`}>
+                                {vitalsRecorded && v.spo2 ? `${v.spo2}% Room Air` : "—"}
+                              </div>
+                            </div>
+                            <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded p-2 text-center">
+                              <div className="text-[10px] text-[#64748B] font-bold uppercase">Body Temp</div>
+                              <div className="text-[12.5px] font-bold text-gray-900">
+                                {vitalsRecorded && v.temp ? `${v.temp} °F` : "—"}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
                       </div>
-                      <p className="text-[12px] text-[#475569]">
-                        Baseline physiological indicators evaluated prior to doctor consultation.
-                      </p>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
-                        <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded p-2 text-center">
-                          <div className="text-[10px] text-[#64748B] font-bold uppercase">Blood Pressure</div>
-                          <div className="text-[12.5px] font-bold text-gray-900">120/80 mmHg</div>
-                        </div>
-                        <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded p-2 text-center">
-                          <div className="text-[10px] text-[#64748B] font-bold uppercase">Pulse Rate</div>
-                          <div className="text-[12.5px] font-bold text-gray-900">74 bpm</div>
-                        </div>
-                        <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded p-2 text-center">
-                          <div className="text-[10px] text-[#64748B] font-bold uppercase">SpO2</div>
-                          <div className="text-[12.5px] font-bold text-emerald-700">98% Room Air</div>
-                        </div>
-                        <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded p-2 text-center">
-                          <div className="text-[10px] text-[#64748B] font-bold uppercase">Body Temp</div>
-                          <div className="text-[12.5px] font-bold text-gray-900">98.4 °F</div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
+                    )
+                  })()}
 
                   {/* Stage 5: Specialist Doctor Consultation & EMR */}
                   <div className="relative">

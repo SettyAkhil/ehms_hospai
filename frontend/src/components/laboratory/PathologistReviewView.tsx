@@ -25,7 +25,7 @@ export default function PathologistReviewView({ initialOrderId }: PathologistRev
   const [orders, setOrders] = useState<LabOrder[]>([])
   const [selectedOrderId, setSelectedOrderId] = useState<string>(initialOrderId || "")
   const [searchQuery, setSearchQuery] = useState("")
-  const [pathologistName, setPathologistName] = useState("Dr. Arvind Swaminathan, MD (Path)")
+  const [pathologistName, setPathologistName] = useState("")
   const [interpretiveComments, setInterpretiveComments] = useState("")
   const [activeReportOrder, setActiveReportOrder] = useState<LabOrder | null>(null)
   const [toastMessage, setToastMessage] = useState<string | null>(null)

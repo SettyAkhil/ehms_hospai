@@ -63,33 +63,54 @@ if (typeof window !== "undefined" && "BroadcastChannel" in window) {
   }
 }
 
+const DEMO_DOCTOR_NAMES = new Set([
+  "Dr. P. R. K. Varma",
+  "Dr. Rajesh Sharma",
+  "Dr. Emily Chen",
+  "Dr. Robert Davis",
+  "Dr. Sarah Patel",
+  "Dr. Michael Johnson",
+  "Dr. Priya Sharma",
+  "Dr. David Wilson",
+  "Dr. Lisa Martinez",
+  "Dr. James Taylor",
+])
+let _doctorMasterCache: { raw: string; list: MasterDoctor[] } | null = null
+
 export function getDoctorMaster(): MasterDoctor[] {
   if (typeof window === "undefined") return []
 
   try {
     const stored = window.localStorage.getItem(DOCTOR_MASTER_KEY)
     if (!stored) {
+      _doctorMasterCache = null
       return []
+    }
+    if (_doctorMasterCache && _doctorMasterCache.raw === stored) {
+      return _doctorMasterCache.list
     }
 
     const parsed: MasterDoctor[] = JSON.parse(stored)
     if (!Array.isArray(parsed)) return []
 
-    // Filter out legacy demo doctors
     const filtered = parsed.filter(
       (d) =>
         d &&
         !String(d.id).startsWith("IMP-0") &&
         !String(d.id).startsWith("IMP-1") &&
         !String(d.id).startsWith("IMP-2") &&
-        d.name !== "Dr. P. R. K. Varma" &&
-        d.name !== "Dr. Rajesh Sharma",
+        !DEMO_DOCTOR_NAMES.has(d.name) &&
+        !String(d.name || "").toLowerCase().includes("parijatham") &&
+        String(d.username || "").toLowerCase() !== "parijatham.123",
     )
 
+    let finalRaw = stored
     if (filtered.length !== parsed.length) {
-      window.localStorage.setItem(DOCTOR_MASTER_KEY, JSON.stringify(filtered))
+      finalRaw = JSON.stringify(filtered)
+      window.localStorage.setItem(DOCTOR_MASTER_KEY, finalRaw)
     }
 
+    _doctorMasterCache = { raw: finalRaw, list: filtered }
     return filtered
   } catch {
     return []
@@ -141,7 +162,24 @@ export function addDoctorMaster(doctor: MasterDoctor, syncBackend = true): Maste
     doctor.staffId = doctor.id
   }
 
-  const updated = [...current.filter(d => d.id !== doctor.id && d.name.toLowerCase() !== doctor.name.toLowerCase()), doctor]
+  const updated = [
+    ...current.filter(
+      (d) =>
+        d.id !== doctor.id &&
+        !(
+          doctor.staffId &&
+          d.staffId &&
+          d.staffId.trim().toLowerCase() === doctor.staffId.trim().toLowerCase()
+        ) &&
+        !(
+          doctor.username &&
+          d.username &&
+          d.username.trim().toLowerCase() === doctor.username.trim().toLowerCase()
+        ) &&
+        d.name.toLowerCase() !== doctor.name.toLowerCase(),
+    ),
+    doctor,
+  ]
   saveDoctorMaster(updated)
 
   // Asynchronously sync to central backend
@@ -175,9 +213,22 @@ export function updateDoctorMaster(
   let matched = false
   const updated = current.map((d) => {
     const isSameId = d.id === updatedDoctor.id
-    const isSameStaffId = Boolean(updatedDoctor.staffId && d.staffId && d.staffId === updatedDoctor.staffId)
-    const isSameName = Boolean(d.name && updatedDoctor.name && d.name.trim().toLowerCase() === updatedDoctor.name.trim().toLowerCase())
-    if (isSameId || isSameStaffId || isSameName) {
+    const isSameStaffId = Boolean(
+      updatedDoctor.staffId &&
+      ((d.staffId && d.staffId.trim().toLowerCase() === updatedDoctor.staffId.trim().toLowerCase()) ||
+       d.id.trim().toLowerCase() === updatedDoctor.staffId.trim().toLowerCase())
+    )
+    const isSameUsername = Boolean(
+      updatedDoctor.username &&
+      d.username &&
+      d.username.trim().toLowerCase() === updatedDoctor.username.trim().toLowerCase()
+    )
+    const isSameName = Boolean(
+      d.name &&
+      updatedDoctor.name &&
+      d.name.trim().toLowerCase() === updatedDoctor.name.trim().toLowerCase()
+    )
+    if (isSameId || isSameStaffId || isSameUsername || isSameName) {
       matched = true
       return { ...d, ...updatedDoctor }
     }
@@ -234,8 +285,11 @@ export async function syncDoctorMasterFromBackend(): Promise<MasterDoctor[]> {
         specialty: d.specialty || d.department || "General Medicine",
         specialtyNote: d.specialty_note || "",
         section: (d.section as DoctorSection) || "Main",
-        verified: true,
+        verified: d.status
+          ? String(d.status).toLowerCase() === "active" || String(d.status).toLowerCase() === "available"
+          : d.verified !== false,
         username: d.username,
+        roleId: d.role_key || d.roleId || "ROLE_DOCTOR",
         room: d.room || "OPD-101",
         staffId: String(d.staff_id || d.id),
         consultationFee: d.consultation_fee ?? 0,
