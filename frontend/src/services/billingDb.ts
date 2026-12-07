@@ -1431,6 +1431,8 @@ export class BillingDatabase {
           (c) =>
             (c.department === "Inpatient" || c.department === "ICU" || c.carePathway === "Inpatient") &&
             c.status !== "Voided" &&
+            !/INV-/i.test(String(c.carePathway || "")) &&
+            (!c.encounterId || String(c.encounterId).startsWith("ENC-IP-") || (b.encounter_id && c.encounterId === b.encounter_id)) &&
             (
               normalizeUmr(c.patientId || c.mrn) === normPId ||
               c.patientId === pId
@@ -2345,10 +2347,18 @@ export class BillingDatabase {
       // the dispatched bill and the server invoice raised at close are the same bill.
       const isEr = claim.department === "Emergency"
       const erNameKey = String(claim.patientName || "").toLowerCase().replace(/\s+/g, " ").trim()
+      const isRunningIp =
+        Boolean(claim.runningAdmissionId) ||
+        String(claim.id || "").startsWith("RUN-") ||
+        String(claim.encounterId || "").startsWith("ENC-IP-")
       const primaryKey = isEr && erNameKey
         ? `ER|${erNameKey}|${claim.dateOfService || ""}`
         : isIp
-        ? `IP|${normUmr || claim.patientName?.toLowerCase().trim() || cleanEncId || claim.patientId}`
+        ? claim.serverInvoiceId && !isRunningIp
+          ? `IP|SRV|${claim.serverInvoiceId}`
+          : !isRunningIp && cleanInv
+            ? `IP|${normUmr || cleanEncId || claim.patientId}|${cleanInv}`
+            : `IP|${normUmr || claim.patientName?.toLowerCase().trim() || cleanEncId || claim.patientId}`
         : (normUmr && cleanEncId ? `${normUmr}|${cleanEncId}` : cleanInv || claim.id)
 
       if (!dedupedMap.has(primaryKey)) {

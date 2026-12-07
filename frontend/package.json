@@ -13,7 +13,7 @@
     "test:dedup": "rolldown tests/insurance-email-dedup.test.ts --platform node --format cjs --no-codeSplitting -o tests/.out/insurance-email-dedup.cjs && node tests/.out/insurance-email-dedup.cjs",
     "test:treatment": "rolldown tests/treatment-workflow.test.ts --platform node --format cjs --no-codeSplitting -o tests/.out/treatment-workflow.cjs && node tests/.out/treatment-workflow.cjs",
     "test:insurance": "rolldown tests/insurance-flow.e2e.ts --platform node --format cjs --no-codeSplitting -o tests/.out/insurance-flow.cjs && node tests/.out/insurance-flow.cjs",
-    "test:insurance:sync": "rolldown tests/insurance-sync.e2e.ts --platform node --format cjs -o tests/.out/sync.cjs && node tests/.out/sync.cjs",
+    "test:insurance:sync": "rolldown tests/insurance-sync.e2e.ts --platform node --format cjs --no-codeSplitting -o tests/.out/sync.cjs && node tests/.out/sync.cjs",
     "bench": "rolldown tests/perf.bench.ts --platform node --format cjs -o tests/.out/perf.cjs && node tests/.out/perf.cjs",
     "test:acl": "node tests/acl.test.mjs",
     "test:ipcare": "rolldown tests/ipcare.e2e.ts --platform node --format cjs --no-codeSplitting -o tests/.out/ipcare.cjs && node tests/.out/ipcare.cjs",

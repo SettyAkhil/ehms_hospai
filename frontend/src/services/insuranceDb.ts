@@ -1204,10 +1204,7 @@ export class InsuranceEngineService {
         /pending/i.test(c.policy.insurerName) ||
         !c.policy?.policyNumber ||
         /pending/i.test(c.policy.policyNumber) ||
-        (c.status === "ELIGIBILITY_PENDING" &&
-          !c.eligibility &&
-          !(c.preAuth?.approvedAmount || c.approvedPreAuthAmount) &&
-          !(c.approvedClaimAmount && c.approvedClaimAmount > 0))
+        c.status === "NOT_ELIGIBLE"
       const covered = isPendingPolicy ? 0 : b.items.reduce((a, it) => a + Number(it.insuranceCovered || 0), 0)
       const rawFinalClaim = isPendingPolicy ? 0 : (b.tpa?.claimAmount ?? covered)
       const totalHospitalBill = Math.max(liveExp.totalBilledAmount || 0, Number(b.totalAmount || 0))
@@ -2548,10 +2545,7 @@ export class InsuranceEngineService {
       /pending/i.test(c.policy.insurerName) ||
       !c.policy?.policyNumber ||
       /pending/i.test(c.policy.policyNumber) ||
-      (c.status === "ELIGIBILITY_PENDING" &&
-        !c.eligibility &&
-        !(approvedPreAuthAmount > 0) &&
-        !(c.approvedClaimAmount && c.approvedClaimAmount > 0))
+      isPolicyIneligible
 
     // Billing only has an explicit item-level insurance split if at least one Billing item has 0 < insuranceCovered <= total
     // and the policy itself is assigned/verified (never treat a Pending KYC handover as an approved split).

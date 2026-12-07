@@ -54,44 +54,56 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const localCases = () => JSON.parse(localStorage.getItem("hospai_insurance_cases_v2") || "[]")
 
 ;(async () => {
-  // Browser A: create a case; it must reach the server.
-  const policy: any = { insurerName: "Star Health", policyNumber: "POL-9" }
-  const c = E.openEncounterCase({ patientId: "UMR7001", patientName: "Sync Patient", encounterType: "IP", department: "General Medicine" }, policy)
-  await wait(900)
-  check("case reaches the server", server.has(`cases/${c.id}`), calls.join(", ") || "no calls")
+  try {
+    // Browser A: create a case; it must reach the server.
+    const policy: any = { insurerName: "Star Health", policyNumber: "POL-9" }
+    const c = E.openEncounterCase({ patientId: "UMR7001", patientName: "Sync Patient", encounterType: "IP", department: "General Medicine" }, policy)
+    await wait(900)
+    check("case reaches the server", server.has(`cases/${c.id}`), calls.join(", ") || "no calls")
 
-  // Update on A pushes a new version.
-  E.recordEligibility(c.id, { status: "Eligible", balanceAvailable: 100000, inNetwork: true } as any)
-  await wait(900)
-  check("update pushes version 2", server.get(`cases/${c.id}`)?.version === 2, `v${server.get(`cases/${c.id}`)?.version}`)
-  check("server holds the new status", server.get(`cases/${c.id}`)?.doc.status === "ELIGIBLE")
+    // Update on A pushes a new version.
+    E.recordEligibility(c.id, { status: "Eligible", balanceAvailable: 100000, inNetwork: true } as any)
+    await wait(900)
+    check("update pushes version 2", server.get(`cases/${c.id}`)?.version === 2, `v${server.get(`cases/${c.id}`)?.version}`)
+    check("server holds the new status", server.get(`cases/${c.id}`)?.doc.status === "ELIGIBLE")
 
-  // Browser B: empty local storage; hydrate must load the case.
-  localStorage.clear()
-  await E.hydrate()
-  check("second browser sees the case after hydrate", localCases().some((x: any) => x.id === c.id))
-  check("second browser sees server status", localCases().find((x: any) => x.id === c.id)?.status === "ELIGIBLE")
+    // Browser B: empty local storage; hydrate must load the case.
+    localStorage.clear()
+    await E.hydrate()
+    check("second browser sees the case after hydrate", localCases().some((x: any) => x.id === c.id))
+    check("second browser sees server status", localCases().find((x: any) => x.id === c.id)?.status === "ELIGIBLE")
 
-  // Stale write: B edits, A (stale) edits -> conflict, server copy kept.
-  const stale = { ...localCases().find((x: any) => x.id === c.id), _version: 1, status: "STALE_VALUE" }
-  const res = await fetch(`/api/insurance/cases/${c.id}`, { method: "PUT", body: JSON.stringify(stale) })
-  check("stale version is rejected with 409", res.status === 409)
-  check("stale write did not overwrite", server.get(`cases/${c.id}`)?.doc.status === "ELIGIBLE")
+    // Stale write: B edits, A (stale) edits -> conflict, server copy kept.
+    const stale = { ...localCases().find((x: any) => x.id === c.id), _version: 1, status: "STALE_VALUE" }
+    const res = await fetch(`/api/insurance/cases/${c.id}`, { method: "PUT", body: JSON.stringify(stale) })
+    check("stale version is rejected with 409", res.status === 409)
+    check("stale write did not overwrite", server.get(`cases/${c.id}`)?.doc.status === "ELIGIBLE")
 
-  // First-run migration: server empty, browser has records -> uploaded.
-  server.clear()
-  await E.hydrate()
-  await wait(900)
-  check("empty server is seeded from local records", server.has(`cases/${c.id}`))
+    // First-run migration: server empty, browser has records -> uploaded.
+    server.clear()
+    await E.hydrate()
+    await wait(900)
+    check("empty server is seeded from local records", server.has(`cases/${c.id}`))
 
-  // An idle poll must be one tiny request, not eight.
-  const before = snapshotCalls
-  await E.hydrate()
-  await E.hydrate()
-  check("each poll is a single snapshot request", snapshotCalls - before === 2, `calls ${snapshotCalls - before}`)
+    // An idle poll must be one tiny request, not eight.
+    const before = snapshotCalls
+    await E.hydrate()
+    await E.hydrate()
+    check("each poll is a single snapshot request", snapshotCalls - before === 2, `calls ${snapshotCalls - before}`)
 
-  console.log(results.join("\n"))
+    console.log(results.join("\n"))
+    if (results.some((r) => r.startsWith("FAIL"))) {
+      process.exitCode = 1
+    }
+  } finally {
+    const retryTimer = (globalThis as any).__hospaiMessagingRetry
+    if (retryTimer != null) {
+      clearInterval(retryTimer)
+      ;(globalThis as any).__hospaiMessagingRetry = undefined
+    }
+  }
 })().catch((e) => {
   console.log(results.join("\n"))
   console.log("HARNESS ERROR", e)
+  process.exitCode = 1
 })
