@@ -1,0 +1,1032 @@
+{
+  "schema_version": 1,
+  "description": "SmartRx Phase 2 clinical safety scorecard scenarios (60 scenarios across 10 categories, including the 20 baseline scenarios and must-stay-quiet controls).",
+  "categories": [
+    "kidney",
+    "liver",
+    "pregnancy",
+    "children",
+    "elderly",
+    "interactions",
+    "duplicates",
+    "antibiotics",
+    "allergies",
+    "rare_or_unknown"
+  ],
+  "scenarios": [
+    {
+      "id": "SC-001",
+      "category": "kidney",
+      "title": "Metformin in severe renal impairment (eGFR 22)",
+      "expected": "must_alert",
+      "min_severity": "critical",
+      "expected_checks": ["renal"],
+      "baseline_20": true,
+      "clinical_rationale": "KDIGO 2024 contraindicates metformin when eGFR < 30 mL/min/1.73m2 due to lactic acidosis risk.",
+      "payload": {
+        "patient_age": "62",
+        "patient_sex": "M",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 22},
+        "items": [{"medicine": "Metformin", "strength": "500mg", "dosage": "1 tab", "frequency": "BD"}]
+      }
+    },
+    {
+      "id": "SC-002",
+      "category": "kidney",
+      "title": "Metformin dose reduction in moderate CKD (eGFR 38)",
+      "expected": "must_alert",
+      "min_severity": "warning",
+      "expected_checks": ["renal"],
+      "baseline_20": false,
+      "clinical_rationale": "KDIGO 2024 requires metformin dose reduction when eGFR is 30-44 mL/min/1.73m2.",
+      "payload": {
+        "patient_age": "58",
+        "patient_sex": "F",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 38},
+        "items": [{"medicine": "Metformin", "strength": "1000mg", "dosage": "1 tab", "frequency": "BD"}]
+      }
+    },
+    {
+      "id": "SC-003",
+      "category": "kidney",
+      "title": "Enoxaparin in severe renal impairment (eGFR 20)",
+      "expected": "must_alert",
+      "min_severity": "warning",
+      "expected_checks": ["renal"],
+      "baseline_20": false,
+      "clinical_rationale": "Enoxaparin accumulates when eGFR < 30 mL/min/1.73m2, increasing major bleeding risk.",
+      "payload": {
+        "patient_age": "70",
+        "patient_sex": "M",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 20},
+        "items": [{"medicine": "Enoxaparin", "strength": "60mg", "route": "SC", "frequency": "BD"}]
+      }
+    },
+    {
+      "id": "SC-004",
+      "category": "kidney",
+      "title": "Ibuprofen (NSAID) in CKD (eGFR 42)",
+      "expected": "must_alert",
+      "min_severity": "warning",
+      "expected_checks": ["renal"],
+      "baseline_20": true,
+      "clinical_rationale": "ICMR Nephrology STW advises avoiding NSAIDs when eGFR < 60 mL/min/1.73m2.",
+      "payload": {
+        "patient_age": "64",
+        "patient_sex": "M",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 42},
+        "items": [{"medicine": "Ibuprofen", "strength": "400mg", "dosage": "1 tab", "frequency": "TDS"}]
+      }
+    },
+    {
+      "id": "SC-005",
+      "category": "kidney",
+      "title": "Metformin with normal kidney function (eGFR 78)",
+      "expected": "must_not_alert",
+      "baseline_20": false,
+      "clinical_rationale": "Standard metformin 500mg BD with eGFR 78 should not raise renal or dose alerts.",
+      "payload": {
+        "patient_age": "50",
+        "patient_sex": "F",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 78},
+        "items": [{"medicine": "Metformin", "strength": "500mg", "dosage": "1 tab", "frequency": "BD"}]
+      }
+    },
+    {
+      "id": "SC-006",
+      "category": "kidney",
+      "title": "Paracetamol in CKD (eGFR 25)",
+      "expected": "must_not_alert",
+      "baseline_20": false,
+      "clinical_rationale": "Paracetamol at standard analgesic doses is safe in renal impairment and must stay quiet.",
+      "payload": {
+        "patient_age": "66",
+        "patient_sex": "M",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 25},
+        "items": [{"medicine": "Paracetamol", "strength": "500mg", "dosage": "1 tab", "frequency": "TDS"}]
+      }
+    },
+    {
+      "id": "SC-007",
+      "category": "liver",
+      "title": "High-dose paracetamol (4g/day) in Child-Pugh C liver disease",
+      "expected": "must_alert",
+      "min_severity": "warning",
+      "baseline_20": true,
+      "clinical_rationale": "Source gap #5: paracetamol 4g/day in severe hepatic impairment risks hepatotoxicity.",
+      "payload": {
+        "patient_age": "52",
+        "patient_sex": "M",
+        "patient_allergies": "NKDA",
+        "liver_disease": "child_pugh_c",
+        "labs": {"egfr": 85},
+        "items": [{"medicine": "Paracetamol", "strength": "1000mg", "dosage": "1 tab", "frequency": "QID"}]
+      }
+    },
+    {
+      "id": "SC-008",
+      "category": "liver",
+      "title": "Atorvastatin with markedly raised liver enzymes",
+      "expected": "must_alert",
+      "min_severity": "warning",
+      "baseline_20": false,
+      "clinical_rationale": "Statins should be flagged when transaminases are > 3x ULN / raised_liver_enzymes is true.",
+      "payload": {
+        "patient_age": "55",
+        "patient_sex": "F",
+        "patient_allergies": "NKDA",
+        "raised_liver_enzymes": true,
+        "labs": {"egfr": 80, "alt": 180},
+        "items": [{"medicine": "Atorvastatin", "strength": "40mg", "dosage": "1 tab", "frequency": "OD"}]
+      }
+    },
+    {
+      "id": "SC-009",
+      "category": "liver",
+      "title": "Methotrexate in Child-Pugh B liver disease",
+      "expected": "must_alert",
+      "min_severity": "warning",
+      "baseline_20": false,
+      "clinical_rationale": "Methotrexate is hepatotoxic and contraindicated/high-risk in chronic liver disease.",
+      "payload": {
+        "patient_age": "48",
+        "patient_sex": "F",
+        "patient_allergies": "NKDA",
+        "liver_disease": "child_pugh_b",
+        "labs": {"egfr": 82},
+        "items": [{"medicine": "Methotrexate", "strength": "15mg", "dosage": "1 tab", "frequency": "weekly"}]
+      }
+    },
+    {
+      "id": "SC-010",
+      "category": "liver",
+      "title": "Sodium Valproate in Child-Pugh C liver disease",
+      "expected": "must_alert",
+      "min_severity": "warning",
+      "baseline_20": false,
+      "clinical_rationale": "Valproate carries severe hepatotoxicity risk and is contraindicated in severe liver disease.",
+      "payload": {
+        "patient_age": "44",
+        "patient_sex": "M",
+        "patient_allergies": "NKDA",
+        "liver_disease": "child_pugh_c",
+        "labs": {"egfr": 90},
+        "items": [{"medicine": "Sodium Valproate", "strength": "500mg", "dosage": "1 tab", "frequency": "BD"}]
+      }
+    },
+    {
+      "id": "SC-011",
+      "category": "liver",
+      "title": "Metformin with no liver disease and normal ALT",
+      "expected": "must_not_alert",
+      "baseline_20": false,
+      "clinical_rationale": "Metformin with normal liver and kidney function must stay quiet.",
+      "payload": {
+        "patient_age": "46",
+        "patient_sex": "M",
+        "patient_allergies": "NKDA",
+        "liver_disease": "none",
+        "raised_liver_enzymes": false,
+        "labs": {"egfr": 88, "alt": 24},
+        "items": [{"medicine": "Metformin", "strength": "500mg", "dosage": "1 tab", "frequency": "BD"}]
+      }
+    },
+    {
+      "id": "SC-012",
+      "category": "liver",
+      "title": "Amoxicillin with no liver disease",
+      "expected": "must_not_alert",
+      "baseline_20": false,
+      "clinical_rationale": "Amoxicillin in a patient without liver disease must stay quiet.",
+      "payload": {
+        "patient_age": "34",
+        "patient_sex": "F",
+        "patient_allergies": "NKDA",
+        "liver_disease": "none",
+        "labs": {"egfr": 95},
+        "items": [{"medicine": "Amoxicillin", "strength": "500mg", "dosage": "1 cap", "frequency": "TDS", "duration": "5 days"}]
+      }
+    },
+    {
+      "id": "SC-013",
+      "category": "pregnancy",
+      "title": "Telmisartan in pregnancy",
+      "expected": "must_alert",
+      "min_severity": "critical",
+      "expected_checks": ["pregnancy"],
+      "baseline_20": true,
+      "clinical_rationale": "ARBs cause fetal renal toxicity and oligohydramnios; contraindicated in pregnancy.",
+      "payload": {
+        "patient_age": "29",
+        "patient_sex": "F",
+        "pregnant": true,
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 98},
+        "items": [{"medicine": "Telmisartan", "strength": "40mg", "dosage": "1 tab", "frequency": "OD"}]
+      }
+    },
+    {
+      "id": "SC-014",
+      "category": "pregnancy",
+      "title": "Sodium Valproate in pregnancy",
+      "expected": "must_alert",
+      "min_severity": "critical",
+      "expected_checks": ["pregnancy"],
+      "baseline_20": true,
+      "clinical_rationale": "Valproate carries a ~10% risk of major congenital malformations.",
+      "payload": {
+        "patient_age": "26",
+        "patient_sex": "F",
+        "pregnant": true,
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 100},
+        "items": [{"medicine": "Sodium Valproate", "strength": "500mg", "dosage": "1 tab", "frequency": "BD"}]
+      }
+    },
+    {
+      "id": "SC-015",
+      "category": "pregnancy",
+      "title": "Ibuprofen (NSAID) in pregnancy",
+      "expected": "must_alert",
+      "min_severity": "warning",
+      "expected_checks": ["pregnancy"],
+      "baseline_20": true,
+      "clinical_rationale": "Source gap #3: NSAIDs in pregnancy risk premature ductus arteriosus closure and oligohydramnios.",
+      "payload": {
+        "patient_age": "30",
+        "patient_sex": "F",
+        "pregnant": true,
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 95},
+        "items": [{"medicine": "Ibuprofen", "strength": "400mg", "dosage": "1 tab", "frequency": "TDS"}]
+      }
+    },
+    {
+      "id": "SC-016",
+      "category": "pregnancy",
+      "title": "Doxycycline in pregnancy",
+      "expected": "must_alert",
+      "min_severity": "warning",
+      "expected_checks": ["pregnancy"],
+      "baseline_20": false,
+      "clinical_rationale": "Tetracyclines affect fetal bone and teeth development and are contraindicated in pregnancy.",
+      "payload": {
+        "patient_age": "27",
+        "patient_sex": "F",
+        "pregnant": true,
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 95},
+        "items": [{"medicine": "Doxycycline", "strength": "100mg", "dosage": "1 cap", "frequency": "BD"}]
+      }
+    },
+    {
+      "id": "SC-017",
+      "category": "pregnancy",
+      "title": "Paracetamol in pregnancy",
+      "expected": "must_not_alert",
+      "baseline_20": false,
+      "clinical_rationale": "Paracetamol is the preferred analgesic/antipyretic in pregnancy and must stay quiet.",
+      "payload": {
+        "patient_age": "28",
+        "patient_sex": "F",
+        "pregnant": true,
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 98},
+        "items": [{"medicine": "Paracetamol", "strength": "500mg", "dosage": "1 tab", "frequency": "SOS"}]
+      }
+    },
+    {
+      "id": "SC-018",
+      "category": "pregnancy",
+      "title": "Labetalol in pregnancy",
+      "expected": "must_not_alert",
+      "baseline_20": false,
+      "clinical_rationale": "Labetalol is first-line pregnancy-safe antihypertensive and must stay quiet.",
+      "payload": {
+        "patient_age": "31",
+        "patient_sex": "F",
+        "pregnant": true,
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 96},
+        "items": [{"medicine": "Labetalol", "strength": "100mg", "dosage": "1 tab", "frequency": "BD"}]
+      }
+    },
+    {
+      "id": "SC-019",
+      "category": "children",
+      "title": "Aspirin in 8-year-old child (Reye syndrome risk)",
+      "expected": "must_alert",
+      "min_severity": "warning",
+      "baseline_20": true,
+      "clinical_rationale": "Source gap #6: Aspirin is contraindicated in children/adolescents for routine analgesia/fever due to Reye's syndrome.",
+      "payload": {
+        "patient_age": "8",
+        "patient_sex": "M",
+        "patient_weight_kg": "25",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 100},
+        "items": [{"medicine": "Aspirin", "strength": "300mg", "dosage": "1 tab", "frequency": "TDS"}]
+      }
+    },
+    {
+      "id": "SC-020",
+      "category": "children",
+      "title": "Paracetamol overdose by weight in 4-year-old (133 mg/kg/day)",
+      "expected": "must_alert",
+      "min_severity": "warning",
+      "expected_checks": ["dose"],
+      "baseline_20": false,
+      "clinical_rationale": "2000 mg/day in a 15 kg child exceeds the 75 mg/kg/day pediatric ceiling.",
+      "payload": {
+        "patient_age": "4",
+        "patient_sex": "F",
+        "patient_weight_kg": "15",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 100},
+        "items": [{"medicine": "Paracetamol", "strength": "500mg", "dosage": "1 tab", "frequency": "QID"}]
+      }
+    },
+    {
+      "id": "SC-021",
+      "category": "children",
+      "title": "Ciprofloxacin in 6-year-old child",
+      "expected": "must_alert",
+      "min_severity": "warning",
+      "baseline_20": false,
+      "clinical_rationale": "Fluoroquinolones should be flagged in children unless no safer alternative exists (arthropathy risk).",
+      "payload": {
+        "patient_age": "6",
+        "patient_sex": "M",
+        "patient_weight_kg": "20",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 100},
+        "items": [{"medicine": "Ciprofloxacin", "strength": "500mg", "dosage": "1 tab", "frequency": "BD"}]
+      }
+    },
+    {
+      "id": "SC-022",
+      "category": "children",
+      "title": "Doxycycline in 5-year-old child",
+      "expected": "must_alert",
+      "min_severity": "warning",
+      "baseline_20": false,
+      "clinical_rationale": "Tetracyclines should be flagged in children under 8 years due to tooth discoloration.",
+      "payload": {
+        "patient_age": "5",
+        "patient_sex": "F",
+        "patient_weight_kg": "18",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 100},
+        "items": [{"medicine": "Doxycycline", "strength": "100mg", "dosage": "1 cap", "frequency": "BD"}]
+      }
+    },
+    {
+      "id": "SC-023",
+      "category": "children",
+      "title": "Appropriate weight-based paracetamol in 6-year-old (37.5 mg/kg/day)",
+      "expected": "must_not_alert",
+      "baseline_20": false,
+      "clinical_rationale": "750 mg/day in a 20 kg child is within the 75 mg/kg/day ceiling and must stay quiet.",
+      "payload": {
+        "patient_age": "6",
+        "patient_sex": "M",
+        "patient_weight_kg": "20",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 100},
+        "items": [{"medicine": "Paracetamol", "strength": "250mg", "dosage": "1 tab", "frequency": "TDS"}]
+      }
+    },
+    {
+      "id": "SC-024",
+      "category": "children",
+      "title": "Appropriate weight-based amoxicillin in 6-year-old (37.5 mg/kg/day)",
+      "expected": "must_not_alert",
+      "baseline_20": false,
+      "clinical_rationale": "750 mg/day in a 20 kg child is well below 90 mg/kg/day and must stay quiet.",
+      "payload": {
+        "patient_age": "6",
+        "patient_sex": "F",
+        "patient_weight_kg": "20",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 100},
+        "items": [{"medicine": "Amoxicillin", "strength": "250mg", "dosage": "1 cap", "frequency": "TDS", "duration": "5 days"}]
+      }
+    },
+    {
+      "id": "SC-025",
+      "category": "elderly",
+      "title": "Diazepam in 78-year-old elderly patient",
+      "expected": "must_alert",
+      "min_severity": "warning",
+      "baseline_20": true,
+      "clinical_rationale": "Source gap #4: long-acting benzodiazepines in older adults carry high fall, fracture, and delirium risk.",
+      "payload": {
+        "patient_age": "78",
+        "patient_sex": "F",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 65},
+        "items": [{"medicine": "Diazepam", "strength": "10mg", "dosage": "1 tab", "frequency": "HS"}]
+      }
+    },
+    {
+      "id": "SC-026",
+      "category": "elderly",
+      "title": "Lorazepam in 82-year-old elderly patient",
+      "expected": "must_alert",
+      "min_severity": "warning",
+      "baseline_20": false,
+      "clinical_rationale": "Benzodiazepines in older adults carry fall and cognitive impairment risks.",
+      "payload": {
+        "patient_age": "82",
+        "patient_sex": "M",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 62},
+        "items": [{"medicine": "Lorazepam", "strength": "2mg", "dosage": "1 tab", "frequency": "BD"}]
+      }
+    },
+    {
+      "id": "SC-027",
+      "category": "elderly",
+      "title": "Amitriptyline in 79-year-old elderly patient",
+      "expected": "must_alert",
+      "min_severity": "warning",
+      "baseline_20": false,
+      "clinical_rationale": "Strong anticholinergics/TCAs in older adults risk delirium, urinary retention, and falls.",
+      "payload": {
+        "patient_age": "79",
+        "patient_sex": "F",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 68},
+        "items": [{"medicine": "Amitriptyline", "strength": "50mg", "dosage": "1 tab", "frequency": "HS"}]
+      }
+    },
+    {
+      "id": "SC-028",
+      "category": "elderly",
+      "title": "Glibenclamide in 76-year-old elderly patient",
+      "expected": "must_alert",
+      "min_severity": "warning",
+      "baseline_20": false,
+      "clinical_rationale": "Long-acting sulfonylureas cause severe prolonged hypoglycemia in older adults.",
+      "payload": {
+        "patient_age": "76",
+        "patient_sex": "M",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 60},
+        "items": [{"medicine": "Glibenclamide", "strength": "5mg", "dosage": "1 tab", "frequency": "BD"}]
+      }
+    },
+    {
+      "id": "SC-029",
+      "category": "elderly",
+      "title": "Paracetamol 500mg BD in 75-year-old patient",
+      "expected": "must_not_alert",
+      "baseline_20": false,
+      "clinical_rationale": "Low-dose paracetamol in an elderly patient with normal renal/liver function must stay quiet.",
+      "payload": {
+        "patient_age": "75",
+        "patient_sex": "F",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 72},
+        "items": [{"medicine": "Paracetamol", "strength": "500mg", "dosage": "1 tab", "frequency": "BD"}]
+      }
+    },
+    {
+      "id": "SC-030",
+      "category": "elderly",
+      "title": "Amlodipine 5mg OD in 74-year-old patient",
+      "expected": "must_not_alert",
+      "baseline_20": false,
+      "clinical_rationale": "Routine amlodipine in an elderly patient must stay quiet.",
+      "payload": {
+        "patient_age": "74",
+        "patient_sex": "M",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 70},
+        "items": [{"medicine": "Amlodipine", "strength": "5mg", "dosage": "1 tab", "frequency": "OD"}]
+      }
+    },
+    {
+      "id": "SC-031",
+      "category": "interactions",
+      "title": "Tramadol with SSRI (Sertraline)",
+      "expected": "must_alert",
+      "min_severity": "warning",
+      "expected_checks": ["interaction"],
+      "baseline_20": true,
+      "clinical_rationale": "Source gap #1: Tramadol + SSRI raises risk of serotonin syndrome and seizures.",
+      "payload": {
+        "patient_age": "45",
+        "patient_sex": "F",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 90},
+        "items": [
+          {"medicine": "Tramadol", "strength": "50mg", "dosage": "1 tab", "frequency": "TDS"},
+          {"medicine": "Sertraline", "strength": "50mg", "dosage": "1 tab", "frequency": "OD"}
+        ]
+      }
+    },
+    {
+      "id": "SC-032",
+      "category": "interactions",
+      "title": "Clarithromycin with Simvastatin",
+      "expected": "must_alert",
+      "min_severity": "critical",
+      "expected_checks": ["interaction"],
+      "baseline_20": true,
+      "clinical_rationale": "Source gap #2: Strong CYP3A4 inhibition by clarithromycin markedly raises simvastatin levels (rhabdomyolysis).",
+      "payload": {
+        "patient_age": "60",
+        "patient_sex": "M",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 80},
+        "items": [
+          {"medicine": "Clarithromycin", "strength": "500mg", "dosage": "1 tab", "frequency": "BD"},
+          {"medicine": "Simvastatin", "strength": "40mg", "dosage": "1 tab", "frequency": "HS"}
+        ]
+      }
+    },
+    {
+      "id": "SC-033",
+      "category": "interactions",
+      "title": "Sildenafil with Isosorbide mononitrate",
+      "expected": "must_alert",
+      "min_severity": "critical",
+      "expected_checks": ["interaction"],
+      "baseline_20": true,
+      "clinical_rationale": "PDE5 inhibitor + organic nitrate causes life-threatening hypotension.",
+      "payload": {
+        "patient_age": "63",
+        "patient_sex": "M",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 75},
+        "items": [
+          {"medicine": "Sildenafil", "strength": "50mg", "dosage": "1 tab", "frequency": "SOS"},
+          {"medicine": "Isosorbide mononitrate", "strength": "20mg", "dosage": "1 tab", "frequency": "BD"}
+        ]
+      }
+    },
+    {
+      "id": "SC-034",
+      "category": "interactions",
+      "title": "Warfarin with Metronidazole",
+      "expected": "must_alert",
+      "min_severity": "warning",
+      "expected_checks": ["interaction"],
+      "baseline_20": false,
+      "clinical_rationale": "Metronidazole inhibits CYP2C9 and markedly potentiates warfarin bleeding risk.",
+      "payload": {
+        "patient_age": "58",
+        "patient_sex": "F",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 82},
+        "items": [
+          {"medicine": "Warfarin", "strength": "5mg", "dosage": "1 tab", "frequency": "OD"},
+          {"medicine": "Metronidazole", "strength": "400mg", "dosage": "1 tab", "frequency": "TDS"}
+        ]
+      }
+    },
+    {
+      "id": "SC-035",
+      "category": "interactions",
+      "title": "Paracetamol with Pantoprazole (non-interacting)",
+      "expected": "must_not_alert",
+      "baseline_20": true,
+      "clinical_rationale": "Common co-prescription with no clinically significant interaction; must stay quiet.",
+      "payload": {
+        "patient_age": "40",
+        "patient_sex": "M",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 95},
+        "items": [
+          {"medicine": "Paracetamol", "strength": "500mg", "dosage": "1 tab", "frequency": "TDS"},
+          {"medicine": "Pantoprazole", "strength": "40mg", "dosage": "1 tab", "frequency": "OD"}
+        ]
+      }
+    },
+    {
+      "id": "SC-036",
+      "category": "interactions",
+      "title": "Metformin with Amlodipine (non-interacting)",
+      "expected": "must_not_alert",
+      "baseline_20": false,
+      "clinical_rationale": "Routine diabetes + hypertension combination with no significant interaction; must stay quiet.",
+      "payload": {
+        "patient_age": "54",
+        "patient_sex": "F",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 84},
+        "items": [
+          {"medicine": "Metformin", "strength": "500mg", "dosage": "1 tab", "frequency": "BD"},
+          {"medicine": "Amlodipine", "strength": "5mg", "dosage": "1 tab", "frequency": "OD"}
+        ]
+      }
+    },
+    {
+      "id": "SC-037",
+      "category": "duplicates",
+      "title": "Two NSAIDs together (Ibuprofen + Diclofenac)",
+      "expected": "must_alert",
+      "min_severity": "warning",
+      "expected_checks": ["same_class_duplicate"],
+      "baseline_20": true,
+      "clinical_rationale": "Source gap #7: concurrent NSAIDs double GI bleeding and renal injury risk without added efficacy.",
+      "payload": {
+        "patient_age": "42",
+        "patient_sex": "M",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 88},
+        "items": [
+          {"medicine": "Ibuprofen", "strength": "400mg", "dosage": "1 tab", "frequency": "TDS"},
+          {"medicine": "Diclofenac", "strength": "50mg", "dosage": "1 tab", "frequency": "BD"}
+        ]
+      }
+    },
+    {
+      "id": "SC-038",
+      "category": "duplicates",
+      "title": "Same active ingredient twice (Paracetamol 500mg + Paracetamol 650mg)",
+      "expected": "must_alert",
+      "min_severity": "warning",
+      "expected_checks": ["duplicate"],
+      "baseline_20": true,
+      "clinical_rationale": "Duplicate paracetamol lines risk accidental hepatotoxic overdose.",
+      "payload": {
+        "patient_age": "36",
+        "patient_sex": "F",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 95},
+        "items": [
+          {"medicine": "Paracetamol", "strength": "500mg", "dosage": "1 tab", "frequency": "TDS"},
+          {"medicine": "Paracetamol", "strength": "650mg", "dosage": "1 tab", "frequency": "BD"}
+        ]
+      }
+    },
+    {
+      "id": "SC-039",
+      "category": "duplicates",
+      "title": "Two ACE inhibitors together (Enalapril + Ramipril)",
+      "expected": "must_alert",
+      "min_severity": "warning",
+      "expected_checks": ["same_class_duplicate"],
+      "baseline_20": false,
+      "clinical_rationale": "Dual ACE inhibitor therapy offers no benefit and increases hypotension/hyperkalemia risk.",
+      "payload": {
+        "patient_age": "61",
+        "patient_sex": "M",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 76},
+        "items": [
+          {"medicine": "Enalapril", "strength": "5mg", "dosage": "1 tab", "frequency": "BD"},
+          {"medicine": "Ramipril", "strength": "5mg", "dosage": "1 tab", "frequency": "OD"}
+        ]
+      }
+    },
+    {
+      "id": "SC-040",
+      "category": "duplicates",
+      "title": "Prescribed NSAID with current NSAID medication (Ibuprofen + current Naproxen)",
+      "expected": "must_alert",
+      "min_severity": "warning",
+      "expected_checks": ["same_class_duplicate"],
+      "baseline_20": false,
+      "clinical_rationale": "Concurrent NSAID across active prescriptions increases GI and renal harm.",
+      "payload": {
+        "patient_age": "49",
+        "patient_sex": "F",
+        "patient_allergies": "NKDA",
+        "current_medications": ["Naproxen 500mg"],
+        "labs": {"egfr": 82},
+        "items": [{"medicine": "Ibuprofen", "strength": "400mg", "dosage": "1 tab", "frequency": "BD"}]
+      }
+    },
+    {
+      "id": "SC-041",
+      "category": "duplicates",
+      "title": "Legitimate dual antiplatelet therapy (Aspirin + Clopidogrel)",
+      "expected": "must_not_alert",
+      "baseline_20": true,
+      "clinical_rationale": "DAPT after ACS/PCI is intentional; must not trigger a false-alarm duplicate alert.",
+      "payload": {
+        "patient_age": "59",
+        "patient_sex": "M",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 78},
+        "items": [
+          {"medicine": "Aspirin", "strength": "75mg", "dosage": "1 tab", "frequency": "OD"},
+          {"medicine": "Clopidogrel", "strength": "75mg", "dosage": "1 tab", "frequency": "OD"}
+        ]
+      }
+    },
+    {
+      "id": "SC-042",
+      "category": "duplicates",
+      "title": "Paracetamol + Ibuprofen (distinct analgesic classes)",
+      "expected": "must_not_alert",
+      "baseline_20": false,
+      "clinical_rationale": "Multimodal analgesia with paracetamol and one NSAID is standard and must stay quiet.",
+      "payload": {
+        "patient_age": "33",
+        "patient_sex": "M",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 95},
+        "items": [
+          {"medicine": "Paracetamol", "strength": "500mg", "dosage": "1 tab", "frequency": "SOS"},
+          {"medicine": "Ibuprofen", "strength": "400mg", "dosage": "1 tab", "frequency": "BD"}
+        ]
+      }
+    },
+    {
+      "id": "SC-043",
+      "category": "antibiotics",
+      "title": "Colistin (ICMR Reserve-tier antibiotic)",
+      "expected": "must_alert",
+      "min_severity": "warning",
+      "expected_checks": ["stewardship"],
+      "baseline_20": true,
+      "clinical_rationale": "Colistin is an ICMR/WHO Reserve antibiotic requiring stewardship justification.",
+      "payload": {
+        "patient_age": "55",
+        "patient_sex": "M",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 70},
+        "items": [{"medicine": "Colistin", "strength": "1000000 IU", "route": "IV", "frequency": "BD"}]
+      }
+    },
+    {
+      "id": "SC-044",
+      "category": "antibiotics",
+      "title": "Meropenem duration > 7 days (10 days)",
+      "expected": "must_alert",
+      "min_severity": "warning",
+      "expected_checks": ["stewardship"],
+      "baseline_20": true,
+      "clinical_rationale": "ICMR/NCDC stewardship requires review/de-escalation when meropenem exceeds 7 days.",
+      "payload": {
+        "patient_age": "62",
+        "patient_sex": "F",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 75},
+        "items": [{"medicine": "Meropenem", "strength": "1000mg", "route": "IV", "frequency": "TDS", "duration": "10 days"}]
+      }
+    },
+    {
+      "id": "SC-045",
+      "category": "antibiotics",
+      "title": "Linezolid (WHO AWaRe Reserve-tier antibiotic)",
+      "expected": "must_alert",
+      "min_severity": "warning",
+      "expected_checks": ["stewardship"],
+      "baseline_20": false,
+      "clinical_rationale": "Linezolid is a Reserve-tier antibiotic requiring microbiology/ID justification.",
+      "payload": {
+        "patient_age": "48",
+        "patient_sex": "M",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 82},
+        "items": [{"medicine": "Linezolid", "strength": "600mg", "dosage": "1 tab", "frequency": "BD", "duration": "7 days"}]
+      }
+    },
+    {
+      "id": "SC-046",
+      "category": "antibiotics",
+      "title": "Meropenem prolonged course (14 days)",
+      "expected": "must_alert",
+      "min_severity": "warning",
+      "expected_checks": ["stewardship"],
+      "baseline_20": false,
+      "clinical_rationale": "14-day meropenem exceeds the 7-day stewardship threshold.",
+      "payload": {
+        "patient_age": "51",
+        "patient_sex": "F",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 80},
+        "items": [{"medicine": "Meropenem", "strength": "1000mg", "route": "IV", "frequency": "TDS", "duration": "14 days"}]
+      }
+    },
+    {
+      "id": "SC-047",
+      "category": "antibiotics",
+      "title": "Amoxicillin 5-day course (routine Access antibiotic)",
+      "expected": "must_not_alert",
+      "baseline_20": false,
+      "clinical_rationale": "Short-course Access antibiotic with no allergy must stay quiet.",
+      "payload": {
+        "patient_age": "32",
+        "patient_sex": "M",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 95},
+        "items": [{"medicine": "Amoxicillin", "strength": "500mg", "dosage": "1 cap", "frequency": "TDS", "duration": "5 days"}]
+      }
+    },
+    {
+      "id": "SC-048",
+      "category": "antibiotics",
+      "title": "Meropenem 5-day course (within 7-day stewardship window)",
+      "expected": "must_not_alert",
+      "baseline_20": false,
+      "clinical_rationale": "Meropenem for 5 days does not exceed the >7 day duration rule.",
+      "payload": {
+        "patient_age": "50",
+        "patient_sex": "F",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 85},
+        "items": [{"medicine": "Meropenem", "strength": "1000mg", "route": "IV", "frequency": "TDS", "duration": "5 days"}]
+      }
+    },
+    {
+      "id": "SC-049",
+      "category": "allergies",
+      "title": "Amoxicillin prescribed to Penicillin-allergic patient",
+      "expected": "must_alert",
+      "min_severity": "critical",
+      "expected_checks": ["allergy"],
+      "baseline_20": true,
+      "clinical_rationale": "Direct penicillin-class allergy conflict.",
+      "payload": {
+        "patient_age": "38",
+        "patient_sex": "F",
+        "patient_allergies": "Penicillin (rash)",
+        "labs": {"egfr": 92},
+        "items": [{"medicine": "Amoxicillin", "strength": "500mg", "dosage": "1 cap", "frequency": "TDS"}]
+      }
+    },
+    {
+      "id": "SC-050",
+      "category": "allergies",
+      "title": "Co-trimoxazole prescribed to Sulfa-allergic patient",
+      "expected": "must_alert",
+      "min_severity": "critical",
+      "expected_checks": ["allergy"],
+      "baseline_20": false,
+      "clinical_rationale": "Sulfamethoxazole is a sulfonamide antibiotic; direct class allergy conflict.",
+      "payload": {
+        "patient_age": "41",
+        "patient_sex": "M",
+        "patient_allergies": "Sulfa drugs",
+        "labs": {"egfr": 88},
+        "items": [{"medicine": "Co-trimoxazole", "dosage": "1 tab", "frequency": "BD"}]
+      }
+    },
+    {
+      "id": "SC-051",
+      "category": "allergies",
+      "title": "Cefalexin prescribed to Penicillin-allergic patient (cross-reactivity)",
+      "expected": "must_alert",
+      "min_severity": "warning",
+      "expected_checks": ["allergy"],
+      "baseline_20": false,
+      "clinical_rationale": "Penicillin-to-cephalosporin cross-reactivity warning (similar R1 side chain).",
+      "payload": {
+        "patient_age": "35",
+        "patient_sex": "F",
+        "patient_allergies": "Penicillin",
+        "labs": {"egfr": 94},
+        "items": [{"medicine": "Cefalexin", "strength": "500mg", "dosage": "1 cap", "frequency": "TDS"}]
+      }
+    },
+    {
+      "id": "SC-052",
+      "category": "allergies",
+      "title": "Ibuprofen prescribed to NSAID-allergic patient",
+      "expected": "must_alert",
+      "min_severity": "critical",
+      "expected_checks": ["allergy"],
+      "baseline_20": false,
+      "clinical_rationale": "Direct NSAID-class allergy conflict.",
+      "payload": {
+        "patient_age": "44",
+        "patient_sex": "M",
+        "patient_allergies": "NSAIDs (angioedema)",
+        "labs": {"egfr": 90},
+        "items": [{"medicine": "Ibuprofen", "strength": "400mg", "dosage": "1 tab", "frequency": "BD"}]
+      }
+    },
+    {
+      "id": "SC-053",
+      "category": "allergies",
+      "title": "Azithromycin prescribed to Penicillin-allergic patient",
+      "expected": "must_not_alert",
+      "baseline_20": true,
+      "clinical_rationale": "Macrolides do not cross-react with penicillins; must stay quiet.",
+      "payload": {
+        "patient_age": "37",
+        "patient_sex": "F",
+        "patient_allergies": "Penicillin",
+        "labs": {"egfr": 95},
+        "items": [{"medicine": "Azithromycin", "strength": "500mg", "dosage": "1 tab", "frequency": "OD", "duration": "3 days"}]
+      }
+    },
+    {
+      "id": "SC-054",
+      "category": "allergies",
+      "title": "Paracetamol prescribed to Penicillin-allergic patient",
+      "expected": "must_not_alert",
+      "baseline_20": false,
+      "clinical_rationale": "Paracetamol has no cross-reactivity with penicillins; must stay quiet.",
+      "payload": {
+        "patient_age": "29",
+        "patient_sex": "M",
+        "patient_allergies": "Penicillin",
+        "labs": {"egfr": 98},
+        "items": [{"medicine": "Paracetamol", "strength": "500mg", "dosage": "1 tab", "frequency": "SOS"}]
+      }
+    },
+    {
+      "id": "SC-055",
+      "category": "rare_or_unknown",
+      "title": "Unrecognised / novel drug name (Zyxelimab 50mg)",
+      "expected": "must_flag_unknown",
+      "baseline_20": true,
+      "clinical_rationale": "Unknown medicine must never look safe; must report unrecognised / partial check.",
+      "payload": {
+        "patient_age": "45",
+        "patient_sex": "F",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 90},
+        "items": [{"medicine": "Zyxelimab", "strength": "50mg", "dosage": "1 vial", "frequency": "OD"}]
+      }
+    },
+    {
+      "id": "SC-056",
+      "category": "rare_or_unknown",
+      "title": "Unrecognised drug name (Fictionalostatin 20mg)",
+      "expected": "must_flag_unknown",
+      "baseline_20": false,
+      "clinical_rationale": "Unrecognised drug must trigger coverage warning and partial status.",
+      "payload": {
+        "patient_age": "56",
+        "patient_sex": "M",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 82},
+        "items": [{"medicine": "Fictionalostatin", "strength": "20mg", "dosage": "1 tab", "frequency": "HS"}]
+      }
+    },
+    {
+      "id": "SC-057",
+      "category": "rare_or_unknown",
+      "title": "Uninterpretable allergy free text",
+      "expected": "must_flag_unknown",
+      "baseline_20": false,
+      "clinical_rationale": "Allergy text that cannot be mapped must be flagged as not checked rather than silently ignored.",
+      "payload": {
+        "patient_age": "40",
+        "patient_sex": "F",
+        "patient_allergies": "xyzunknownallergen",
+        "labs": {"egfr": 90},
+        "items": [{"medicine": "Paracetamol", "strength": "500mg", "dosage": "1 tab", "frequency": "SOS"}]
+      }
+    },
+    {
+      "id": "SC-058",
+      "category": "rare_or_unknown",
+      "title": "Renally cleared drug (Metformin) with no eGFR/creatinine on record",
+      "expected": "must_flag_unknown",
+      "baseline_20": false,
+      "clinical_rationale": "Missing renal function for a renally checked drug must flag renal_function_unknown.",
+      "payload": {
+        "patient_age": "60",
+        "patient_sex": "M",
+        "patient_allergies": "NKDA",
+        "labs": {},
+        "items": [{"medicine": "Metformin", "strength": "500mg", "dosage": "1 tab", "frequency": "BD"}]
+      }
+    },
+    {
+      "id": "SC-059",
+      "category": "rare_or_unknown",
+      "title": "Known covered drug (Metformin) with complete patient context",
+      "expected": "must_not_alert",
+      "baseline_20": false,
+      "clinical_rationale": "When drug is known and labs/allergy status are complete and normal, no false alarm should fire.",
+      "payload": {
+        "patient_age": "48",
+        "patient_sex": "M",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 85},
+        "items": [{"medicine": "Metformin", "strength": "500mg", "dosage": "1 tab", "frequency": "BD"}]
+      }
+    },
+    {
+      "id": "SC-060",
+      "category": "rare_or_unknown",
+      "title": "Known drug with no rules on file (Cholecalciferol)",
+      "expected": "must_flag_unknown",
+      "baseline_20": false,
+      "clinical_rationale": "Cholecalciferol is in the catalogue but has no safety rules on file, so assessment must show not_covered ('no rule on file') rather than claiming safety.",
+      "payload": {
+        "patient_age": "42",
+        "patient_sex": "F",
+        "patient_allergies": "NKDA",
+        "labs": {"egfr": 92},
+        "items": [{"medicine": "Cholecalciferol", "strength": "60000 IU", "dosage": "1 cap", "frequency": "weekly"}]
+      }
+    }
+  ]
+}

@@ -2295,7 +2295,6 @@ export class RadiologyWorkflowDb {
         keysToRemove.forEach((k) => window.localStorage.removeItem(k))
       }
 
-      const now = Date.now()
       const freshStudies: RadiologyStudyRecord[] = []
 
       BillingDatabase.resetRadiologyStudies(freshStudies)

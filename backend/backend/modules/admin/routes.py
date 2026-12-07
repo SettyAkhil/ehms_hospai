@@ -824,3 +824,8 @@ def admin_wipe_all_data():
         "wiped_tables": wiped_tables,
     })
 
+
+# --- 16. Permission Requests & Approval Workflow ---
+from modules.admin.permission_requests import register_permission_request_routes  # noqa: E402
+register_permission_request_routes(admin_bp)
+

@@ -1,0 +1,17 @@
+condition_code,condition_name,group
+g6pd_deficiency,G6PD deficiency,Blood
+sickle_cell_disease,Sickle cell disease,Blood
+beta_thalassemia,Beta thalassaemia,Blood
+haemophilia,Haemophilia A/B,Blood
+von_willebrand_disease,von Willebrand disease,Blood
+tpmt_nudt15_deficiency,TPMT / NUDT15 deficiency,Pharmacogenomic
+congenital_heart_disease,Congenital heart disease,Heart
+congenital_long_qt,Congenital Long QT,Heart
+brugada_syndrome,Brugada syndrome,Heart
+congenital_hypothyroidism,Congenital hypothyroidism,Endocrine
+congenital_adrenal_hyperplasia,Congenital adrenal hyperplasia,Endocrine
+phenylketonuria,Phenylketonuria,Metabolic
+urea_cycle_disorder,Urea cycle disorder,Metabolic
+cystic_fibrosis,Cystic fibrosis,Other
+duchenne_muscular_dystrophy,Duchenne muscular dystrophy,Other
+hereditary_angioedema,Hereditary angioedema,Other

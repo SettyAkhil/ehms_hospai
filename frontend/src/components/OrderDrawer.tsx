@@ -77,9 +77,11 @@ const ORDER_CATEGORIES = [
 interface OrderDrawerProps {
   open: boolean
   onClose: () => void
+  patientName?: string
+  mrn?: string
 }
 
-export default function OrderDrawer({ open, onClose }: OrderDrawerProps) {
+export default function OrderDrawer({ open, onClose, patientName, mrn }: OrderDrawerProps) {
   const [search, setSearch] = useState("")
   const [selectedOrders, setSelectedOrders] = useState<string[]>([])
   const [priority, setPriority] = useState("Routine")
@@ -117,7 +119,7 @@ export default function OrderDrawer({ open, onClose }: OrderDrawerProps) {
               New Order
             </div>
             <div className="text-[11px] text-[#94A3B8]">
-              John Smith · MRN 100245
+              {patientName ? `${patientName}${mrn ? ` · MRN ${mrn}` : ""}` : "Patient Order"}
             </div>
           </div>
           <button

@@ -4,6 +4,8 @@ import { notifyAppointmentBooked } from "./patientMessaging"
 import { BillingDatabase } from "./billingDb"
 import { apiFetch } from "../lib/api"
 import { opRegistrationFee } from "./opFees"
+import { BedDatabase } from "./bedDb"
+import { IpCare, currentActor } from "./ipCare"
 
 /**
  * Booking an outpatient appointment -- the one place that turns a booking into a
@@ -105,6 +107,72 @@ function raiseConsultationBill(encounterId: string): void {
   }
 }
 
+/**
+ * Queue an IP Admission appointment in Bed Management & IP Care without
+ * creating duplicate patients, referrals, or transfer notifications.
+ */
+function enqueueIpAdmission(params: {
+  umr: string
+  opNumber: string
+  patientName: string
+  age?: number
+  sex?: string
+  phone?: string
+  dept: string
+  doctor: string
+  complaint: string
+}): void {
+  if (!params.umr) return
+  try {
+    const doc = getDoctorByName(params.doctor)
+    const existingRef = IpCare.openReferralFor(params.umr)
+    if (!existingRef) {
+      IpCare.recordReferral({
+        patientId: params.umr,
+        patientName: params.patientName,
+        concernDoctorId: doc?.id || null,
+        concernDoctorName: doc?.name || params.doctor || null,
+        specialty: params.dept,
+        reason: params.complaint || "IP Admission booked via Doctor Appointment",
+        levelOfCare: "Inpatient General Ward",
+        decidedBy: currentActor().name,
+      })
+    }
+  } catch (error) {
+    console.warn("Could not record IP referral for", params.umr, error)
+  }
+
+  try {
+    const alreadyInBed = BedDatabase.load().some(
+      (b) => b.status === "Occupied" && b.patient_id === params.umr,
+    )
+    const hasPendingNotif = BedDatabase.getTransferNotifications().some(
+      (n) =>
+        n.patient_id === params.umr &&
+        (n.status === "pending" || n.status === "in_transit"),
+    )
+    if (!alreadyInBed && !hasPendingNotif) {
+      BedDatabase.addTransferNotification({
+        patient_id: params.umr,
+        patient_name: params.patientName,
+        patient_age: params.age ?? null,
+        patient_gender: params.sex || null,
+        patient_phone: params.phone || null,
+        source_department: `Appointment Booking (IP Admission · ${params.opNumber || params.umr})`,
+        target_destination: `${params.dept || "Inpatient"} Ward`,
+        target_bed_type: "General",
+        target_ward: params.dept || "General Ward",
+        priority: "Routine",
+        clinical_reason: params.complaint || "IP Admission requested at appointment booking",
+        sent_by: params.doctor || "Appointment Desk",
+        status: "pending",
+      })
+    }
+  } catch (error) {
+    console.warn("Could not queue IP admission in Bed Management for", params.umr, error)
+  }
+}
+
 export async function bookAppointment(
   booking: AppointmentBooking,
 ): Promise<BookedAppointment> {
@@ -130,6 +198,7 @@ export async function bookAppointment(
       dept: booking.dept,
       assignedDoctor: booking.doctor,
       room,
+      registryType: booking.registryType,
       queueToken: token,
       // Stops at "Doctor Assigned": the OP nurse still has to take vitals before
       // the patient is handed to the consulting room.
@@ -169,6 +238,19 @@ export async function bookAppointment(
     }
     raiseConsultationBill(booking.encounterId)
     await syncBookingToServer(booking.encounterId, booking.doctor, booked.consultationFee, existing ? opRegistrationFee(existing as any) : 0, booking.dept)
+    if (booking.registryType === "IP") {
+      enqueueIpAdmission({
+        umr: booked.umr,
+        opNumber: booked.opNumber,
+        patientName: booked.name,
+        age: existing?.age ?? booking.age,
+        sex: existing?.sex ?? sex,
+        phone: booked.phone,
+        dept: booking.dept,
+        doctor: booking.doctor,
+        complaint: booking.complaint,
+      })
+    }
     notifyAppointmentBooked(booked)
     return booked
   }
@@ -194,6 +276,7 @@ export async function bookAppointment(
     dept: booking.dept,
     assignedDoctor: booking.doctor,
     room,
+    registryType: booking.registryType,
     queueToken: token,
     status: "Doctor Assigned",
     paymentHold: true,
@@ -223,6 +306,19 @@ export async function bookAppointment(
   }
   raiseConsultationBill(encounter.id)
   await syncBookingToServer(encounter.id, booking.doctor, fee, regFee || 0, booking.dept)
+  if (booking.registryType === "IP") {
+    enqueueIpAdmission({
+      umr: booked.umr,
+      opNumber: booked.opNumber,
+      patientName: booked.name,
+      age: encounter.age ?? booking.age,
+      sex: encounter.sex ?? sex,
+      phone: booked.phone,
+      dept: booking.dept,
+      doctor: booking.doctor,
+      complaint: booking.complaint,
+    })
+  }
   notifyAppointmentBooked(booked)
   return booked
 }

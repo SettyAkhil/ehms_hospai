@@ -495,7 +495,7 @@ export default function LabReportsView() {
 
                       <td className="py-3 px-4">
                         <div className="font-medium text-slate-800">
-                          {isFinal ? "Dr. Arvind Swaminathan (MD Path)" : !isPaid ? "Reception Billing" : "Pending Review"}
+                          {isFinal ? (order.verifiedBy || "Verified Pathologist") : !isPaid ? "Reception Billing" : "Pending Review"}
                         </div>
                         <div className="text-[10px] text-slate-400">
                           {isFinal ? "Digitally Verified · v1.0" : !isPaid ? "Unpaid - Awaiting Cashier" : "Bench Status: Testing"}

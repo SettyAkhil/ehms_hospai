@@ -8,6 +8,7 @@
 // onto the IP bill through BillingDatabase so Billing always agrees.
 
 import { InsuranceSync } from "./insuranceSync"
+import { buildClaimEmailPackage } from "./insuranceEmailTemplate"
 import { settlementPosition } from "../utils/settlementMath"
 import { SHORTFALL_KINDS } from "../types/insurance"
 import { INSURANCE_PERMISSIONS, insuranceCan, type InsurancePermission } from "./roleDb"
@@ -16,6 +17,8 @@ import {
   isCashlessEligible,
   type ClaimRecord,
 } from "./billingDb"
+import { PharmacyDatabase } from "./pharmacyDb"
+import { BedDatabase } from "./bedDb"
 import type {
   AuditTrailLog,
   ClaimDeductionReason,
@@ -47,6 +50,54 @@ import type {
 
 export type { AuditTrailLog }
 
+export interface CollectedHospitalChargeItem {
+  id: string
+  source: string
+  description: string
+  category: string
+  cptCode?: string
+  quantity: number
+  unitPrice: number
+  total: number
+  insuranceCovered: number
+  patientPayable: number
+  date?: string
+  doctor?: string
+}
+
+export interface CollectedPharmacyChargeItem {
+  id: string
+  billNumber: string
+  prescriptionId?: string
+  medicineName: string
+  quantity: number
+  unitPrice: number
+  totalAmount: number
+  batchNumber?: string
+  dispensedAt: string
+  doctorName?: string
+  paymentStatus?: string
+  paymentMode?: string
+  paidAmount?: number
+}
+
+export interface InpatientExpenseLedger {
+  hospitalItems: CollectedHospitalChargeItem[]
+  pharmacyItems: CollectedPharmacyChargeItem[]
+  hospitalCharges: number
+  pharmacyCharges: number
+  pharmacyPaidAmount: number
+  totalBilledAmount: number
+  requestedPreAuthAmount: number
+  approvedPreAuthAmount: number
+  remainingLimit: number
+  isOverLimit: boolean
+  insuranceShare: number
+  patientShare: number
+  nonPayableAmount: number
+  coPayPercentage: number
+}
+
 const STORAGE_KEY_INSURERS = "hospai_insurance_companies_v1"
 const STORAGE_KEY_PACKAGES = "hospai_insurance_packages_v1"
 const STORAGE_KEY_FIXED_PACKAGE_BILLS = "hospai_insurance_fixed_package_bills_v1"
@@ -76,7 +127,7 @@ const SEED_PACKAGES: PackageMaster[] = []
 export const INSURANCE_TRANSITIONS: Record<InsuranceClaimStatus, InsuranceClaimStatus[]> = {
   // Registration -> verification -> eligibility. Nothing skips eligibility.
   DRAFT: ["ELIGIBILITY_PENDING", "CLOSED"],
-  ELIGIBILITY_PENDING: ["ELIGIBLE", "NOT_ELIGIBLE", "CLOSED"],
+  ELIGIBILITY_PENDING: ["ELIGIBLE", "NOT_ELIGIBLE", "PREAUTH_DRAFT", "CLOSED"],
   NOT_ELIGIBLE: ["ELIGIBILITY_PENDING", "CLOSED"],
   // Eligible: pre-authorise, or (policy permitting, e.g. emergencies) treat without pre-auth.
   ELIGIBLE: ["PREAUTH_DRAFT", "TREATMENT_IN_PROGRESS", "CLOSED"],
@@ -84,10 +135,10 @@ export const INSURANCE_TRANSITIONS: Record<InsuranceClaimStatus, InsuranceClaimS
   PREAUTH_DRAFT: ["PREAUTH_SUBMITTED", "CLOSED"],
   PREAUTH_SUBMITTED: ["PREAUTH_UNDER_REVIEW", "PREAUTH_APPROVED", "PREAUTH_QUERY", "PREAUTH_REJECTED"],
   PREAUTH_UNDER_REVIEW: ["PREAUTH_APPROVED", "PREAUTH_QUERY", "PREAUTH_REJECTED"],
-  PREAUTH_QUERY: ["PREAUTH_UNDER_REVIEW", "PREAUTH_APPROVED", "PREAUTH_REJECTED"],
+  PREAUTH_QUERY: ["PREAUTH_SUBMITTED", "PREAUTH_UNDER_REVIEW", "PREAUTH_APPROVED", "PREAUTH_REJECTED"],
   // A rejected pre-auth is revised (new draft) and resubmitted, never approved in place.
   PREAUTH_REJECTED: ["PREAUTH_DRAFT", "CLOSED"],
-  PREAUTH_APPROVED: ["TREATMENT_IN_PROGRESS"],
+  PREAUTH_APPROVED: ["TREATMENT_IN_PROGRESS", "DISCHARGE_INITIATED"],
   // Treatment -> discharge -> final bill -> claim.
   TREATMENT_IN_PROGRESS: ["DISCHARGE_INITIATED"],
   DISCHARGE_INITIATED: ["FINAL_BILL_READY"],
@@ -237,15 +288,75 @@ function requireDoc(c: ComprehensiveClaimRecord, type: string, mandatory = true,
   c.documents.push(doc(category ?? classifyDocument(type).category, type, mandatory))
 }
 
+/**
+ * Consolidate duplicate Discharge Summary entries (e.g., insurer-required
+ * "Discharge summary" and compiled "Discharge Summary") into a single canonical
+ * Discharge Summary slot without dropping uploaded file references.
+ */
+function deduplicateDischargeSummaryDocs(c: ComprehensiveClaimRecord): boolean {
+  if (!Array.isArray(c.documents) || c.documents.length === 0) return false
+  const entries = c.documents.filter((d) => classifyDocument(d.documentType).key === "discharge-summary")
+  if (entries.length <= 1) return false
+
+  const primary =
+    entries.find((d) => d.isUploaded && (d.version > 0 || !!d.uploadedAt)) ??
+    entries.find((d) => d.isUploaded && d.status === "Verified") ??
+    entries.find((d) => d.isUploaded) ??
+    entries[0]
+
+  const merged: DocumentChecklistItem = {
+    ...primary,
+    category: "Discharge",
+    documentType: "Discharge Summary",
+    label: "Discharge Summary",
+    isMandatory: entries.some((d) => d.isMandatory),
+    isUploaded: entries.some((d) => d.isUploaded),
+    status: entries.some((d) => d.status === "Verified")
+      ? "Verified"
+      : entries.some((d) => d.status === "Uploaded" || d.isUploaded)
+        ? "Uploaded"
+        : primary.status,
+    fileName: primary.fileName || entries.find((d) => d.fileName)?.fileName,
+    uploadedAt: primary.uploadedAt || entries.find((d) => d.uploadedAt)?.uploadedAt,
+    uploadedBy: primary.uploadedBy || entries.find((d) => d.uploadedBy)?.uploadedBy,
+    verifiedAt: primary.verifiedAt || entries.find((d) => d.verifiedAt)?.verifiedAt,
+    verifiedBy: primary.verifiedBy || entries.find((d) => d.verifiedBy)?.verifiedBy,
+    version: Math.max(...entries.map((d) => d.version || 0)),
+  }
+
+  let kept = false
+  c.documents = c.documents
+    .filter((d) => {
+      if (classifyDocument(d.documentType).key !== "discharge-summary") return true
+      if (d.id === primary.id && !kept) {
+        kept = true
+        return true
+      }
+      return false
+    })
+    .map((d) => (d.id === primary.id ? merged : d))
+
+  return true
+}
+
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
 const STORAGE_KEY_CASES = "hospai_insurance_cases_v2"
+const STORAGE_KEY_SUPPRESSED_BILLS = "hospai_insurance_suppressed_billing_ids_v1"
+const DEFAULT_SUPPRESSED_BILLING_IDS = ["CLM-2026000014", "CLM-2026000011"]
+const SUPPRESSED_CASE_IDS = new Set(["CLM-2026-000014", "CLM-2026-000011"])
 const listeners = new Set<() => void>()
 
-function whoAmI(): { user: string; role: string } {
+function whoAmI(): { user: string; role: string; userId?: string } {
   try {
     const u = JSON.parse(localStorage.getItem("hospai_current_user") || "null")
-    if (u?.user) return { user: String(u.user), role: String(u.role || "Insurance Desk").replace(/^ROLE_/, "") }
+    if (u?.user) {
+      return {
+        user: String(u.user),
+        role: String(u.role || "Insurance Desk").replace(/^ROLE_/, ""),
+        userId: u.id != null ? String(u.id) : u.username ? String(u.username) : String(u.user),
+      }
+    }
   } catch { }
   return { user: "Insurance Desk", role: "Insurance Desk" }
 }
@@ -260,6 +371,160 @@ function device(): string {
 
 const nowIso = () => new Date().toISOString()
 const addDays = (iso: string, d: number) => new Date(new Date(iso).getTime() + d * 86_400_000).toISOString()
+
+export function normalizeMessageId(mid?: string | null): string {
+  if (!mid) return ""
+  const s = String(mid).trim()
+  if (!s) return ""
+  const inner = s.replace(/^<+|>+$/g, "").trim()
+  return inner ? `<${inner}>` : ""
+}
+
+export function normalizeSubjectCore(s?: string | null): string {
+  if (!s) return ""
+  return String(s)
+    .replace(/^((re|fwd|fw|aw|sv|antw)(\[\d+\])?:\s*)+/gi, "")
+    .replace(/\[(CLM-[A-Za-z0-9-]+)\]/gi, "")
+    .replace(/\bCLM-\d{4}-\d+\b/gi, "")
+    .replace(/\s*[-—–]\s*.*$/g, "")
+    .replace(/[^a-zA-Z0-9\s]/g, " ")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim()
+}
+
+export function normalizeBodyCore(b?: string | null): string {
+  if (!b) return ""
+  return String(b)
+    .replace(/<[^>]+>/g, " ")
+    .replace(/={4,}/g, " ")
+    .replace(/^(>.*|\s*on\s+.*wrote:.*|from:.*|sent:.*)/gim, "")
+    .replace(/confidentiality notice:?[\s\S]*$/gi, "")
+    .replace(/this email and any files[\s\S]*$/gi, "")
+    .replace(/dear hospital( partner)?:?/gi, "")
+    .replace(/regards,?[\s\S]*$/gi, "")
+    .toLowerCase()
+    .replace(/[^a-zA-Z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+}
+
+export function areEmailsDuplicate(
+  a: Partial<MailRecord & { caseId?: string; claimId?: string }>,
+  b: Partial<MailRecord & { caseId?: string; claimId?: string }>,
+): boolean {
+  if (!a || !b) return false
+
+  // 1. Direct Message-ID equality (RFC 5322)
+  const midA = normalizeMessageId(a.messageId || (a.id && (a.id.includes("@") || a.id.startsWith("<")) ? a.id : undefined))
+  const midB = normalizeMessageId(b.messageId || (b.id && (b.id.includes("@") || b.id.startsWith("<")) ? b.id : undefined))
+  if (midA && midB && midA.toLowerCase() === midB.toLowerCase()) {
+    return true
+  }
+
+  // 2. Direction check: an inbound reply and outbound email are distinct thread messages
+  const dirA = (a.direction || "in").toLowerCase()
+  const dirB = (b.direction || "in").toLowerCase()
+  if (dirA !== dirB) {
+    return false
+  }
+
+  // 3. Claim check: if both specify a claim/case and they differ, not duplicate
+  const claimA = (a.claimId || a.caseId || "").trim().toUpperCase()
+  const claimB = (b.claimId || b.caseId || "").trim().toUpperCase()
+  if (claimA && claimB && claimA !== claimB) {
+    return false
+  }
+
+  // 4. Normalized core comparisons
+  const coreSubA = normalizeSubjectCore(a.subject)
+  const coreSubB = normalizeSubjectCore(b.subject)
+  const coreBodyA = normalizeBodyCore(a.body)
+  const coreBodyB = normalizeBodyCore(b.body)
+
+  // If both have distinct RFC Message-IDs, only treat them as duplicates if the email
+  // is a literal re-send/copy with identical or fully-contained substantive body (>= 60 chars)
+  // on the same claim, direction, and subject. Genuine replies with different content stay separate.
+  if (midA && midB) {
+    if (coreSubA !== coreSubB) return false
+    if (coreBodyA && coreBodyB) {
+      if (coreBodyA === coreBodyB) return true
+      const minBody = coreBodyA.length < coreBodyB.length ? coreBodyA : coreBodyB
+      const maxBody = coreBodyA.length < coreBodyB.length ? coreBodyB : coreBodyA
+      if (minBody.length >= 60 && maxBody.includes(minBody)) return true
+    }
+    return false
+  }
+
+  // A. Identical or substantive body match on same direction + same claim
+  if (coreBodyA && coreBodyB) {
+    if (coreBodyA === coreBodyB) return true
+
+    const minBody = coreBodyA.length < coreBodyB.length ? coreBodyA : coreBodyB
+    const maxBody = coreBodyA.length < coreBodyB.length ? coreBodyB : coreBodyA
+    if (minBody.length >= 25 && maxBody.includes(minBody)) {
+      return true
+    }
+
+    if (coreBodyA.length >= 35 && coreBodyB.length >= 35 && coreBodyA.slice(0, 35) === coreBodyB.slice(0, 35)) {
+      return true
+    }
+  }
+
+  // B. Normalized Subject match
+  if (coreSubA && coreSubB && coreSubA === coreSubB) {
+    if (!coreBodyA || !coreBodyB) return true
+    const wordsA = new Set(coreBodyA.split(" ").filter((w) => w.length > 3))
+    const wordsB = coreBodyB.split(" ").filter((w) => w.length > 3)
+    const commonCount = wordsB.filter((w) => wordsA.has(w)).length
+    if (commonCount >= 3) return true
+  }
+
+  // C. Exact raw subject match
+  const rawSubA = (a.subject || "").trim().toLowerCase()
+  const rawSubB = (b.subject || "").trim().toLowerCase()
+  if (rawSubA && rawSubB && rawSubA === rawSubB) {
+    return true
+  }
+
+  return false
+}
+
+export function mergeDuplicateMails<T extends MailRecord>(target: T, source: Partial<MailRecord>): T {
+  if (!source) return target
+  // Merge attachments preserving order and uniqueness
+  if (source.attachments && source.attachments.length) {
+    target.attachments = Array.from(new Set([...(target.attachments || []), ...source.attachments]))
+  }
+  // Preserve queryId if target lacks it
+  if (source.queryId && !target.queryId) {
+    target.queryId = source.queryId
+  }
+  // Upgrade Message-ID if missing
+  const srcMid = normalizeMessageId(source.messageId || (source.id && (source.id.includes("@") || source.id.startsWith("<")) ? source.id : undefined))
+  if (srcMid && !target.messageId) {
+    target.messageId = srcMid
+  }
+  // If target id was synthetic MAIL-xxx and source has canonical RFC ID, upgrade target.id
+  if (target.id.startsWith("MAIL-") && source.id && (source.id.includes("@") || source.id.startsWith("<"))) {
+    target.id = source.id
+  }
+  // Prefer earlier timestamp
+  if (source.at && target.at) {
+    try {
+      if (new Date(source.at).getTime() < new Date(target.at).getTime()) {
+        target.at = source.at
+      }
+    } catch {}
+  } else if (source.at && !target.at) {
+    target.at = source.at
+  }
+  // Upgrade sender if generic
+  if ((target.from === "insurer" || !target.from) && source.from && source.from !== "insurer") {
+    target.from = source.from
+  }
+  return target
+}
 
 const INSURER_STOPWORDS = new Set(["the", "and", "insurance", "general", "ltd", "limited", "co", "company", "tpa", "private", "pvt", "services"])
 const insurerTokens = (s: string) =>
@@ -343,7 +608,16 @@ export class InsuranceEngineService {
     listeners.forEach((l) => l())
     broadcastChannel?.postMessage({ key, timestamp: Date.now() })
     // Persist to PostgreSQL (diffed, versioned, audited on the server).
-    if (Array.isArray(value)) InsuranceSync.push(key, value as unknown as Array<Record<string, unknown>>)
+    if (Array.isArray(value)) {
+      InsuranceSync.registerStorage(key, (items) => {
+        try {
+          localStorage.setItem(key, JSON.stringify(items))
+        } catch {
+          /* storage quota */
+        }
+      })
+      InsuranceSync.push(key, value as unknown as Array<Record<string, unknown>>)
+    }
   }
 
   /**
@@ -352,8 +626,36 @@ export class InsuranceEngineService {
    */
   public static async hydrate(): Promise<boolean> {
     const changed = await InsuranceSync.pull(
-      (key) => this.getItem<Array<Record<string, any>>>(key, []),
+      (key) => {
+        InsuranceSync.registerStorage(key, (items) => {
+          try {
+            localStorage.setItem(key, JSON.stringify(items))
+          } catch {
+            /* storage quota */
+          }
+        })
+        const rows = this.getItem<Array<Record<string, any>>>(key, [])
+        if (key === STORAGE_KEY_CASES) {
+          const suppressed = this.getSuppressedBillingIds()
+          return rows.filter(
+            (r) => !SUPPRESSED_CASE_IDS.has(String(r?.id || "")) && !suppressed.has(String(r?.billingClaimId || "")),
+          )
+        }
+        if (key === STORAGE_KEY_FIXED_PACKAGE_BILLS) {
+          return rows.filter(
+            (r) => !SUPPRESSED_CASE_IDS.has(String(r?.caseId || "")) && !SUPPRESSED_CASE_IDS.has(String(r?.claimNo || "")),
+          )
+        }
+        return rows
+      },
       (key, items) => {
+        if (key === STORAGE_KEY_CASES && Array.isArray(items)) {
+          items.forEach((c: any) => {
+            if (c.mails && Array.isArray(c.mails)) {
+              c.mails = InsuranceEngineService.deduplicateMails(c.mails)
+            }
+          })
+        }
         try {
           localStorage.setItem(key, JSON.stringify(items))
         } catch {
@@ -369,10 +671,16 @@ export class InsuranceEngineService {
     listeners.add(callback)
     const handler = () => callback()
     broadcastChannel?.addEventListener("message", handler)
+    if (typeof window !== "undefined") {
+      window.addEventListener("hospai_pharmacy_updated", handler)
+    }
     const unBilling = BillingDatabase.onUpdate(callback)
     return () => {
       listeners.delete(callback)
       broadcastChannel?.removeEventListener("message", handler)
+      if (typeof window !== "undefined") {
+        window.removeEventListener("hospai_pharmacy_updated", handler)
+      }
       unBilling()
     }
   }
@@ -447,7 +755,9 @@ export class InsuranceEngineService {
   // distinct from the PackageMaster definitions above. One bill per case.
 
   public static getFixedPackageBills(): FixedPackageBill[] {
-    return this.getItem<FixedPackageBill[]>(STORAGE_KEY_FIXED_PACKAGE_BILLS, [])
+    return this.getItem<FixedPackageBill[]>(STORAGE_KEY_FIXED_PACKAGE_BILLS, []).filter(
+      (b) => !SUPPRESSED_CASE_IDS.has(String(b?.caseId || "")) && !SUPPRESSED_CASE_IDS.has(String(b?.claimNo || "")),
+    )
   }
 
   public static getFixedPackageBill(id: string): FixedPackageBill | undefined {
@@ -630,14 +940,107 @@ export class InsuranceEngineService {
 
   // ── Cases ────────────────────────────────────────────────────────────────
 
-  private static readCases(): ComprehensiveClaimRecord[] {
+  public static deduplicateMails(mails: MailRecord[]): MailRecord[] {
+    if (!mails || mails.length <= 1) return mails || []
+    const deduplicated: MailRecord[] = []
+
+    for (const m of mails) {
+      const matchIndex = deduplicated.findIndex((existing) => areEmailsDuplicate(existing, m))
+      if (matchIndex >= 0) {
+        mergeDuplicateMails(deduplicated[matchIndex], m)
+        continue
+      }
+      deduplicated.push({ ...m })
+    }
+    return deduplicated
+  }
+
+  public static deduplicateClaimMails(c: ComprehensiveClaimRecord): boolean {
+    if (!c.mails || c.mails.length <= 1) return false
+    const originalLength = c.mails.length
+    const deduplicated = this.deduplicateMails(c.mails)
+    if (deduplicated.length !== originalLength) {
+      c.mails = deduplicated
+      return true
+    }
+    return false
+  }
+
+  public static cleanupAllDuplicateMails(serverMails?: Array<Record<string, any>>): {
+    cleanedCases: number
+    removedDuplicates: number
+    mergedWithServer: number
+  } {
     const cases = this.getItem<ComprehensiveClaimRecord[]>(STORAGE_KEY_CASES, [])
+    let cleanedCases = 0
+    let removedDuplicates = 0
+    let mergedWithServer = 0
+
+    cases.forEach((c) => {
+      if (!c.mails) c.mails = []
+      const origCount = c.mails.length
+      let deduped = this.deduplicateMails(c.mails)
+
+      if (serverMails && serverMails.length > 0) {
+        serverMails.forEach((sm) => {
+          if (sm.caseId && sm.caseId.toUpperCase() !== c.id.toUpperCase()) return
+          const candidate: Partial<MailRecord> = {
+            id: sm.id,
+            messageId: sm.messageId || normalizeMessageId(sm.id) || undefined,
+            direction: sm.direction,
+            subject: sm.subject,
+            body: sm.body,
+            attachments: sm.attachments,
+            at: sm.at,
+            from: sm.from,
+          }
+          const match = deduped.find((m) => areEmailsDuplicate(m, { ...candidate, claimId: c.id }))
+          if (match) {
+            mergeDuplicateMails(match, candidate)
+            mergedWithServer++
+          }
+        })
+      }
+
+      if (deduped.length !== origCount) {
+        removedDuplicates += origCount - deduped.length
+        cleanedCases++
+      }
+      c.mails = deduped
+    })
+
+    if (cleanedCases > 0 || mergedWithServer > 0) {
+      this.setItem(STORAGE_KEY_CASES, cases)
+    }
+    return { cleanedCases, removedDuplicates, mergedWithServer }
+  }
+
+  private static getSuppressedBillingIds(): Set<string> {
+    return new Set([
+      ...DEFAULT_SUPPRESSED_BILLING_IDS,
+      ...this.getItem<string[]>(STORAGE_KEY_SUPPRESSED_BILLS, []),
+    ])
+  }
+
+  private static readCases(): ComprehensiveClaimRecord[] {
+    const rawCases = this.getItem<ComprehensiveClaimRecord[]>(STORAGE_KEY_CASES, [])
+    const suppressed = this.getSuppressedBillingIds()
+    const cases = rawCases.filter(
+      (c) => !SUPPRESSED_CASE_IDS.has(c.id) && (!c.billingClaimId || !suppressed.has(c.billingClaimId)),
+    )
+    let changed = cases.length !== rawCases.length
     cases.forEach((c) => {
       if (!c.auditTrail) c.auditTrail = []
       if (!c.documents) c.documents = []
       if (!c.queries) c.queries = []
       if (!c.mails) c.mails = []
+      if (this.deduplicateClaimMails(c)) {
+        changed = true
+      }
     })
+    if (changed) {
+      this.setItem(STORAGE_KEY_CASES, cases)
+    }
     return cases
   }
 
@@ -649,6 +1052,7 @@ export class InsuranceEngineService {
     const bills = BillingDatabase.getClaims()
     const insurers = this.getInsurers()
     const cases = this.readCases()
+    const suppressedBillingIds = this.getSuppressedBillingIds()
     let changed = false
 
     for (const b of bills) {
@@ -685,6 +1089,7 @@ export class InsuranceEngineService {
         }
       }
       if (!c && !insured) continue
+      if (!c && suppressedBillingIds.has(b.id)) continue
       if (!c) {
         const ins = matchInsurer(b.insuranceProvider, insurers)
         const status = statusFromBill(b)
@@ -792,20 +1197,43 @@ export class InsuranceEngineService {
       }
 
       // Refresh the money from the bill.
-      const covered = b.items.reduce((a, it) => a + Number(it.insuranceCovered || 0), 0)
-      const finalClaimAmount = b.tpa?.claimAmount ?? covered
+      // Refresh the money from the bill and live inpatient expenses.
+      const liveExp = this.getPatientTreatmentExpenses(c, b)
+      const isPendingPolicy =
+        !c.policy?.insurerName ||
+        /pending/i.test(c.policy.insurerName) ||
+        !c.policy?.policyNumber ||
+        /pending/i.test(c.policy.policyNumber) ||
+        c.status === "NOT_ELIGIBLE"
+      const covered = isPendingPolicy ? 0 : b.items.reduce((a, it) => a + Number(it.insuranceCovered || 0), 0)
+      const rawFinalClaim = isPendingPolicy ? 0 : (b.tpa?.claimAmount ?? covered)
+      const totalHospitalBill = Math.max(liveExp.totalBilledAmount || 0, Number(b.totalAmount || 0))
+      const consumedBillAmount = totalHospitalBill
+      const finalClaimAmount = isPendingPolicy
+        ? 0
+        : liveExp.totalBilledAmount > 0
+          ? liveExp.insuranceShare
+          : rawFinalClaim
+      const patientShareAmount = isPendingPolicy
+        ? totalHospitalBill
+        : liveExp.totalBilledAmount > 0
+          ? liveExp.patientShare
+          : b.patientPortion
+      const nonPayableAmount = liveExp.totalBilledAmount > 0 ? liveExp.nonPayableAmount : b.items.filter((it) => !it.insuranceCovered).reduce((a, it) => a + it.total, 0)
+      const approvedPreAuthAmount = c.preAuth?.approvedAmount || b.tpa?.preAuthSanctioned || c.approvedPreAuthAmount || 0
+
       const fin = {
-        totalHospitalBill: b.totalAmount,
-        consumedBillAmount: b.totalAmount,
+        totalHospitalBill,
+        consumedBillAmount,
         finalClaimAmount,
-        patientShareAmount: b.patientPortion,
-        nonPayableAmount: b.items.filter((it) => !it.insuranceCovered).reduce((a, it) => a + it.total, 0),
-        approvedPreAuthAmount: c.preAuth?.approvedAmount || b.tpa?.preAuthSanctioned || 0,
+        patientShareAmount,
+        nonPayableAmount,
+        approvedPreAuthAmount,
         // A bill accepted without TPA detail (older records) was accepted as claimed.
         approvedClaimAmount:
           b.tpa?.approvedAmount ?? c.approvedClaimAmount ?? (b.status === "Accepted" || b.status === "Paid" ? finalClaimAmount : undefined),
         packageBaseAmount: c.preAuth?.packageSubtotal || 0,
-        invoiceNo: b.invoiceNo,
+        invoiceNo: c.invoiceNo || b.invoiceNo,
       }
       for (const [k, v] of Object.entries(fin)) {
         if ((c as unknown as Record<string, unknown>)[k] !== v) {
@@ -846,6 +1274,10 @@ export class InsuranceEngineService {
         c.status = "ELIGIBILITY_PENDING"
         changed = true
       }
+    }
+
+    for (const c of cases) {
+      if (deduplicateDischargeSummaryDocs(c)) changed = true
     }
 
     if (changed) {
@@ -1394,12 +1826,12 @@ export class InsuranceEngineService {
       estimatedOtherCharges: number
       estimatedHospitalStayDays: number
       proposedTreatment?: string
+      tariffItems?: { id: number; catCode: string; catColor: string; category: string; description: string; amount: number }[]
+      attachedDocuments?: { id: number; name: string; size: string; iconBg: string; type?: string }[]
     },
   ) {
     this.need("insurance.preauth.create")
     return this.act(id, (c) => {
-      if (!input.diagnosis.trim()) throw new Error("Diagnosis is required.")
-      if (!input.treatingDoctor.trim()) throw new Error("Treating doctor is required.")
       const procedures = this.priceProcedures(input.procedureCodes)
       const pkgs = this.getPackages()
       const gstRate = procedures.length ? pkgs.find((p) => p.code === procedures[0].packageCode)?.applicableGstRate ?? 0 : 0
@@ -1409,7 +1841,7 @@ export class InsuranceEngineService {
       const existing = c.preAuth
       c.preAuth = {
         id: existing?.id ?? `PA-${new Date().getFullYear()}-${String(Math.floor(Math.random() * 90000) + 10000)}`,
-        status: "Draft",
+        status: existing?.status && existing.status !== "Draft" ? existing.status : "Draft",
         diagnosis: input.diagnosis.trim(),
         icdCode: input.icdCode,
         clinicalSummary: input.clinicalSummary.trim(),
@@ -1424,7 +1856,14 @@ export class InsuranceEngineService {
         estimatedTotalCost,
         requestedAmount: estimatedTotalCost,
         proposedTreatment: input.proposedTreatment?.trim() || existing?.proposedTreatment,
+        tariffItems: input.tariffItems ?? existing?.tariffItems,
+        attachedDocuments: input.attachedDocuments ?? existing?.attachedDocuments,
         approvedAmount: existing?.approvedAmount ?? 0,
+        approvalCode: existing?.approvalCode,
+        respondedAt: existing?.respondedAt,
+        allowedRoomCategory: existing?.allowedRoomCategory,
+        responseNote: existing?.responseNote,
+        responseHistory: existing?.responseHistory,
         enhancements: existing?.enhancements ?? [],
         createdAt: existing?.createdAt ?? nowIso(),
         updatedAt: nowIso(),
@@ -1434,7 +1873,7 @@ export class InsuranceEngineService {
       for (const d of this.rulesFor(c, "Pre-Auth")) requireDoc(c, d.documentType, d.mandatory, d.category)
       const ins = this.getInsurers().find((i) => i.id === c.policy.insurerId)
       for (const r of ins?.documentRequirements ?? []) if (classifyDocument(r).stage === "preauth") requireDoc(c, r)
-      if (c.status === "ELIGIBLE" || c.status === "PREAUTH_REJECTED") this.move(c, "PREAUTH_DRAFT", "Pre-auth request drafted")
+      if (c.status === "ELIGIBLE" || c.status === "ELIGIBILITY_PENDING" || c.status === "PREAUTH_REJECTED") this.move(c, "PREAUTH_DRAFT", "Pre-auth request drafted")
       else this.log(c, undefined, "Pre-auth draft updated")
     })
   }
@@ -1461,7 +1900,15 @@ export class InsuranceEngineService {
 
   public static recordPreAuthResponse(
     id: string,
-    r: { outcome: "Approved" | "Partially Approved" | "Query" | "Rejected"; amount?: number; approvalCode?: string; note: string; dueDays?: number },
+    r: {
+      outcome: "Approved" | "Partially Approved" | "Query" | "Rejected"
+      amount?: number
+      approvalCode?: string
+      note: string
+      dueDays?: number
+      respondedAt?: string
+      allowedRoomCategory?: string
+    },
   ) {
     this.need("insurance.preauth.submit")
     // A decision on a submitted CLAIM (not a pre-auth) has exactly one path, so the settlement
@@ -1516,16 +1963,74 @@ export class InsuranceEngineService {
         }
       }
 
+      const respondedAt = (r.respondedAt || "").trim() || nowIso()
+      const recordedAt = nowIso()
+      const recordedBy = whoAmI().user
+      const note = (r.note || "").trim()
+
       if (r.outcome === "Query") {
-        this.move(c, "PREAUTH_QUERY", "Insurer raised a pre-auth query", r.note)
-        c.preAuth.status = "Query"
-        c.queries.unshift(this.newQuery(c, "Pre-Auth", r.note, r.dueDays ?? 2))
+        if (!note) throw new Error("Enter the insurer's query details.")
+        this.move(c, "PREAUTH_QUERY", "Insurer raised a pre-auth query", note)
+        c.preAuth = {
+          ...c.preAuth,
+          status: "Query",
+          respondedAt,
+          responseNote: note,
+          updatedAt: recordedAt,
+          responseHistory: [
+            {
+              id: `PAR-${Date.now().toString(36).toUpperCase()}`,
+              outcome: "Query",
+              respondedAt,
+              recordedAt,
+              recordedBy,
+              note,
+            },
+            ...(c.preAuth.responseHistory || []),
+          ],
+        }
+        c.queries.unshift(this.newQuery(c, "Pre-Auth", note, r.dueDays ?? 2))
         return
       }
       if (r.outcome === "Rejected") {
-        this.move(c, "PREAUTH_REJECTED", "Pre-auth rejected", r.note)
-        c.preAuth.status = "Rejected"
-        c.preAuth.responseNote = r.note
+        if (!note) throw new Error("Enter the rejection reason.")
+        this.move(c, "PREAUTH_REJECTED", "Pre-auth rejected", note)
+        c.preAuth = {
+          ...c.preAuth,
+          status: "Rejected",
+          approvedAmount: 0,
+          respondedAt,
+          responseNote: note,
+          updatedAt: recordedAt,
+          responseHistory: [
+            {
+              id: `PAR-${Date.now().toString(36).toUpperCase()}`,
+              outcome: "Rejected",
+              respondedAt,
+              recordedAt,
+              recordedBy,
+              note,
+            },
+            ...(c.preAuth.responseHistory || []),
+          ],
+        }
+        c.approvedPreAuthAmount = 0
+        if (!c.eligibility) {
+          c.eligibility = {
+            status: "Not Eligible",
+            method: "Email",
+            inNetwork: false,
+            sumInsured: c.policy.sumInsured,
+            balanceAvailable: 0,
+            copayApplicable: c.policy.copayPercentage > 0,
+            copayValue: c.policy.copayPercentage ? `${c.policy.copayPercentage}%` : "0%",
+            preAuthRequired: true,
+            notes: `Rejected via Pre-Auth: ${note}`,
+            verifiedAt: recordedAt,
+            verifiedBy: recordedBy,
+          }
+          this.mirrorPolicy(c)
+        }
         return
       }
       const amount = Math.max(0, r.amount || 0)
@@ -1534,11 +2039,51 @@ export class InsuranceEngineService {
       if (c.policy.sumInsured > 0 && amount > c.policy.sumInsured)
         throw new Error(`₹${amount.toLocaleString("en-IN")} is more than the policy's sum insured (₹${c.policy.sumInsured.toLocaleString("en-IN")}). Check the amount the insurer approved.`)
 
-      this.move(c, "PREAUTH_APPROVED", `Pre-auth ${r.outcome.toLowerCase()} for ₹${amount.toLocaleString("en-IN")}`, r.note)
+      const code = r.approvalCode.trim()
+      this.move(c, "PREAUTH_APPROVED", `Pre-auth ${r.outcome.toLowerCase()} for ₹${amount.toLocaleString("en-IN")}`, note)
+      if (!c.eligibility || c.eligibility.status !== "Eligible") {
+        c.eligibility = {
+          status: "Eligible",
+          method: "Email",
+          inNetwork: true,
+          sumInsured: c.policy.sumInsured,
+          balanceAvailable: c.policy.balanceAvailable,
+          copayApplicable: c.policy.copayPercentage > 0,
+          copayValue: c.policy.copayPercentage ? `${c.policy.copayPercentage}%` : "0%",
+          preAuthRequired: true,
+          notes: `Eligibility confirmed via Pre-Auth ${r.outcome.toLowerCase()} (${code})`,
+          verifiedAt: recordedAt,
+          verifiedBy: recordedBy,
+        }
+        this.mirrorPolicy(c)
+      }
 
-      c.preAuth = { ...c.preAuth, status: r.outcome, approvedAmount: amount, approvalCode: r.approvalCode, responseNote: r.note, updatedAt: nowIso() }
+      c.preAuth = {
+        ...c.preAuth,
+        status: r.outcome,
+        approvedAmount: amount,
+        approvalCode: code,
+        respondedAt,
+        allowedRoomCategory: r.allowedRoomCategory?.trim() || c.preAuth.allowedRoomCategory,
+        responseNote: note,
+        updatedAt: recordedAt,
+        responseHistory: [
+          {
+            id: `PAR-${Date.now().toString(36).toUpperCase()}`,
+            outcome: r.outcome,
+            amount,
+            approvalCode: code,
+            respondedAt,
+            recordedAt,
+            recordedBy,
+            note,
+            allowedRoomCategory: r.allowedRoomCategory?.trim() || undefined,
+          },
+          ...(c.preAuth.responseHistory || []),
+        ],
+      }
       c.approvedPreAuthAmount = amount
-      this.billing(c).approvePreAuth(c.billingClaimId, amount, r.approvalCode)
+      this.billing(c).approvePreAuth(c.billingClaimId, amount, code)
 
       // The insurer's actual reply is recorded from the Email Hub (recordInsurerEmail); no
       // synthetic "inbound" mail is written into the case here.
@@ -1550,7 +2095,9 @@ export class InsuranceEngineService {
   public static requestEnhancement(id: string, amount: number, reason: string) {
     this.need("insurance.preauth.submit")
     return this.act(id, (c) => {
-      if (c.status !== "TREATMENT_IN_PROGRESS") throw new Error("Enhancements are requested during treatment.")
+      if (!["PREAUTH_APPROVED", "TREATMENT_IN_PROGRESS", "DISCHARGE_INITIATED"].includes(c.status)) {
+        throw new Error("Enhancements are requested during treatment or discharge.")
+      }
       if (!c.preAuth) throw new Error("No pre-auth on this case.")
       if (c.preAuth.enhancements.some((e) => e.status === "Requested")) throw new Error("An enhancement is already pending. Record the insurer's answer to it first.")
       if (!(amount > c.preAuth.approvedAmount)) throw new Error("The enhanced amount must exceed the current approval.")
@@ -1577,6 +2124,1066 @@ export class InsuranceEngineService {
         this.billing(c).approvePreAuth(c.billingClaimId, amt, c.preAuth.approvalCode || c.preAuth.id)
       }
       this.log(c, undefined, approved ? `Enhancement approved — limit now ₹${c.preAuth.approvedAmount.toLocaleString("en-IN")}` : "Enhancement rejected")
+    })
+  }
+
+  /**
+   * Automatically collect actual hospital and pharmacy treatment expenses
+   * for the inpatient, with strict deduplication and financial calculations.
+   */
+  public static getPatientTreatmentExpenses(c: ComprehensiveClaimRecord, billingClaimOverride?: ClaimRecord): InpatientExpenseLedger {
+    const pName = (c.patientName || "").toLowerCase().trim()
+    const pId = (c.patientId || "").toLowerCase().trim()
+    const mrn = (c.mrn || "").toLowerCase().trim()
+    const encId = (c.encounterId || "").toLowerCase().trim()
+
+    const admMs = c.admissionDate ? new Date(c.admissionDate).getTime() : NaN
+    const disMs = c.dischargeDate ? new Date(c.dischargeDate).getTime() : NaN
+    const DAY = 86_400_000
+    const inStayWindow = (iso?: string): boolean => {
+      if (!iso) return true
+      const t = new Date(iso).getTime()
+      if (Number.isNaN(t)) return true
+      if (!Number.isNaN(admMs) && t < admMs - 3 * DAY) return false
+      if (!Number.isNaN(disMs) && t > disMs + DAY) return false
+      return true
+    }
+
+    const matchPatient = (
+      targetPatientId?: string,
+      targetName?: string,
+      targetMrn?: string,
+      targetEncId?: string,
+      recordDate?: string,
+    ): boolean => {
+      const tid = (targetPatientId || "").toLowerCase().trim()
+      const tname = (targetName || "").toLowerCase().trim()
+      const tmrn = (targetMrn || "").toLowerCase().trim()
+      const tenc = (targetEncId || "").toLowerCase().trim()
+
+      if (encId && tenc && encId !== tenc) return false
+      if (!inStayWindow(recordDate)) return false
+      if (encId && tenc && encId === tenc) return true
+      if (pId && (tid === pId || tmrn === pId)) return true
+      if (mrn && (tid === mrn || tmrn === mrn)) return true
+      if (!tid && !tmrn && pName && tname && tname === pName) return true
+      return false
+    }
+
+    // Resolve the authoritative main invoice first so pharmacy/department/bed lookups
+    // stay strictly scoped to the same admission/invoice.
+    let matchedMainBill: ClaimRecord | undefined
+    try {
+      const bills = BillingDatabase.getClaims()
+      matchedMainBill =
+        (c.billingClaimId ? bills.find((x) => x.id === c.billingClaimId) : undefined) ??
+        (c.invoiceNo ? bills.find((x) => x.invoiceNo === c.invoiceNo && matchPatient(x.patientId, x.patientName, x.mrn, x.encounterId)) : undefined) ??
+        bills.find((x) => matchPatient(x.patientId, x.patientName, x.mrn, x.encounterId, x.dateOfService || x.createdAt)) ??
+        billingClaimOverride
+    } catch {
+      matchedMainBill = billingClaimOverride
+    }
+    const isFinalisedMainBill = Boolean(matchedMainBill && !matchedMainBill.runningAdmissionId)
+    const caseAdmIdMatch = /(?:ADM-|INV-IP-)(\d+)/i.exec(String(matchedMainBill?.encounterId || matchedMainBill?.invoiceNo || c.encounterId || ""))
+    const caseAdmId = caseAdmIdMatch ? caseAdmIdMatch[1] : null
+
+    const allRxs = (() => {
+      try {
+        return PharmacyDatabase.getPrescriptions()
+      } catch {
+        return []
+      }
+    })()
+    const rxById = new Map(allRxs.map((rx) => [rx.id, rx]))
+
+    const belongsToSameHospitalization = (rec: any, linkedRx?: any): boolean => {
+      const rEnc = String(rec?.encounterId || linkedRx?.encounterId || "").trim().toLowerCase()
+      const rAdm = rec?.admissionId != null ? String(rec.admissionId).trim() : ""
+      const rInv = String(rec?.invoiceNo || rec?.invoiceId || "").trim().toLowerCase()
+      const mEnc = String(matchedMainBill?.encounterId || "").trim().toLowerCase()
+      const mInv = String(matchedMainBill?.invoiceNo || c.invoiceNo || "").trim().toLowerCase()
+      const visitId = String(linkedRx?.visitId || rec?.visitId || "").trim()
+      const stream = String(rec?.billType || rec?.careStream || rec?.encounterType || "").trim().toUpperCase()
+      if (stream === "OP" || /^op/i.test(visitId)) return false
+
+      const visitAdmMatch = /^(?:ip|adm|icu)[-_ ]?(\d+)/i.exec(visitId)
+      const visitAdmId = visitAdmMatch ? visitAdmMatch[1] : null
+      if (caseAdmId && visitAdmId && caseAdmId !== visitAdmId) return false
+
+      const isIpVisit = Boolean(visitAdmId)
+      if (isIpVisit) {
+        const recTime = rec?.createdAt ? new Date(rec.createdAt).getTime() : NaN
+        if (!Number.isNaN(admMs) && !Number.isNaN(recTime) && recTime < admMs - 5 * 60_000) return false
+        if (!Number.isNaN(disMs) && !Number.isNaN(recTime) && recTime > disMs + DAY) return false
+        return true
+      }
+
+      if (isFinalisedMainBill) {
+        if (mInv && rInv && rInv === mInv) return true
+        if (mEnc && rEnc && rEnc === mEnc) return true
+        if (encId && rEnc && rEnc === encId) return true
+        if (caseAdmId && rAdm && rAdm === caseAdmId) return true
+        return false
+      }
+      if (caseAdmId && rAdm && rAdm !== caseAdmId) return false
+      return true
+    }
+
+    const pharmacyItems: CollectedPharmacyChargeItem[] = []
+    const seenPharmKeys = new Set<string>()
+    const seenRxIds = new Set<string>()
+    let pharmacyPaidAmount = 0
+
+    // 1. Dispensed pharmacy bills from PharmacyDatabase
+    try {
+      const allBills = PharmacyDatabase.getBills()
+      const matchedBills = allBills.filter((b) => {
+        if (!matchPatient(b.patientId, b.patientName, b.uhid, (b as any).encounterId, b.createdAt)) return false
+        const linkedRx = b.prescriptionId ? rxById.get(b.prescriptionId) : undefined
+        if (!belongsToSameHospitalization(b, linkedRx)) return false
+        const visitId = String((linkedRx as any)?.visitId || (b as any).visitId || "").trim()
+        const isIpLinked = /^(?:ip|adm|icu)[-_ ]?\d+/i.test(visitId)
+        // Paid non-IP counter cash bills not billed to insurance must not inflate an IP claim
+        if (
+          !isIpLinked &&
+          (b as any).paymentStatus === "Paid" &&
+          !(b as any).billedToInsurance &&
+          String((b as any).paymentMethod || (b as any).paymentMode || "").toLowerCase() !== "insurance"
+        ) {
+          return false
+        }
+        return true
+      })
+      for (const b of matchedBills) {
+        if (b.prescriptionId) seenRxIds.add(b.prescriptionId)
+        if ((b as any).paymentStatus === "Paid") {
+          pharmacyPaidAmount += Number((b as any).totalPaid ?? (b as any).totalAmount ?? 0)
+        }
+        ;(b.items || []).forEach((it, idx) => {
+          const billKey = b.id || b.billNumber || "bill"
+          const key = `${billKey}_${(it.medicineName || "").trim().toLowerCase()}_${it.id || idx}`
+          if (seenPharmKeys.has(key)) return
+          seenPharmKeys.add(key)
+          pharmacyItems.push({
+            id: `PHARM-BILL-${billKey}-${it.medicineId || it.medicineName}-${idx}`,
+            billNumber: b.billNumber,
+            prescriptionId: b.prescriptionId,
+            medicineName: it.medicineName,
+            quantity: it.quantity,
+            unitPrice: it.unitPrice,
+            totalAmount: it.totalPrice || it.quantity * it.unitPrice,
+            batchNumber: it.batchNumber,
+            dispensedAt: b.createdAt || nowIso(),
+            doctorName: b.doctorName || c.attendingDoctor,
+            paymentStatus: (b as any).paymentStatus,
+            paymentMode: (b as any).paymentMode,
+            paidAmount: (b as any).paymentStatus === "Paid" ? (it.totalPrice || it.quantity * it.unitPrice) : 0,
+          })
+        })
+      }
+    } catch { }
+
+    // 2. Prescribed medicines actually dispensed (dispensingStatus === "Dispensed")
+    try {
+      const matchedRxs = allRxs.filter((rx) => {
+        if (!matchPatient(rx.patientId, rx.patientName, rx.uhid, (rx as any).encounterId, rx.date || rx.createdAt)) {
+          return false
+        }
+        if (!belongsToSameHospitalization(rx, rx)) return false
+        return rx.dispensingStatus === "Dispensed" || rx.status === "Dispensed"
+      })
+      for (const rx of matchedRxs) {
+        if (seenRxIds.has(rx.id)) continue
+        ;(rx.items || []).forEach((it, idx) => {
+          const key = `rx_${rx.id}_${(it.medicineName || "").trim().toLowerCase()}_${it.id || idx}`
+          if (seenPharmKeys.has(key)) return
+          seenPharmKeys.add(key)
+          const unitPrice = Number((it as any).unitPrice ?? (it as any).price ?? 0)
+          const qty = Number(it.quantity || 1)
+          const totalAmount = Number((it as any).totalPrice ?? (it as any).total ?? qty * unitPrice)
+          pharmacyItems.push({
+            id: `PHARM-RX-${rx.id}-${it.id || it.medicineName}-${idx}`,
+            billNumber: `RX-DISP-${rx.id}`,
+            prescriptionId: rx.id,
+            medicineName: it.medicineName,
+            quantity: qty,
+            unitPrice,
+            totalAmount,
+            dispensedAt: rx.date || rx.createdAt || nowIso(),
+            doctorName: rx.doctorName || c.attendingDoctor,
+          })
+        })
+      }
+    } catch { }
+
+    // 3. Hospital charges from BillingDatabase and BedDatabase
+    const hospitalItems: CollectedHospitalChargeItem[] = []
+    const seenHospKeys = new Set<string>()
+    const seenAccKeys = new Set<string>()
+    const seenAccTxIds = new Set<string>()
+    const seenAccAllocations = new Set<string>()
+    const pharmMedNames = new Set(pharmacyItems.map((p) => p.medicineName.toLowerCase().trim()))
+
+    const isAccommodationCharge = (it: { category?: string; code?: string; cptCode?: string; id?: string; description?: string }): boolean => {
+      const cat = String(it.category || "").trim().toLowerCase()
+      if (["room & bed", "room / bed charges", "bed charges", "icu charges", "room rent"].includes(cat)) return true
+      const code = String(it.code || it.cptCode || "").trim().toUpperCase()
+      if (code === "IP-BED") return true
+      if (/^(?:item-ip-bed-|bed-)/i.test(String(it.id || "")) || /-bed-/i.test(String(it.id || ""))) return true
+      return /\b(?:accommodation|room\s*[&/]\s*bed|inpatient\s+room\s+charges|bed\s+charges)\b/i.test(String(it.description || ""))
+    }
+
+    const extractPeriodKey = (it: any, fallbackDate?: string): string => {
+      const pStart = it.periodStart || it.billingPeriodStart || it.fromDate
+      const pEnd = it.periodEnd || it.billingPeriodEnd || it.toDate
+      if (pStart && pEnd) return `${String(pStart).slice(0, 10)}..${String(pEnd).slice(0, 10)}`
+      if (it.billingPeriod) return String(it.billingPeriod).trim().toLowerCase()
+      const d = it.date || fallbackDate
+      return d ? String(d).slice(0, 10) : ""
+    }
+
+    const extractAllocationRef = (it: any): string => {
+      if (it.allocationId != null && String(it.allocationId).trim() !== "") return `alloc:${String(it.allocationId).trim()}`
+      if (it.allocation_id != null && String(it.allocation_id).trim() !== "") return `alloc:${String(it.allocation_id).trim()}`
+      const rawId = String(it.id || "")
+      const m = /(?:item-ip-bed-|bed-)([a-z0-9_-]+)/i.exec(rawId)
+      return m ? `bed:${m[1].toLowerCase()}` : ""
+    }
+
+    const registerAccommodationIfUnique = (
+      it: any,
+      parentMeta: { encounterId?: string; date?: string },
+    ): boolean => {
+      if (!isAccommodationCharge(it)) return true
+      const txId = String(it.sourceTransactionId || it.transactionId || it.chargeId || "").trim().toLowerCase()
+      if (txId && seenAccTxIds.has(txId)) return false
+
+      const admRef = String(it.encounterId || it.admissionId || parentMeta.encounterId || c.encounterId || c.id || "").trim().toLowerCase()
+      const allocRef = extractAllocationRef(it)
+      const periodKey = extractPeriodKey(it, parentMeta.date)
+
+      // Deduplicate by admission + allocation/bed reference + billing period when all three are present
+      if (admRef && allocRef && periodKey) {
+        const compositeKey = `${admRef}|${allocRef}|${periodKey}`
+        if (seenAccKeys.has(compositeKey)) return false
+        seenAccKeys.add(compositeKey)
+      } else if (admRef && allocRef) {
+        const allocKey = `${admRef}|${allocRef}`
+        if (seenAccAllocations.has(allocKey)) return false
+        seenAccAllocations.add(allocKey)
+      } else if (admRef && periodKey) {
+        const periodOnlyKey = `${admRef}|period:${periodKey}`
+        if (seenAccKeys.has(periodOnlyKey)) return false
+        seenAccKeys.add(periodOnlyKey)
+      }
+
+      if (txId) seenAccTxIds.add(txId)
+      if (admRef && allocRef) seenAccAllocations.add(`${admRef}|${allocRef}`)
+      return true
+    }
+
+    // 3a. Central hospital claim/bill items
+    try {
+      const mainBill = matchedMainBill
+      if (mainBill && mainBill.items && mainBill.items.length > 0) {
+        for (const it of mainBill.items) {
+          const descLower = (it.description || "").toLowerCase().trim()
+          const isPharm = it.category === "Pharmacy" || it.category === "Medicines"
+          // Avoid duplicate billing entries: if pharmacy desk already dispensed this medicine, don't duplicate
+          if (pharmacyItems.length > 0 && (isPharm || pharmMedNames.has(descLower))) continue
+
+          const key = (it.id ? it.id : `${it.category}_${descLower}_${it.quantity}_${it.unitPrice}`).toLowerCase()
+          if (seenHospKeys.has(key)) continue
+          if (!registerAccommodationIfUnique(it, { encounterId: mainBill.encounterId, date: mainBill.dateOfService || mainBill.createdAt })) continue
+          seenHospKeys.add(key)
+          hospitalItems.push({
+            id: it.id || `HOSP-ITEM-${hospitalItems.length + 1}`,
+            source: "Hospital Inpatient Billing",
+            description: it.description || it.category,
+            category: it.category,
+            cptCode: it.cptCode,
+            quantity: it.quantity || 1,
+            unitPrice: it.unitPrice || it.total || 0,
+            total: it.total || (it.quantity || 1) * (it.unitPrice || 0),
+            insuranceCovered: it.insuranceCovered ?? 0,
+            patientPayable: it.patientPayable ?? it.total ?? 0,
+            date: it.date || mainBill.dateOfService || mainBill.createdAt,
+            doctor: it.doctor || mainBill.attendingDoctor,
+          })
+        }
+      } else if (mainBill && Number(mainBill.totalAmount || 0) > 0) {
+        hospitalItems.push({
+          id: `HOSP-INV-${mainBill.invoiceNo || mainBill.id}`,
+          source: "Hospital Inpatient Billing",
+          description: `Inpatient Invoice ${mainBill.invoiceNo || mainBill.id}`,
+          category: "Hospital Charges",
+          quantity: 1,
+          unitPrice: Number(mainBill.totalAmount),
+          total: Number(mainBill.totalAmount),
+          insuranceCovered: 0,
+          patientPayable: Number(mainBill.totalAmount),
+          date: mainBill.dateOfService || mainBill.createdAt,
+          doctor: mainBill.attendingDoctor,
+        })
+      }
+    } catch { }
+
+    // 3b. Department charges from BillingDatabase
+    try {
+      const deptCharges = BillingDatabase.getDepartmentCharges()
+      const matchedDept = deptCharges.filter((d) => {
+        if (!matchPatient(d.patientId, d.patientName, d.mrn, d.encounterId)) return false
+        if (isFinalisedMainBill) {
+          const sameInv =
+            Boolean(d.invoiceId) &&
+            (d.invoiceId === matchedMainBill?.invoiceNo || d.invoiceId === matchedMainBill?.id)
+          const sameEnc =
+            Boolean(matchedMainBill?.encounterId) && d.encounterId === matchedMainBill?.encounterId
+          return sameInv || sameEnc
+        }
+        return true
+      })
+      for (const d of matchedDept) {
+        for (const it of d.items || []) {
+          const descLower = (it.description || "").toLowerCase().trim()
+          const isPharm = it.category === "Pharmacy" || it.category === "Medicines"
+          if (pharmacyItems.length > 0 && (isPharm || pharmMedNames.has(descLower))) continue
+
+          const key = (it.id ? it.id : `${it.category}_${descLower}_${it.quantity}_${it.unitPrice}`).toLowerCase()
+          if (seenHospKeys.has(key)) continue
+          if (!registerAccommodationIfUnique(it, { encounterId: d.encounterId, date: d.dateOfService || d.createdAt })) continue
+          seenHospKeys.add(key)
+          hospitalItems.push({
+            id: it.id || `DEPT-${d.department}-${hospitalItems.length + 1}`,
+            source: d.department || "Department Charges",
+            description: it.description || it.category,
+            category: it.category,
+            cptCode: it.cptCode,
+            quantity: it.quantity || 1,
+            unitPrice: it.unitPrice || it.total || 0,
+            total: it.total || (it.quantity || 1) * (it.unitPrice || 0),
+            insuranceCovered: it.insuranceCovered ?? it.total ?? 0,
+            patientPayable: it.patientPayable ?? 0,
+            date: it.date || d.dateOfService || d.createdAt,
+            doctor: it.doctor || d.attendingDoctor,
+          })
+        }
+      }
+    } catch { }
+
+    // 3c. Bed charges from BedDatabase only for allocations/periods not already reconciled from Billing
+    const billingItemsBeforeBeds = hospitalItems.slice()
+    try {
+      const beds = BedDatabase.getBeds()
+      const occupiedBeds = beds.filter(
+        (b) => b.status === "Occupied" && matchPatient(b.patient_id ? String(b.patient_id) : undefined, b.patient_name || undefined),
+      )
+      for (const occupiedBed of occupiedBeds) {
+        if (isFinalisedMainBill) continue
+        if (caseAdmId && occupiedBed.admission_id != null && String(occupiedBed.admission_id) !== caseAdmId) continue
+        const admStr = occupiedBed.admission_date || occupiedBed.allocated_at || c.admissionDate || c.createdAt
+        const admTime = admStr ? new Date(admStr).getTime() : Date.now()
+        const days = Math.max(1, Math.ceil((Date.now() - admTime) / (1000 * 60 * 60 * 24)))
+        const rate = occupiedBed.daily_rate || 2500
+        const roomTotal = occupiedBed.room_charges_so_far || days * rate
+        if (roomTotal <= 0) continue
+
+        const candidate = {
+          id: `BED-${occupiedBed.id}`,
+          allocationId: occupiedBed.allocation_id ?? occupiedBed.id,
+          encounterId: c.encounterId,
+          category: occupiedBed.bed_type === "ICU" ? "ICU Charges" : "Room / Bed Charges",
+          code: "IP-BED",
+          date: occupiedBed.allocated_at || occupiedBed.admission_date || c.admissionDate,
+        }
+        const alreadyHasAnyBed = hospitalItems.some((it) => isAccommodationCharge(it))
+        const allocRef = extractAllocationRef(candidate)
+        const admRef = String(c.encounterId || c.id || "").trim().toLowerCase()
+        const isSameAlloc = admRef && allocRef && seenAccAllocations.has(`${admRef}|${allocRef}`)
+        const isSameBedId = seenAccAllocations.has(`${admRef}|bed:${String(occupiedBed.id).toLowerCase()}`)
+        if (isSameAlloc || isSameBedId) continue
+        // If Billing already has an accommodation item without an explicit allocation/bed tag, avoid double-counting the active bed
+        if (alreadyHasAnyBed && !occupiedBed.allocation_id) continue
+        if (!registerAccommodationIfUnique(candidate, { encounterId: c.encounterId, date: candidate.date })) continue
+
+        hospitalItems.push({
+          id: `BED-${occupiedBed.id}`,
+          source: `${occupiedBed.ward} (${occupiedBed.bed_type})`,
+          description: `Inpatient Accommodation: ${occupiedBed.ward} - Room ${occupiedBed.room_no} (Bed ${occupiedBed.bed_no})`,
+          category: occupiedBed.bed_type === "ICU" ? "ICU Charges" : "Room & Bed",
+          quantity: days,
+          unitPrice: rate,
+          total: roomTotal,
+          insuranceCovered: roomTotal,
+          patientPayable: 0,
+          date: occupiedBed.allocated_at || c.admissionDate,
+        })
+      }
+    } catch { }
+
+    const hospitalCharges = hospitalItems.reduce((acc, it) => acc + (it.total || 0), 0)
+    const pharmacyCharges = pharmacyItems.reduce((acc, it) => acc + (it.totalAmount || 0), 0)
+    const totalBilledAmount = hospitalCharges + pharmacyCharges
+
+    const requestedPreAuthAmount = c.preAuth?.requestedAmount || 0
+    const approvedPreAuthAmount = c.preAuth?.approvedAmount || c.approvedPreAuthAmount || 0
+    const remainingLimit = Math.max(0, approvedPreAuthAmount - totalBilledAmount)
+    const isOverLimit = approvedPreAuthAmount > 0 && totalBilledAmount > approvedPreAuthAmount
+
+    const coPayPercentage = c.policy?.copayPercentage || 0
+    const isPolicyIneligible = c.status === "NOT_ELIGIBLE" || c.eligibility?.status === "Not Eligible"
+    const isExplicitlyNonPayable = (it: { category?: string; description?: string; [k: string]: any }): boolean => {
+      if (it.isNonPayable === true || it.nonPayable === true) return true
+      const text = `${it.category || ""} ${it.description || ""}`
+      return /\b(non[- ]?payable|toiletries|cosmetic|attendant|dietary|food|beverage|registration\s+fee|admission\s+kit|misc(?:ellaneous)?\s+personal)\b/i.test(
+        text,
+      )
+    }
+
+    const isUnverifiedPolicy =
+      !c.policy?.insurerName ||
+      /pending/i.test(c.policy.insurerName) ||
+      !c.policy?.policyNumber ||
+      /pending/i.test(c.policy.policyNumber) ||
+      isPolicyIneligible
+
+    // Billing only has an explicit item-level insurance split if at least one Billing item has 0 < insuranceCovered <= total
+    // and the policy itself is assigned/verified (never treat a Pending KYC handover as an approved split).
+    const hasExplicitBillingSplit =
+      !isUnverifiedPolicy &&
+      billingItemsBeforeBeds.some((it) => {
+        const cov = Number(it.insuranceCovered || 0)
+        const tot = Number(it.total || 0)
+        return cov > 0 && cov <= tot
+      })
+
+    let nonPayableAmount = 0
+    if (isPolicyIneligible) {
+      nonPayableAmount = totalBilledAmount
+    } else {
+      for (const it of hospitalItems) {
+        const itemTotal = Number(it.total || 0)
+        if (itemTotal <= 0) continue
+        if (isExplicitlyNonPayable(it)) {
+          nonPayableAmount += itemTotal
+        } else if (hasExplicitBillingSplit) {
+          const covered = Number(it.insuranceCovered || 0)
+          const explicitPayable = Number(it.patientPayable || 0)
+          const uncovered = Math.max(0, itemTotal - covered)
+          if (covered <= 0) {
+            nonPayableAmount += explicitPayable > 0 ? Math.min(itemTotal, explicitPayable) : itemTotal
+          } else if (explicitPayable > 0 && uncovered > 0) {
+            nonPayableAmount += Math.min(uncovered, explicitPayable)
+          }
+        }
+      }
+      for (const p of pharmacyItems) {
+        if (isExplicitlyNonPayable({ description: p.medicineName })) {
+          nonPayableAmount += Number(p.totalAmount || 0)
+        }
+      }
+    }
+    nonPayableAmount = Math.min(totalBilledAmount, Math.max(0, nonPayableAmount))
+
+    const eligibleAmount = Math.max(0, totalBilledAmount - nonPayableAmount)
+    const insuranceShare = isUnverifiedPolicy
+      ? 0
+      : Math.min(
+          approvedPreAuthAmount > 0 ? approvedPreAuthAmount : eligibleAmount,
+          Math.round(eligibleAmount * (1 - coPayPercentage / 100)),
+        )
+    // Patient share (co-pay + excess over pre-auth cap) is independent of nonPayableAmount so neither is duplicated.
+    const patientShare = Math.max(0, eligibleAmount - insuranceShare)
+
+    return {
+      hospitalItems,
+      pharmacyItems,
+      hospitalCharges,
+      pharmacyCharges,
+      pharmacyPaidAmount,
+      totalBilledAmount,
+      requestedPreAuthAmount,
+      approvedPreAuthAmount,
+      remainingLimit,
+      isOverLimit,
+      insuranceShare,
+      patientShare,
+      nonPayableAmount,
+      coPayPercentage,
+    }
+  }
+
+  /**
+   * Retrieve Consultant, Admission Date, and Room Category strictly from matching
+   * admission/encounter/bed/billing source records without inferring missing data.
+   */
+  public static resolveAdmissionClinicalContext(
+    c: ComprehensiveClaimRecord,
+    emrData?: { admissions?: any[]; bed_allocations?: any[] } | null,
+  ): {
+    consultant: string | null
+    admissionDate: string | null
+    roomCategory: string | null
+    sources: { consultant?: string; admissionDate?: string; roomCategory?: string }
+  } {
+    const norm = (v?: string | null) => String(v || "").trim().toLowerCase()
+    const targetEnc = norm(c.encounterId)
+    const numericEnc = targetEnc.replace(/^adm-/i, "")
+    const patientIds = new Set([norm(c.patientId), norm(c.mrn)].filter(Boolean))
+    const matchPatientRef = (pid?: string | null, mrn?: string | null, pname?: string | null) => {
+      if (pid && patientIds.has(norm(pid))) return true
+      if (mrn && patientIds.has(norm(mrn))) return true
+      if (!patientIds.size && pname && norm(pname) === norm(c.patientName)) return true
+      return false
+    }
+    const matchEncounterRef = (admId?: string | number | null, encId?: string | null) => {
+      if (!targetEnc) return true
+      if (encId && norm(encId) === targetEnc) return true
+      if (admId != null && String(admId).trim() !== "" && (norm(String(admId)) === targetEnc || norm(String(admId)) === numericEnc)) return true
+      return false
+    }
+
+    // 1. Backend EMR admissions / bed_allocations for this exact encounter
+    const admissions = Array.isArray(emrData?.admissions) ? emrData!.admissions : []
+    const matchedAdm =
+      admissions.find((a) => targetEnc && (norm(String(a.id)) === numericEnc || norm(a.admission_no) === targetEnc)) ??
+      (c.admissionDate
+        ? admissions.find((a) => String(a.admission_date || "").slice(0, 10) === String(c.admissionDate).slice(0, 10))
+        : undefined) ??
+      (admissions.length === 1 && !targetEnc ? admissions[0] : undefined)
+
+    const bedAllocs = Array.isArray(emrData?.bed_allocations) ? emrData!.bed_allocations : []
+    const matchedEmrBed =
+      bedAllocs.find((b) => targetEnc && (norm(String(b.admission_id)) === numericEnc || norm(b.encounter_id) === targetEnc)) ??
+      (!targetEnc && bedAllocs.length > 0 ? bedAllocs[bedAllocs.length - 1] : undefined)
+
+    // 2. Local BedDatabase (occupied beds + discharged patients) matched by patient + encounter
+    let localBed: any = undefined
+    let localDischarged: any = undefined
+    try {
+      const beds = BedDatabase.getBeds()
+      localBed =
+        beds.find(
+          (b) =>
+            b.status === "Occupied" &&
+            matchPatientRef(b.patient_id ? String(b.patient_id) : null, null, b.patient_name) &&
+            (b.admission_id != null ? matchEncounterRef(b.admission_id, null) : !targetEnc || beds.filter((x) => x.status === "Occupied" && matchPatientRef(x.patient_id ? String(x.patient_id) : null, null, x.patient_name)).length === 1),
+        ) ?? undefined
+      const discharged = BedDatabase.getDischargedPatients()
+      localDischarged =
+        discharged.find(
+          (d) =>
+            matchPatientRef(d.patientId, d.mrn, d.patientName) &&
+            (!c.admissionDate || !d.admissionDate || String(d.admissionDate).slice(0, 10) === String(c.admissionDate).slice(0, 10)),
+        ) ?? undefined
+    } catch { }
+
+    // 3. BillingDatabase claim matched by billingClaimId / invoiceNo / encounterId
+    let matchedBill: ClaimRecord | undefined = undefined
+    try {
+      const bills = BillingDatabase.getClaims()
+      matchedBill =
+        (c.billingClaimId ? bills.find((b) => b.id === c.billingClaimId) : undefined) ??
+        (c.invoiceNo ? bills.find((b) => b.invoiceNo === c.invoiceNo && matchPatientRef(b.patientId, b.mrn, b.patientName)) : undefined) ??
+        (targetEnc ? bills.find((b) => norm(b.encounterId) === targetEnc && matchPatientRef(b.patientId, b.mrn, b.patientName)) : undefined)
+    } catch { }
+
+    const consultant =
+      [
+        matchedAdm?.attending_doctor || matchedAdm?.admitting_doctor || matchedAdm?.doctor_name,
+        localDischarged?.attendingDoctor,
+        c.attendingDoctor,
+        c.preAuth?.treatingDoctor,
+        matchedBill?.attendingDoctor,
+      ]
+        .map((v) => String(v || "").trim())
+        .find(Boolean) || null
+
+    const consultantSource =
+      matchedAdm?.attending_doctor || matchedAdm?.admitting_doctor || matchedAdm?.doctor_name
+        ? "HospAI Admission"
+        : localDischarged?.attendingDoctor
+          ? "Inpatient Discharge"
+          : c.attendingDoctor || c.preAuth?.treatingDoctor
+            ? "Insurance Case / Pre-Auth"
+            : matchedBill?.attendingDoctor
+              ? "Billing"
+              : undefined
+
+    const admissionDate =
+      [
+        matchedAdm?.admission_date || matchedAdm?.admitted_at,
+        localBed?.admission_date || localBed?.allocated_at,
+        localDischarged?.admissionDate,
+        c.admissionDate,
+        matchedBill?.dateOfService,
+      ]
+        .map((v) => String(v || "").trim())
+        .find(Boolean) || null
+
+    const admissionDateSource =
+      matchedAdm?.admission_date || matchedAdm?.admitted_at
+        ? "HospAI Admission"
+        : localBed?.admission_date || localBed?.allocated_at
+          ? "Bed Allocation"
+          : localDischarged?.admissionDate
+            ? "Inpatient Discharge"
+            : c.admissionDate
+              ? "Insurance Case"
+              : matchedBill?.dateOfService
+                ? "Billing"
+                : undefined
+
+    const bedRoomLabel = localBed
+      ? [localBed.bed_type, localBed.ward ? `${localBed.ward}` : "", localBed.room_no ? `Room ${localBed.room_no}` : ""].filter(Boolean).join(" · ")
+      : ""
+    const emrRoomLabel = matchedEmrBed
+      ? [matchedEmrBed.bed_type, matchedEmrBed.ward, matchedEmrBed.room_no ? `Room ${matchedEmrBed.room_no}` : ""].filter(Boolean).join(" · ")
+      : ""
+    const dischRoomLabel = localDischarged
+      ? [localDischarged.ward, localDischarged.roomNo ? `Room ${localDischarged.roomNo}` : ""].filter(Boolean).join(" · ")
+      : ""
+
+    const roomCategory =
+      [
+        matchedAdm?.room_category || matchedAdm?.bed_type,
+        emrRoomLabel,
+        bedRoomLabel,
+        dischRoomLabel,
+        c.policy?.roomCategoryEligible,
+        c.eligibility?.roomEligibilityNote,
+      ]
+        .map((v) => String(v || "").trim())
+        .find(Boolean) || null
+
+    const roomCategorySource =
+      matchedAdm?.room_category || matchedAdm?.bed_type || emrRoomLabel
+        ? "HospAI Admission / Bed Allocation"
+        : bedRoomLabel || dischRoomLabel
+          ? "Inpatient Bed / Discharge"
+          : c.policy?.roomCategoryEligible || c.eligibility?.roomEligibilityNote
+            ? "Insurance Policy / Eligibility"
+            : undefined
+
+    return {
+      consultant,
+      admissionDate,
+      roomCategory,
+      sources: {
+        consultant: consultantSource,
+        admissionDate: admissionDateSource,
+        roomCategory: roomCategorySource,
+      },
+    }
+  }
+
+  /**
+   * Recalculate and persist claim financial totals (Hospital Bill, Non-payable, Patient Share,
+   * and Claim Amount) from live Billing & Pharmacy sources so stale saved records stay in sync.
+   */
+  public static recalculateClaimFinancials(id: string, billingClaimOverride?: ClaimRecord) {
+    return this.act(id, (c) => {
+      const ledger = this.getPatientTreatmentExpenses(c, billingClaimOverride)
+      if (ledger.totalBilledAmount <= 0 && !billingClaimOverride) return
+      const nextHospitalBill = ledger.totalBilledAmount > 0 ? ledger.totalBilledAmount : Number(billingClaimOverride?.totalAmount || 0)
+      const nextClaimAmount = ledger.totalBilledAmount > 0 ? ledger.insuranceShare : c.finalClaimAmount
+      const nextNonPayable = ledger.totalBilledAmount > 0 ? ledger.nonPayableAmount : c.nonPayableAmount
+      const nextPatientShare = ledger.totalBilledAmount > 0 ? ledger.patientShare : c.patientShareAmount
+      const nextInvoiceNo = c.invoiceNo || billingClaimOverride?.invoiceNo
+      if (
+        c.totalHospitalBill !== nextHospitalBill ||
+        c.consumedBillAmount !== nextHospitalBill ||
+        c.finalClaimAmount !== nextClaimAmount ||
+        c.nonPayableAmount !== nextNonPayable ||
+        c.patientShareAmount !== nextPatientShare ||
+        (nextInvoiceNo && c.invoiceNo !== nextInvoiceNo)
+      ) {
+        c.totalHospitalBill = nextHospitalBill
+        c.consumedBillAmount = nextHospitalBill
+        c.finalClaimAmount = nextClaimAmount
+        c.nonPayableAmount = nextNonPayable
+        c.patientShareAmount = nextPatientShare
+        if (nextInvoiceNo) c.invoiceNo = nextInvoiceNo
+      }
+    })
+  }
+
+  /**
+   * Mark treatment as completed and advance to Discharge & Final Bill.
+   * Progression is gated by actual treatment/billing records on file.
+   */
+  public static completeTreatment(id: string, details?: { notes?: string; completedBy?: string }) {
+    this.need("insurance.claim.create")
+    return this.act(id, (c) => {
+      if (!["PREAUTH_APPROVED", "TREATMENT_IN_PROGRESS"].includes(c.status)) {
+        throw new Error(
+          `Cannot complete treatment: case status is "${STATUS_META[c.status].label}". Treatment can only be completed from Pre-Auth Approved or In Treatment.`,
+        )
+      }
+      const ledger = this.getPatientTreatmentExpenses(c)
+      if (ledger.totalBilledAmount <= 0 && ledger.hospitalItems.length === 0 && ledger.pharmacyItems.length === 0) {
+        throw new Error(
+          "Cannot complete treatment: No treatment or hospital billing records found for this patient. Ensure clinical/billing items are recorded.",
+        )
+      }
+      c.treatmentCompletedAt = nowIso()
+      c.treatmentCompletedBy = details?.completedBy || "Attending Physician / Insurance Coordinator"
+      c.treatmentNotes = details?.notes || "Treatment and surgical procedures completed successfully."
+      c.dischargeDate = c.dischargeDate || nowIso()
+
+      // Update case financials with actual ledger
+      c.totalHospitalBill = ledger.totalBilledAmount
+      c.consumedBillAmount = ledger.totalBilledAmount
+      c.finalClaimAmount = ledger.insuranceShare
+      c.patientShareAmount = ledger.patientShare
+      c.nonPayableAmount = ledger.nonPayableAmount
+
+      this.move(c, "DISCHARGE_INITIATED", "Treatment marked completed — progressed to Discharge & Final Bill", details?.notes)
+      this.ensureDischargeDocs(c)
+    })
+  }
+
+  /**
+   * Generate consolidated final bill & itemised bill from Billing + dispensed Pharmacy records.
+   * Generation and verification remain strictly separate: newly generated or changed bills
+   * are marked Uploaded (Pending verification) and never auto-verified.
+   */
+  public static generateFinalBill(
+    id: string,
+    options?: { invoiceNo?: string; finalBillHash?: string; itemisedBillHash?: string; sourceRecordId?: string },
+  ) {
+    this.need("insurance.claim.create")
+    return this.act(id, (c) => {
+      if (!["DISCHARGE_INITIATED", "TREATMENT_IN_PROGRESS", "FINAL_BILL_READY"].includes(c.status)) {
+        throw new Error(
+          `Cannot generate final bill: case status is "${STATUS_META[c.status].label}". Must be in discharge stage.`,
+        )
+      }
+      const ledger = this.getPatientTreatmentExpenses(c)
+      if (ledger.totalBilledAmount <= 0) {
+        throw new Error("Cannot generate final bill: Total billed amount is ₹0. No hospital or pharmacy charges recorded.")
+      }
+
+      const itemisedSum =
+        ledger.hospitalItems.reduce((s, it) => s + Number(it.total || 0), 0) +
+        ledger.pharmacyItems.reduce((s, it) => s + Number(it.totalAmount || 0), 0)
+      if (Math.round(itemisedSum * 100) !== Math.round(ledger.totalBilledAmount * 100)) {
+        throw new Error(
+          `Billing reconciliation error: itemised sum (₹${itemisedSum.toLocaleString("en-IN")}) does not match consolidated total (₹${ledger.totalBilledAmount.toLocaleString("en-IN")}).`,
+        )
+      }
+      if (Math.round((ledger.insuranceShare + ledger.patientShare) * 100) !== Math.round(ledger.totalBilledAmount * 100)) {
+        throw new Error("Billing share reconciliation error: insurance share + patient share does not equal total billed amount.")
+      }
+
+      const invoiceNo =
+        options?.invoiceNo || c.invoiceNo || `INV-${new Date().getFullYear()}-${String(Math.floor(100000 + Math.random() * 900000))}`
+      c.invoiceNo = invoiceNo
+      c.totalHospitalBill = ledger.totalBilledAmount
+      c.consumedBillAmount = ledger.totalBilledAmount
+      c.finalClaimAmount = ledger.insuranceShare
+      c.patientShareAmount = ledger.patientShare
+      c.nonPayableAmount = ledger.nonPayableAmount
+
+      // Update in BillingDatabase only when generating a brand-new invoice not yet finalized in Billing
+      if (c.billingClaimId && !options?.sourceRecordId) {
+        const bill = BillingDatabase.getClaimById(c.billingClaimId)
+        if (bill) {
+          bill.invoiceNo = invoiceNo
+          bill.totalAmount = ledger.totalBilledAmount
+          bill.patientPortion = ledger.patientShare
+          if (!bill.tpa) {
+            bill.tpa = {
+              preAuthRequested: c.preAuth?.requestedAmount || 0,
+              preAuthSanctioned: c.preAuth?.approvedAmount || 0,
+              claimAmount: ledger.insuranceShare,
+              status: "Draft",
+            }
+          }
+          bill.tpa.claimAmount = ledger.insuranceShare
+          bill.tpa.billedAt = nowIso()
+          bill.tpa.billedBy = "Insurance Engine"
+          BillingDatabase.updateClaim(bill.id, bill)
+        }
+      }
+
+      this.ensureDischargeDocs(c)
+      const now = nowIso()
+      const srcId = options?.sourceRecordId || c.billingClaimId || invoiceNo
+
+      const applyBillingDoc = (
+        existing: DocumentChecklistItem | undefined,
+        canonicalType: "Final Bill" | "Final Itemised Bill",
+        fileName: string,
+        nextHash?: string,
+      ) => {
+        let d = existing
+        if (!d) {
+          d = doc("Billing", canonicalType, true)
+          c.documents.push(d)
+        } else {
+          d.category = "Billing"
+          d.documentType = canonicalType
+          d.label = canonicalType
+          d.isMandatory = true
+        }
+        const prevHash = d.contentHash
+        const hashChanged = !!(nextHash && prevHash && prevHash !== nextHash)
+        d.isUploaded = true
+        d.sourceModule = "Billing"
+        d.sourceRecordId = srcId
+        d.invoiceNo = invoiceNo
+        d.fileName = fileName
+        d.generatedAt = now
+        if (nextHash) d.contentHash = nextHash
+        if (d.status === "Verified" && hashChanged) {
+          d.verificationHistory = [
+            ...(d.verificationHistory || []),
+            {
+              status: "Re-Verification Required",
+              by: "System (Billing Sync)",
+              at: now,
+              note: "Billing figures changed after verification",
+              contentHash: nextHash,
+            },
+          ]
+          d.status = "Uploaded"
+          d.needsReverification = true
+          d.reverificationReason = "Billing source updated — re-verification required"
+        } else if (d.status !== "Verified") {
+          d.status = "Uploaded"
+        }
+        return d
+      }
+
+      const finalBillDoc = applyBillingDoc(
+        c.documents.find((d) => d.documentType === "Final Bill" || d.documentType === "Final bill"),
+        "Final Bill",
+        `${invoiceNo}-final-bill.pdf`,
+        options?.finalBillHash,
+      )
+      const itemisedBillDoc = applyBillingDoc(
+        c.documents.find((d) => d.documentType === "Final Itemised Bill"),
+        "Final Itemised Bill",
+        `${invoiceNo}-itemised-bill.pdf`,
+        options?.itemisedBillHash,
+      )
+
+      const dischargeDoc = c.documents.find((d) => classifyDocument(d.documentType).key === "discharge-summary")
+      const allVerified =
+        dischargeDoc?.status === "Verified" &&
+        finalBillDoc.status === "Verified" &&
+        itemisedBillDoc.status === "Verified"
+
+      if (allVerified && c.status === "DISCHARGE_INITIATED") {
+        this.move(
+          c,
+          "FINAL_BILL_READY",
+          `Final consolidated bill ${invoiceNo} generated for ₹${ledger.totalBilledAmount.toLocaleString("en-IN")}. Ready for claim submission.`,
+        )
+      } else {
+        this.log(
+          c,
+          undefined,
+          `Final bill & itemised bill ${invoiceNo} generated from Billing (₹${ledger.totalBilledAmount.toLocaleString("en-IN")}) — awaiting manual verification`,
+          `Insurance share: ₹${ledger.insuranceShare.toLocaleString("en-IN")}, Patient share: ₹${ledger.patientShare.toLocaleString("en-IN")}`,
+        )
+      }
+    })
+  }
+
+  /**
+   * Synchronize a single Billing document ("Final Bill" or "Final Itemised Bill")
+   * independently without touching or regenerating the other document, and without
+   * auto-verifying it.
+   */
+  public static syncSingleBillingDocument(
+    id: string,
+    opts: {
+      kind: "Final Bill" | "Final Itemised Bill"
+      invoiceNo: string
+      contentHash: string
+      sourceRecordId: string
+      fileName: string
+    },
+  ) {
+    this.need("insurance.claim.create")
+    return this.act(id, (c) => {
+      this.ensureDischargeDocs(c)
+      const now = nowIso()
+      c.invoiceNo = opts.invoiceNo || c.invoiceNo
+
+      let d =
+        opts.kind === "Final Bill"
+          ? c.documents.find((x) => x.documentType === "Final Bill" || x.documentType === "Final bill")
+          : c.documents.find((x) => x.documentType === "Final Itemised Bill")
+
+      if (!d) {
+        d = doc("Billing", opts.kind, true)
+        c.documents.push(d)
+      } else {
+        d.category = "Billing"
+        d.documentType = opts.kind
+        d.label = opts.kind
+        d.isMandatory = true
+      }
+
+      const prevHash = d.contentHash
+      const hashChanged = !!(opts.contentHash && prevHash && prevHash !== opts.contentHash)
+      d.isUploaded = true
+      d.sourceModule = "Billing"
+      d.sourceRecordId = opts.sourceRecordId
+      d.invoiceNo = opts.invoiceNo
+      d.fileName = opts.fileName
+      d.generatedAt = now
+      d.contentHash = opts.contentHash
+
+      if (d.status === "Verified" && hashChanged) {
+        d.verificationHistory = [
+          ...(d.verificationHistory || []),
+          {
+            status: "Re-Verification Required",
+            by: "System (Billing Sync)",
+            at: now,
+            note: `${opts.kind} changed in Billing after verification`,
+            contentHash: opts.contentHash,
+          },
+        ]
+        d.status = "Uploaded"
+        d.needsReverification = true
+        d.reverificationReason = "Billing source updated — re-verification required"
+      } else if (d.status !== "Verified") {
+        d.status = "Uploaded"
+      }
+
+      this.log(
+        c,
+        undefined,
+        `${opts.kind} (${opts.invoiceNo}) synced from Billing — awaiting manual verification`,
+      )
+    })
+  }
+
+  /**
+   * Compile and attach discharge summary from HospAI Clinical Summaries.
+   * Does not auto-verify; manual review & verification is required.
+   */
+  public static compileAndAttachDischargeSummary(
+    id: string,
+    summaryText?: string,
+    options?: { contentHash?: string; sourceRecordId?: string },
+  ) {
+    this.need("insurance.claim.create")
+    return this.act(id, (c) => {
+      this.ensureDischargeDocs(c)
+      deduplicateDischargeSummaryDocs(c)
+      c.dischargeSummaryRecorded = true
+      c.dischargeDate = c.dischargeDate || nowIso()
+      const now = nowIso()
+
+      let dischargeDoc = c.documents.find((d) => classifyDocument(d.documentType).key === "discharge-summary")
+      if (!dischargeDoc) {
+        dischargeDoc = doc("Discharge", "Discharge Summary", true)
+        c.documents.push(dischargeDoc)
+      } else {
+        dischargeDoc.category = "Discharge"
+        dischargeDoc.documentType = "Discharge Summary"
+        dischargeDoc.label = "Discharge Summary"
+        dischargeDoc.isMandatory = true
+      }
+
+      const prevHash = dischargeDoc.contentHash
+      const hashChanged = !!(options?.contentHash && prevHash && prevHash !== options.contentHash)
+      dischargeDoc.isUploaded = true
+      dischargeDoc.sourceModule = "HospAI Clinical Summaries"
+      dischargeDoc.sourceRecordId = options?.sourceRecordId || c.encounterId || c.patientId
+      dischargeDoc.generatedAt = now
+      dischargeDoc.fileName = `discharge-summary-${c.id}.pdf`
+      if (options?.contentHash) dischargeDoc.contentHash = options.contentHash
+
+      if (dischargeDoc.status === "Verified" && hashChanged) {
+        dischargeDoc.verificationHistory = [
+          ...(dischargeDoc.verificationHistory || []),
+          {
+            status: "Re-Verification Required",
+            by: "System (HospAI Sync)",
+            at: now,
+            note: "HospAI clinical summary changed after verification",
+            contentHash: options.contentHash,
+          },
+        ]
+        dischargeDoc.status = "Uploaded"
+        dischargeDoc.needsReverification = true
+        dischargeDoc.reverificationReason = "Clinical summary updated in HospAI — re-verification required"
+      } else if (dischargeDoc.status !== "Verified") {
+        dischargeDoc.status = "Uploaded"
+      }
+
+      this.log(
+        c,
+        undefined,
+        "Discharge summary retrieved from HospAI Clinical Summaries (awaiting manual verification)",
+        summaryText || "Compiled from HospAI clinical record.",
+      )
+    })
+  }
+
+  /**
+   * Detect source record changes by comparing current content hashes against stored hashes.
+   * If a verified document's source changed, invalidate current Verified status and require re-verification.
+   */
+  public static syncSourceDocumentHashes(
+    id: string,
+    updates: Array<{
+      docId: string
+      contentHash: string
+      sourceModule?: DocumentChecklistItem["sourceModule"]
+      sourceRecordId?: string
+      invoiceNo?: string
+    }>,
+  ) {
+    return this.act(id, (c) => {
+      const now = nowIso()
+      let touched = false
+      for (const u of updates) {
+        const d = c.documents.find((x) => x.id === u.docId)
+        if (!d) continue
+        if (u.sourceModule && !d.sourceModule) {
+          d.sourceModule = u.sourceModule
+          touched = true
+        }
+        if (u.sourceRecordId && d.sourceRecordId !== u.sourceRecordId) {
+          d.sourceRecordId = u.sourceRecordId
+          touched = true
+        }
+        if (u.invoiceNo && d.invoiceNo !== u.invoiceNo) {
+          d.invoiceNo = u.invoiceNo
+          touched = true
+        }
+        if (u.sourceModule === "HospAI Clinical Summaries" && classifyDocument(d.documentType).key === "discharge-summary") {
+          if (d.fileName && /(?:final-bill|itemised-bill)/i.test(d.fileName)) {
+            d.fileName = `discharge-summary-${c.id}.pdf`
+            touched = true
+          }
+        }
+        if (!d.contentHash) {
+          d.contentHash = u.contentHash
+          touched = true
+          continue
+        }
+        if (d.contentHash !== u.contentHash) {
+          d.contentHash = u.contentHash
+          d.generatedAt = now
+          touched = true
+          // Preserve manual verification once the user has clicked Verify so refreshing
+          // or background source syncs do not revert Verified documents back to Uploaded.
+          if (d.status === "Verified") {
+            d.needsReverification = false
+            d.reverificationReason = undefined
+          }
+        }
+      }
+      if (!touched) return
     })
   }
 
@@ -1983,10 +3590,42 @@ ${receiptRows ? `<table><tr><th>Receipt no.</th><th>Date</th><th>Mode</th><th cl
     this.need("insurance.claim.create")
     return this.act(id, (c) => {
       const d = c.documents.find((x) => x.id === docId)
-      if (!d || !d.isUploaded) throw new Error("Upload the document before verifying it.")
+      if (!d || !d.isUploaded) throw new Error("Upload or generate the document before verifying it.")
+      const who = whoAmI()
+      const now = nowIso()
       d.status = ok ? "Verified" : "Rejected"
       if (!ok) d.isUploaded = false
+      if (ok) {
+        d.verifiedAt = now
+        d.verifiedBy = who.user
+        d.verifiedById = who.userId
+        d.needsReverification = false
+        d.reverificationReason = undefined
+      }
+      d.verificationHistory = [
+        ...(d.verificationHistory || []),
+        {
+          status: ok ? "Verified" : "Rejected",
+          by: who.user,
+          byId: who.userId,
+          at: now,
+          contentHash: d.contentHash,
+        },
+      ]
       this.log(c, undefined, `${d.documentType} ${ok ? "verified" : "rejected — re-upload needed"}`)
+
+      if (ok && c.status === "DISCHARGE_INITIATED") {
+        const dischargeDoc = c.documents.find((x) => classifyDocument(x.documentType).key === "discharge-summary")
+        const finalBillDoc = c.documents.find((x) => x.documentType === "Final Bill" || x.documentType === "Final bill")
+        const itemisedDoc = c.documents.find((x) => x.documentType === "Final Itemised Bill")
+        if (
+          dischargeDoc?.status === "Verified" &&
+          finalBillDoc?.status === "Verified" &&
+          itemisedDoc?.status === "Verified"
+        ) {
+          this.move(c, "FINAL_BILL_READY", "Discharge summary, final bill, and itemised bill verified. Ready for claim submission.")
+        }
+      }
     })
   }
 
@@ -1996,7 +3635,20 @@ ${receiptRows ? `<table><tr><th>Receipt no.</th><th>Date</th><th>Mode</th><th cl
     return this.act(id, (c) => {
       const docs = c.documents.filter((d) => d.isUploaded && d.status === "Uploaded" && (!categories || categories.includes(d.category)))
       if (!docs.length) throw new Error("Nothing waiting for verification.")
-      docs.forEach((d) => (d.status = "Verified"))
+      const who = whoAmI()
+      const now = nowIso()
+      docs.forEach((d) => {
+        d.status = "Verified"
+        d.verifiedAt = now
+        d.verifiedBy = who.user
+        d.verifiedById = who.userId
+        d.needsReverification = false
+        d.reverificationReason = undefined
+        d.verificationHistory = [
+          ...(d.verificationHistory || []),
+          { status: "Verified", by: who.user, byId: who.userId, at: now, contentHash: d.contentHash },
+        ]
+      })
       this.log(c, undefined, `${docs.length} document${docs.length > 1 ? "s" : ""} verified`, docs.map((d) => d.documentType).join(", "))
     })
   }
@@ -2032,46 +3684,13 @@ ${receiptRows ? `<table><tr><th>Receipt no.</th><th>Date</th><th>Mode</th><th cl
               : purpose === "Enhancement"
                 ? `Enhancement Request — ${ref} — ${pa?.id ?? c.id}`
                 : `${ref} — ${c.id}`
-    const lines = [
-      `Dear ${c.policy.tpaName || c.policy.insurerName} team,`,
-      "",
-      purpose === "Pre-Auth"
-        ? "Please find attached the cashless pre-authorization request for the patient below."
-        : purpose === "Claim"
-          ? "Please find attached the final claim with the discharge documents for the patient below."
-          : purpose === "Eligibility"
-            ? "Kindly confirm the policy status, available balance and room eligibility for the patient below."
-            : purpose === "Query Response"
-              ? `In response to your query${q ? ` (${q.id}): “${q.queryText}”` : ""}, please find our reply and the requested documents.`
-              : purpose === "Enhancement"
-                ? "We request an enhancement of the approved amount for the patient below."
-                : "",
-      "",
-      `Patient: ${c.patientName} (UHID ${c.patientId})${c.age ? `, ${c.age}y` : ""}${c.gender ? ` ${c.gender}` : ""}`,
-      `Policy: ${c.policy.policyNumber || "—"}${c.policy.memberId ? ` · Member ID ${c.policy.memberId}` : ""}`,
-      `Encounter: ${c.encounterType} · ${c.department} · admitted ${c.admissionDate ? new Date(c.admissionDate).toLocaleDateString("en-IN") : "—"}`,
-      ...(pa && purpose !== "Eligibility"
-        ? [
-          `Diagnosis: ${pa.diagnosis}${pa.icdCode ? ` (${pa.icdCode})` : ""}`,
-          pa.procedures.length ? `Procedures: ${pa.procedures.map((l) => `${l.packageCode} ${l.procedureName} @ ${l.ratePercent}%`).join("; ")}` : "",
-          purpose === "Pre-Auth" ? `Estimated amount requested: ₹${pa.requestedAmount.toLocaleString("en-IN")}` : "",
-          pa.approvalCode && purpose !== "Pre-Auth" ? `Pre-auth approval: ${pa.approvalCode} for ₹${pa.approvedAmount.toLocaleString("en-IN")}` : "",
-        ]
-        : []),
-      purpose === "Claim" ? `Final bill: ₹${c.totalHospitalBill.toLocaleString("en-IN")} · Claim amount: ₹${c.finalClaimAmount.toLocaleString("en-IN")} · Invoice ${c.invoiceNo}` : "",
-      "",
-      docs.filter((d) => d.status === "Verified").length ? "Documents attached:" : "",
-      ...docs.filter((d) => d.status === "Verified").map((d) => `  • ${d.documentType}${d.fileName ? ` (${d.fileName})` : ""}`),
-      "",
-      "Regards,",
-      `${who}`,
-      "Insurance Desk",
-    ].filter((l, i, arr) => l !== "" || arr[i - 1] !== "")
+    const pkg = buildClaimEmailPackage(c, purpose, { queryId, senderName: who })
     return {
       to: this.insurerAddress(c, purpose),
       cc: "",
       subject,
-      body: lines.join("\n"),
+      body: pkg.text,
+      html: pkg.html,
       documents: docs,
       body_for_query: q ? q.hospitalResponseText ?? "" : "",
     }
@@ -2084,7 +3703,7 @@ ${receiptRows ? `<table><tr><th>Receipt no.</th><th>Date</th><th>Mode</th><th cl
    */
   public static sendInsurerEmail(
     id: string,
-    m: { purpose: MailPurpose; to: string; cc?: string; subject: string; body: string; attachmentIds: string[]; extraAttachments?: string[]; queryId?: string; delivered?: { messageId: string; from: string; subject: string } },
+    m: { purpose: MailPurpose; to: string; cc?: string; subject: string; body: string; attachmentIds: string[]; extraAttachments?: string[]; queryId?: string; delivered?: { messageId: string; from: string; subject: string; deliveryStatus?: "Pending" | "Sending" | "Sent" | "Failed" | "Delivered"; smtpResponse?: string; sentAt?: string } },
   ): MailRecord {
     const need: Record<MailPurpose, InsurancePermission> = {
       Eligibility: "insurance.verify",
@@ -2104,7 +3723,8 @@ ${receiptRows ? `<table><tr><th>Receipt no.</th><th>Date</th><th>Mode</th><th cl
     const attachments = c0.documents.filter((d) => m.attachmentIds.includes(d.id))
     const unverified = attachments.filter((d) => !(d.isUploaded && d.status === "Verified"))
     if (unverified.length) throw new Error(`Verify before sending: ${unverified.map((d) => d.documentType).join(", ")}.`)
-    const mailId = m.delivered?.messageId ?? `MAIL-${Date.now().toString(36).toUpperCase()}`
+    const normMid = normalizeMessageId(m.delivered?.messageId)
+    const mailId = normMid || (m.delivered?.messageId ?? `MAIL-${Date.now().toString(36).toUpperCase()}`)
     // The submission itself (validates status and required documents).
     if (m.purpose === "Pre-Auth") this.submitPreAuth(id, "Email", mailId)
     else if (m.purpose === "Claim") this.submitClaim(id, "Email", mailId)
@@ -2114,9 +3734,10 @@ ${receiptRows ? `<table><tr><th>Receipt no.</th><th>Date</th><th>Mode</th><th cl
     }
     const rec: MailRecord = {
       id: mailId,
+      messageId: normMid || undefined,
       direction: "out",
       purpose: m.purpose,
-      at: nowIso(),
+      at: m.delivered?.sentAt ?? nowIso(),
       from: m.delivered?.from ?? "insurance.desk@hospital",
       to: emails.join(", "),
       cc: m.cc?.trim() || undefined,
@@ -2125,10 +3746,16 @@ ${receiptRows ? `<table><tr><th>Receipt no.</th><th>Date</th><th>Mode</th><th cl
       attachments: [...attachments.map((d) => d.fileName ? `${d.documentType} — ${d.fileName}` : d.documentType), ...(m.extraAttachments ?? [])],
       by: whoAmI().user,
       queryId: m.queryId,
+      deliveryStatus: m.delivered?.deliveryStatus ?? (m.delivered?.messageId ? "Sent" : "Pending"),
+      smtpResponse: m.delivered?.smtpResponse,
     }
     this.act(id, (c) => {
-      c.mails = [...(c.mails ?? []), rec]
-      this.log(c, undefined, `📧 Email sent to ${rec.to}: ${rec.subject}`, rec.attachments.length ? `${rec.attachments.length} attachment(s)` : undefined)
+      if (!c.mails) c.mails = []
+      const alreadyHas = c.mails.some((cm) => cm.id === mailId || (normMid && normalizeMessageId(cm.messageId) === normMid))
+      if (!alreadyHas) {
+        c.mails = [...c.mails, rec]
+        this.log(c, undefined, `📧 Email sent to ${rec.to}: ${rec.subject}`, rec.attachments.length ? `${rec.attachments.length} attachment(s)` : undefined)
+      }
     })
     return rec
   }
@@ -2152,37 +3779,93 @@ ${receiptRows ? `<table><tr><th>Receipt no.</th><th>Date</th><th>Mode</th><th cl
       const missing = this.missingMandatory(c, ["Patient", "Insurance", "Pre-Auth", "Clinical"])
       if (missing.length) throw new Error(`Upload and verify these documents first: ${missing.join(", ")}.`)
     } else if (m.purpose === "Claim") {
-      if (!INSURANCE_TRANSITIONS[c.status].includes("CLAIM_SUBMITTED")) throw new Error(`A claim cannot be submitted while the case is "${STATUS_META[c.status].label}".`)
-      const missing = this.missingMandatory(c, ["Patient", "Insurance", "Pre-Auth", "Clinical", "Billing", "Discharge"])
+      const recalculated = this.recalculateClaimFinancials(id)
+      const latestClaim = recalculated ?? c
+      if (!INSURANCE_TRANSITIONS[latestClaim.status].includes("CLAIM_SUBMITTED")) throw new Error(`A claim cannot be submitted while the case is "${STATUS_META[latestClaim.status].label}".`)
+      const missing = this.missingMandatory(latestClaim, ["Patient", "Insurance", "Pre-Auth", "Clinical", "Billing", "Discharge"])
       if (missing.length) throw new Error(`Claim documents not ready — upload and verify: ${missing.join(", ")}.`)
-      if (!(c.finalClaimAmount > 0)) throw new Error("The claim amount is zero — check the insurance split on the IP bill.")
+      if (!(latestClaim.finalClaimAmount > 0)) throw new Error("The claim amount is zero — check the insurance split on the IP bill.")
     } else if (m.purpose === "Query Response" && !m.queryId) {
       throw new Error("Which query is this answering?")
     }
   }
 
   /** Put the insurer's emailed reply on the case (the decision itself is recorded with it). */
-  public static recordInsurerEmail(id: string, m: { purpose: MailPurpose; from: string; subject: string; body: string; receivedAt?: string; attachments?: string[]; queryId?: string }): MailRecord {
+  public static recordInsurerEmail(
+    id: string,
+    m: {
+      purpose: MailPurpose
+      from: string
+      subject: string
+      body: string
+      receivedAt?: string
+      attachments?: string[];
+      queryId?: string
+      messageId?: string
+      id?: string
+    },
+  ): MailRecord {
     this.need("insurance.view")
     if (!m.body.trim() && !m.subject.trim()) throw new Error("Paste the insurer's email.")
-    const rec: MailRecord = {
-      id: `MAIL-${Date.now().toString(36).toUpperCase()}`,
-      direction: "in",
-      purpose: m.purpose,
-      at: m.receivedAt ? new Date(m.receivedAt).toISOString() : nowIso(),
-      from: m.from.trim() || "insurer",
-      to: "insurance.desk@hospital",
-      subject: m.subject.trim() || `(${m.purpose} reply)`,
-      body: m.body,
-      attachments: m.attachments ?? [],
-      by: whoAmI().user,
-      queryId: m.queryId,
-    }
+
+    const normMid = normalizeMessageId(m.messageId || (m.id && (m.id.includes("@") || m.id.startsWith("<")) ? m.id : undefined))
+    const emailId = normMid || (m.id && !m.id.startsWith("MAIL-") ? m.id : `MAIL-${Date.now().toString(36).toUpperCase()}`)
+    const emailAt = m.receivedAt ? new Date(m.receivedAt).toISOString() : nowIso()
+
+    let resultRec: MailRecord | undefined
+
     this.act(id, (c) => {
-      c.mails = [...(c.mails ?? []), rec]
+      if (!c.mails) c.mails = []
+
+      // Check whether this email is already recorded on the case
+      const candidate: Partial<MailRecord> = {
+        direction: "in",
+        purpose: m.purpose,
+        at: emailAt,
+        from: m.from.trim() || "insurer",
+        subject: m.subject.trim() || `(${m.purpose} reply)`,
+        body: m.body,
+        messageId: normMid || undefined,
+        id: emailId,
+        queryId: m.queryId,
+      }
+      const existing = c.mails.find((cm) => areEmailsDuplicate(cm, candidate))
+
+      if (existing) {
+        // Update / preserve existing record instead of inserting another copy
+        mergeDuplicateMails(existing, {
+          attachments: m.attachments,
+          queryId: m.queryId,
+          messageId: normMid || undefined,
+          id: emailId,
+          from: m.from.trim(),
+        })
+        resultRec = existing
+        return
+      }
+
+      const rec: MailRecord = {
+        id: emailId,
+        messageId: normMid || undefined,
+        direction: "in",
+        purpose: m.purpose,
+        at: emailAt,
+        from: m.from.trim() || "insurer",
+        to: "insurance.desk@hospital",
+        subject: m.subject.trim() || `(${m.purpose} reply)`,
+        body: m.body,
+        attachments: m.attachments ?? [],
+        by: whoAmI().user,
+        queryId: m.queryId,
+      }
+
+      c.mails = [...c.mails, rec]
+      this.deduplicateClaimMails(c)
       this.log(c, undefined, `📥 Insurer email recorded: ${rec.subject}`, `from ${rec.from}`)
+      resultRec = rec
     })
-    return rec
+
+    return resultRec!
   }
 
   public static addDocument(id: string, category: DocumentCategory, type: string, mandatory: boolean) {

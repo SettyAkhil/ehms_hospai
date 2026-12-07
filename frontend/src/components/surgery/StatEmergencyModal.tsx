@@ -4,6 +4,7 @@ import DictationTextarea from "../voice/DictationTextarea"
 import { toast } from "react-hot-toast";
 import { Btn } from "../shared";
 import { SurgeryDatabase, SurgicalCase } from "../../services/surgeryDb";
+import { getDoctorMaster } from "../../services/doctorMaster";
 
 interface StatEmergencyModalProps {
   isOpen: boolean;
@@ -45,8 +46,8 @@ export const StatEmergencyModal: React.FC<StatEmergencyModalProps> = ({
         gender: gender as any,
         surgeon: primarySurgeon,
         anesthesiologist: anesthesiologist,
-        scrubNurse: "RN Murphy (STAT Scrub)",
-        circulatingNurse: "RN Davis (Emergency Lead)",
+        scrubNurse: "Scrub Nurse (STAT)",
+        circulatingNurse: "Circulating Nurse (Emergency)",
         cptCode: "49000",
         icd10Code: "S36.9XXA",
         procedureName: procedureName.trim() || "Emergency Exploratory Laparotomy",

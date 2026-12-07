@@ -71,6 +71,8 @@ export function useLiveClinic(tickMs = 1000): LiveClinic {
     window.addEventListener("hospai_pharmacy_updated", onCustomUpdate)
     window.addEventListener("hospai_bed_request_updated", onCustomUpdate)
     window.addEventListener("hospai_lab_orders_updated", onCustomUpdate)
+    window.addEventListener("doctor_master_updated", onCustomUpdate)
+    window.addEventListener("rbac_users_updated", onCustomUpdate)
 
     // Cross-machine backend polling for OP Queue and Claims
     db.syncOPVisitsWithBackend()
@@ -86,6 +88,8 @@ export function useLiveClinic(tickMs = 1000): LiveClinic {
       window.removeEventListener("hospai_pharmacy_updated", onCustomUpdate)
       window.removeEventListener("hospai_bed_request_updated", onCustomUpdate)
       window.removeEventListener("hospai_lab_orders_updated", onCustomUpdate)
+      window.removeEventListener("doctor_master_updated", onCustomUpdate)
+      window.removeEventListener("rbac_users_updated", onCustomUpdate)
       window.clearInterval(backendPollTimer)
     }
   }, [])

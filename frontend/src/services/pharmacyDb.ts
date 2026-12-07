@@ -796,93 +796,15 @@ export function safeStorageGetItem(key: string): string | null {
 export function purgeSampleData(): boolean {
   if (typeof window === "undefined") return false
   try {
-    const SAMPLE_MED_IDS = new Set([
-      "MED-001",
-      "MED-002",
-      "MED-003",
-      "MED-004",
-      "MED-005",
-      "MED-006",
-      "MED-007",
-      "MED-008",
-      "MED-009",
-      "MED-010",
-    ])
-    const SAMPLE_MED_NAMES = new Set([
-      "dolo 500mg",
-      "mox 500mg",
-      "azee 500mg",
-      "pan 40mg",
-      "cetizine 10mg",
-      "glycomet 500mg",
-      "atorva 20mg",
-      "limcee 500mg",
-      "ascoril dx syrup",
-      "zenflox drops",
-      "paracetamol 500mg (demo)",
-      "amoxicillin 250mg (demo)",
-    ])
-    const SAMPLE_BATCH_IDS = new Set([
-      "BAT-001",
-      "BAT-002",
-      "BAT-003",
-      "BAT-004",
-      "BAT-005",
-      "BAT-006",
-      "BAT-007",
-      "BAT-008",
-      "BAT-009",
-      "BAT-010",
-    ])
-    const SAMPLE_PO_IDS = new Set([
-      "PO-2026-001",
-      "PO-2026-002",
-      "PO-2026-003",
-      "PO-2026-004",
-      "PO-2026-005",
-      "PO-2026-006",
-      "PO-2026-007",
-      "PO-2026-008",
-    ])
-    const SAMPLE_GRN_IDS = new Set([
-      "GRN-2026-001",
-      "GRN-2026-002",
-      "GRN-2026-003",
-      "GRN-2026-004",
-    ])
-    const SAMPLE_RET_IDS = new Set([
-      "RET-2026-001",
-      "RET-2026-002",
-      "RET-2026-003",
-      "RET-2026-004",
-      "RET-2026-005",
-      "RET-2026-006",
-    ])
-    const SAMPLE_SUP_IDS = new Set([
-      "SUP-001",
-      "SUP-002",
-      "SUP-003",
-      "SUP-004",
-      "SUP-005",
-    ])
-    const SAMPLE_SUP_NAMES = new Set([
-      "apollo pharma distributors",
-      "sun medisource ltd",
-      "cipla health supplies",
-      "zydus life sciences",
-      "torrent medical solutions",
-    ])
-    const SAMPLE_CAT_IDS = new Set([
-      "CAT-001",
-      "CAT-002",
-      "CAT-003",
-      "CAT-004",
-      "CAT-005",
-      "CAT-006",
-      "CAT-007",
-      "CAT-008",
-      "CAT-009",
-    ])
+    const SAMPLE_MED_IDS = new Set<string>()
+    const SAMPLE_MED_NAMES = new Set<string>()
+    const SAMPLE_BATCH_IDS = new Set<string>()
+    const SAMPLE_PO_IDS = new Set<string>()
+    const SAMPLE_GRN_IDS = new Set<string>()
+    const SAMPLE_RET_IDS = new Set<string>()
+    const SAMPLE_SUP_IDS = new Set<string>()
+    const SAMPLE_SUP_NAMES = new Set<string>()
+    const SAMPLE_CAT_IDS = new Set<string>()
 
     let changed = false
 
@@ -935,41 +857,7 @@ export function purgeSampleData(): boolean {
           const pos = JSON.parse(storedPOs)
           const filtered = pos.filter((p: any) => {
             const id = (p.id || "").toLowerCase()
-            const supId = (p.supplierId || "").toLowerCase()
-            if (SAMPLE_PO_IDS.has(p.id)) return false
-            if (
-              id.startsWith("po-2026-") ||
-              id.startsWith("po-demo") ||
-              id.startsWith("po-test")
-            )
-              return false
-            if (
-              supId.startsWith("sup-00") ||
-              supId.startsWith("sup-01") ||
-              SAMPLE_SUP_IDS.has(p.supplierId)
-            )
-              return false
-            if (p.totalOrderValue === 99900) return false
-            if (Array.isArray(p.items)) {
-              const hasSampleItem = p.items.some((item: any) => {
-                const medId = (item.medicineId || "").toLowerCase()
-                return (
-                  medId.startsWith("med-00") ||
-                  medId.startsWith("med-01") ||
-                  medId.startsWith("med-cof") ||
-                  medId.startsWith("med-vtc") ||
-                  medId.startsWith("med-met") ||
-                  medId.startsWith("med-atv") ||
-                  medId.startsWith("med-azm") ||
-                  medId.startsWith("med-pan") ||
-                  medId.startsWith("med-pcm") ||
-                  medId.startsWith("med-amx") ||
-                  medId.startsWith("med-ctz")
-                )
-              })
-              if (hasSampleItem) return false
-            }
-            return true
+            return !id.startsWith("po-demo") && !id.startsWith("po-test") && !id.includes("mock")
           })
           if (filtered.length !== pos.length) {
             safeStorageSetItem(key, JSON.stringify(filtered))
@@ -987,28 +875,7 @@ export function purgeSampleData(): boolean {
         const filtered = grns.filter((g: any) => {
           const id = (g.id || "").toLowerCase()
           const poId = (g.purchaseOrderId || "").toLowerCase()
-          const supId = (g.supplierId || "").toLowerCase()
-          if (SAMPLE_GRN_IDS.has(g.id)) return false
-          if (
-            id.startsWith("grn-2026-") ||
-            id.startsWith("grn-demo") ||
-            id.startsWith("grn-test")
-          )
-            return false
-          if (
-            poId.startsWith("po-2026-") ||
-            poId.startsWith("po-demo") ||
-            poId.startsWith("po-test") ||
-            SAMPLE_PO_IDS.has(g.purchaseOrderId)
-          )
-            return false
-          if (
-            supId.startsWith("sup-00") ||
-            supId.startsWith("sup-01") ||
-            SAMPLE_SUP_IDS.has(g.supplierId)
-          )
-            return false
-          return true
+          return !id.startsWith("grn-demo") && !id.startsWith("grn-test") && !poId.startsWith("po-demo") && !poId.startsWith("po-test")
         })
         if (filtered.length !== grns.length) {
           safeStorageSetItem(GRNS_KEY, JSON.stringify(filtered))
@@ -1025,56 +892,7 @@ export function purgeSampleData(): boolean {
         const filtered = returns.filter((r: any) => {
           const id = (r.id || "").toLowerCase()
           const retNo = (r.returnNumber || "").toLowerCase()
-          const billNo = (r.originalBillNumber || "").toLowerCase()
-          const patient = (r.patientName || "").toLowerCase()
-          if (SAMPLE_RET_IDS.has(r.id) || SAMPLE_RET_IDS.has(r.returnNumber))
-            return false
-          if (
-            id.startsWith("ret-2026-") ||
-            retNo.startsWith("ret-2026-") ||
-            id.startsWith("ret-demo") ||
-            retNo.startsWith("ret-demo")
-          )
-            return false
-          if (id === "ret-2026-62111" || retNo === "ret-2026-62111")
-            return false
-          if (
-            billNo === "bill-2026-001245" ||
-            billNo === "inv-2026-8845" ||
-            billNo === "inv-2026-8844" ||
-            billNo.startsWith("pb-2026-00")
-          )
-            return false
-          if (
-            patient === "rahul verma" ||
-            patient === "priya sharma" ||
-            patient === "amit kumar"
-          )
-            return false
-          if (SAMPLE_MED_IDS.has(r.medicineId)) return false
-          if (Array.isArray(r.items)) {
-            const hasSample = r.items.some((item: any) => {
-              const medId = (item.medicineId || "").toLowerCase()
-              const medName = (item.medicineName || "").toLowerCase()
-              return (
-                medId.startsWith("med-azm") ||
-                medId.startsWith("med-pan") ||
-                medId.startsWith("med-vtc") ||
-                medId.startsWith("med-pcm") ||
-                medId.startsWith("med-amx") ||
-                medId.startsWith("med-ctz") ||
-                medId.startsWith("med-00") ||
-                medId.startsWith("med-01") ||
-                medName.includes("azithromycin") ||
-                medName.includes("pantoprazole") ||
-                medName.includes("vitamin c") ||
-                medName.includes("amoxicillin") ||
-                medName.includes("paracetamol")
-              )
-            })
-            if (hasSample) return false
-          }
-          return true
+          return !id.startsWith("ret-demo") && !retNo.startsWith("ret-demo")
         })
         if (filtered.length !== returns.length) {
           safeStorageSetItem(RETURNS_KEY, JSON.stringify(filtered))
@@ -1089,14 +907,9 @@ export function purgeSampleData(): boolean {
       try {
         const sups = JSON.parse(storedSups)
         const filtered = sups.filter((s: any) => {
-          if (SAMPLE_SUP_IDS.has(s.id)) return false
+          const id = (s.id || "").toLowerCase()
           const nameNorm = (s.supplierName || s.name || "").toLowerCase().trim()
-          if (
-            SAMPLE_SUP_NAMES.has(nameNorm) &&
-            (s.id.startsWith("SUP-00") || s.id.startsWith("SUP-01"))
-          )
-            return false
-          return true
+          return !id.startsWith("sup-demo") && !nameNorm.includes("(demo)")
         })
         if (filtered.length !== sups.length) {
           safeStorageSetItem(SUPPLIERS_KEY, JSON.stringify(filtered))
@@ -1111,10 +924,8 @@ export function purgeSampleData(): boolean {
       try {
         const cats = JSON.parse(storedCats)
         const filtered = cats.filter((c: any) => {
-          if (SAMPLE_CAT_IDS.has(c.id)) return false
-          if (typeof c.id === "string" && c.id.startsWith("CAT-00"))
-            return false
-          return true
+          const id = (c.id || "").toLowerCase()
+          return !id.startsWith("cat-demo")
         })
         if (filtered.length !== cats.length) {
           safeStorageSetItem(CATEGORIES_KEY, JSON.stringify(filtered))
@@ -1131,60 +942,7 @@ export function purgeSampleData(): boolean {
         const filtered = bills.filter((b: any) => {
           const id = (b.id || "").toLowerCase()
           const billNo = (b.billNumber || "").toLowerCase()
-          const patient = (b.patientName || "").toLowerCase()
-          if (typeof b.id === "string" && b.id.startsWith("BILL-DEMO-"))
-            return false
-          if (
-            typeof b.billNumber === "string" &&
-            b.billNumber.startsWith("BILL-DEMO-")
-          )
-            return false
-          if (
-            id.startsWith("pb-2026-00") ||
-            billNo === "bill-2026-001245" ||
-            billNo === "inv-2026-8845" ||
-            billNo === "inv-2026-8844"
-          )
-            return false
-          if (
-            patient === "rahul verma" ||
-            patient === "priya sharma" ||
-            patient === "amit kumar"
-          )
-            return false
-          if (
-            b.createdBy === "Pharmacist" &&
-            (b.totalAmount === 115 ||
-              b.totalAmount === 440 ||
-              b.totalAmount === 555)
-          )
-            return false
-          if (Array.isArray(b.items)) {
-            const hasSampleItem = b.items.some((item: any) => {
-              const medId = (item.medicineId || "").toLowerCase()
-              const medName = (item.medicineName || "").toLowerCase()
-              return (
-                medId === "med-azm-500" ||
-                medId === "med-pan-40" ||
-                medId === "med-vtc-500" ||
-                medId === "med-pcm-500" ||
-                medId === "med-amx-500" ||
-                medId === "med-ctz-10" ||
-                medName.includes("azithromycin 500mg") ||
-                medName.includes("pantoprazole 40mg") ||
-                medName.includes("vitamin c 500mg") ||
-                medName.includes("amoxicillin 500mg")
-              )
-            })
-            if (
-              hasSampleItem &&
-              (b.createdBy === "Pharmacist" ||
-                patient === "" ||
-                patient === "walk-in patient")
-            )
-              return false
-          }
-          return true
+          return !id.startsWith("bill-demo") && !id.startsWith("bill-mock") && !billNo.startsWith("bill-demo")
         })
         if (filtered.length !== bills.length) {
           safeStorageSetItem(BILLS_KEY, JSON.stringify(filtered))
@@ -1198,11 +956,11 @@ export function purgeSampleData(): boolean {
     if (storedTxs) {
       try {
         const txs = JSON.parse(storedTxs)
-        const filtered = txs.filter(
-          (t: any) =>
-            !SAMPLE_MED_IDS.has(t.medicineId) &&
-            !SAMPLE_BATCH_IDS.has(t.batchId),
-        )
+        const filtered = txs.filter((t: any) => {
+          const id = (t.id || "").toLowerCase()
+          const medId = (t.medicineId || "").toLowerCase()
+          return !id.startsWith("tx-demo") && !medId.startsWith("med-demo")
+        })
         if (filtered.length !== txs.length) {
           safeStorageSetItem(STOCK_TXS_KEY, JSON.stringify(filtered))
           changed = true
@@ -1222,8 +980,7 @@ export function purgeSampleData(): boolean {
           const srs = JSON.parse(storedSRs)
           const filtered = srs.filter(
             (sr: any) =>
-              !SAMPLE_SUP_IDS.has(sr.supplierId) &&
-              !(typeof sr.id === "string" && sr.id.startsWith("SR-2026-00")),
+              !(typeof sr.id === "string" && sr.id.toLowerCase().startsWith("sr-demo")),
           )
           if (filtered.length !== srs.length) {
             safeStorageSetItem(key, JSON.stringify(filtered))

@@ -530,7 +530,7 @@ export default function DischargedDirectoryView({
                       {/* Attending Doctor */}
                       <td className="py-4 px-4">
                         <div className="font-bold text-[#1E293B]">
-                          {rec.attendingDoctor || "Dr. M. Anderson"}
+                          {rec.attendingDoctor || "Attending Physician"}
                         </div>
                         <div className="text-[11px] text-[#64748B]">
                           {rec.ward.includes("ICU")
@@ -691,7 +691,7 @@ export default function DischargedDirectoryView({
                       Attending Consultant
                     </span>
                     <strong className="text-sm text-[#0F172A]">
-                      {selectedRecord.attendingDoctor || "Dr. M. Anderson"}
+                      {selectedRecord.attendingDoctor || "Attending Physician"}
                     </strong>
                   </div>
                   <span className="text-xs font-semibold text-[#1B4FD8] bg-[#EFF6FF] px-2.5 py-1 rounded">

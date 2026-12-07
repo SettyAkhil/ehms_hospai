@@ -1,5 +1,5 @@
 import React, { useState } from "react"
-import { printPage } from "../../utils/insurancePrint"
+import { printPatientCard } from "../../utils/insurancePrint"
 import {
   X,
   FileText,
@@ -139,7 +139,7 @@ export default function PatientProfileModal({
 
           <div className="flex items-center gap-2">
             <button
-              onClick={() => printPage(`Patient ${patient.patientName}`)}
+              onClick={() => printPatientCard(patient)}
               className="px-3 py-1.5 text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg border border-slate-300 transition-colors flex items-center gap-1.5 cursor-pointer"
             >
               <Printer size={13} /> Print Card

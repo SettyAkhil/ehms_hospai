@@ -11,6 +11,7 @@ import {
   CreditCard,
   Trash2,
   Eye,
+  X,
   Calendar,
   Search,
   RefreshCw,
@@ -32,7 +33,20 @@ import {
 } from "lucide-react"
 import { useNotify } from "./ui"
 import PhoneInput from "../ui/PhoneInput"
-import { InsuranceEngineService } from "../../services/insuranceDb"
+import { InsuranceEngineService, STATUS_META } from "../../services/insuranceDb"
+import { InsuranceSync } from "../../services/insuranceSync"
+import { BillingDatabase } from "../../services/billingDb"
+
+const INTAKE_DRAFT_KEY = "hospai_insurance_intake_draft_v1"
+
+function readIntakeDraft(): Record<string, any> {
+  try {
+    const raw = localStorage.getItem(INTAKE_DRAFT_KEY)
+    return raw ? JSON.parse(raw) : {}
+  } catch {
+    return {}
+  }
+}
 import type { InsuranceCompanyConfig } from "../../types/insurance"
 import PatientProfileModal from "./PatientProfileModal"
 import { BedDatabase } from "../../services/bedDb"
@@ -50,66 +64,156 @@ export default function InsuranceIntakeView({
   onComplete: (caseId: string) => void
 }) {
   const { notify, toastNode } = useNotify()
-  const [step, setStep] = useState(1) // Step 1: Patient Identity & EMR, Step 2: Policy & Card Upload, Step 3: Verify & Handover
+  const initialDraft = useMemo(() => readIntakeDraft(), [])
+  const [step, setStep] = useState<number>(() => (typeof initialDraft.step === "number" ? initialDraft.step : 1)) // Step 1: Patient Identity & EMR, Step 2: Policy & Card Upload, Step 3: Verify & Handover
   const [patientModalOpen, setPatientModalOpen] = useState(false)
 
   // Search tab state
   const [searchTab, setSearchTab] = useState<"uhid" | "name" | "mobile" | "ip">("uhid")
   const [searchQuery, setSearchQuery] = useState("")
 
-  // ── PATIENT DEMOGRAPHICS (Clean Initial State) ──
-  const [uhid, setUhid] = useState("")
-  const [patientName, setPatientName] = useState("")
-  const [age, setAge] = useState("")
-  const [gender, setGender] = useState("Male")
-  const [dob, setDob] = useState("")
-  const [contact, setContact] = useState("")
-  const [email, setEmail] = useState("")
-  const [address, setAddress] = useState("")
-  const [admissionType, setAdmissionType] = useState<string>("Planned Surgical / Medical")
-  const [ipNo, setIpNo] = useState("")
-  const [department, setDepartment] = useState("")
-  const [admittedOn, setAdmittedOn] = useState("")
+  // ── PATIENT DEMOGRAPHICS (Auto-restored from draft if any) ──
+  const [uhid, setUhid] = useState<string>(() => initialDraft.uhid || "")
+  const [patientName, setPatientName] = useState<string>(() => initialDraft.patientName || "")
+  const [age, setAge] = useState<string>(() => initialDraft.age || "")
+  const [gender, setGender] = useState<string>(() => initialDraft.gender || "Male")
+  const [dob, setDob] = useState<string>(() => initialDraft.dob || "")
+  const [contact, setContact] = useState<string>(() => initialDraft.contact || "")
+  const [email, setEmail] = useState<string>(() => initialDraft.email || "")
+  const [address, setAddress] = useState<string>(() => initialDraft.address || "")
+  const [admissionType, setAdmissionType] = useState<string>(() => initialDraft.admissionType || "Planned Surgical / Medical")
+  const [ipNo, setIpNo] = useState<string>(() => initialDraft.ipNo || "")
+  const [department, setDepartment] = useState<string>(() => initialDraft.department || "")
+  const [admittedOn, setAdmittedOn] = useState<string>(() => initialDraft.admittedOn || "")
 
-  // ── LOAD & LIVE-SYNC 30+ INSURERS FROM MASTER DATA ──
+  // ── LOAD & LIVE-SYNC 30+ INSURERS & INSURANCE-REFERRED PATIENTS ──
   const [masterInsurers, setMasterInsurers] = useState<InsuranceCompanyConfig[]>(() => InsuranceEngineService.getInsurers())
+  const [referralRefreshTick, setReferralRefreshTick] = useState(0)
   useEffect(() => {
-    const unsub = InsuranceEngineService.subscribe(() => {
+    void InsuranceEngineService.hydrate()
+    const unsubIns = InsuranceEngineService.subscribe(() => {
       setMasterInsurers(InsuranceEngineService.getInsurers())
+      setReferralRefreshTick((t) => t + 1)
     })
-    return unsub
+    const onBillingUpdate = () => setReferralRefreshTick((t) => t + 1)
+    window.addEventListener("hospital_billing_updated", onBillingUpdate)
+    return () => {
+      unsubIns()
+      window.removeEventListener("hospital_billing_updated", onBillingUpdate)
+    }
   }, [])
 
   // ── INSURANCE & POLICY DETAILS ──
-  const [insurerName, setInsurerName] = useState("")
-  const [tpaName, setTpaName] = useState("")
-  const [policyNo, setPolicyNo] = useState("")
-  const [memberId, setMemberId] = useState("")
-  const [policyType, setPolicyType] = useState<"Corporate / Group" | "Individual" | "Floater">("Individual")
-  const [relation, setRelation] = useState("Self")
-  const [startDate, setStartDate] = useState("")
-  const [endDate, setEndDate] = useState("")
-  const [sumInsured, setSumInsured] = useState("")
-  const [copayPercent, setCopayPercent] = useState("0")
-  const [roomRentLimit, setRoomRentLimit] = useState("")
-  const [icuRentLimit, setIcuRentLimit] = useState("")
-  const [corporate, setCorporate] = useState("")
+  const [insurerName, setInsurerName] = useState<string>(() => initialDraft.insurerName || "")
+  const [tpaName, setTpaName] = useState<string>(() => initialDraft.tpaName || "")
+  const [policyNo, setPolicyNo] = useState<string>(() => initialDraft.policyNo || "")
+  const [memberId, setMemberId] = useState<string>(() => initialDraft.memberId || "")
+  const [policyType, setPolicyType] = useState<"Corporate / Group" | "Individual" | "Floater">(() => initialDraft.policyType || "Individual")
+  const [relation, setRelation] = useState<string>(() => initialDraft.relation || "Self")
+  const [startDate, setStartDate] = useState<string>(() => initialDraft.startDate || "")
+  const [endDate, setEndDate] = useState<string>(() => initialDraft.endDate || "")
+  const [sumInsured, setSumInsured] = useState<string>(() => initialDraft.sumInsured || "")
+  const [copayPercent, setCopayPercent] = useState<string>(() => initialDraft.copayPercent || "0")
+  const [roomRentLimit, setRoomRentLimit] = useState<string>(() => initialDraft.roomRentLimit || "")
+  const [icuRentLimit, setIcuRentLimit] = useState<string>(() => initialDraft.icuRentLimit || "")
+  const [corporate, setCorporate] = useState<string>(() => initialDraft.corporate || "")
 
-  const [cardFileName, setCardFileName] = useState<string | null>(null)
-  const [cardFileSize, setCardFileSize] = useState<string | null>(null)
-  const [idProofFileName, setIdProofFileName] = useState<string | null>(null)
-  const [idProofFileSize, setIdProofFileSize] = useState<string | null>(null)
+  const [cardFileName, setCardFileName] = useState<string | null>(() => initialDraft.cardFileName ?? null)
+  const [cardFileSize, setCardFileSize] = useState<string | null>(() => initialDraft.cardFileSize ?? null)
+  const [cardFileUrl, setCardFileUrl] = useState<string | null>(null)
+  const [cardFileType, setCardFileType] = useState<string>("")
+  const [idProofFileName, setIdProofFileName] = useState<string | null>(() => initialDraft.idProofFileName ?? null)
+  const [idProofFileSize, setIdProofFileSize] = useState<string | null>(() => initialDraft.idProofFileSize ?? null)
+
+  // Auto-save Intake draft so refresh/logout/restart never clears form fields
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        INTAKE_DRAFT_KEY,
+        JSON.stringify({
+          step,
+          uhid,
+          patientName,
+          age,
+          gender,
+          dob,
+          contact,
+          email,
+          address,
+          admissionType,
+          ipNo,
+          department,
+          admittedOn,
+          insurerName,
+          tpaName,
+          policyNo,
+          memberId,
+          policyType,
+          relation,
+          startDate,
+          endDate,
+          sumInsured,
+          copayPercent,
+          roomRentLimit,
+          icuRentLimit,
+          corporate,
+          cardFileName,
+          cardFileSize,
+          idProofFileName,
+          idProofFileSize,
+        }),
+      )
+    } catch {}
+  }, [
+    step,
+    uhid,
+    patientName,
+    age,
+    gender,
+    dob,
+    contact,
+    email,
+    address,
+    admissionType,
+    ipNo,
+    department,
+    admittedOn,
+    insurerName,
+    tpaName,
+    policyNo,
+    memberId,
+    policyType,
+    relation,
+    startDate,
+    endDate,
+    sumInsured,
+    copayPercent,
+    roomRentLimit,
+    icuRentLimit,
+    corporate,
+    cardFileName,
+    cardFileSize,
+    idProofFileName,
+    idProofFileSize,
+  ])
+  const [idProofFileUrl, setIdProofFileUrl] = useState<string | null>(null)
+  const [idProofFileType, setIdProofFileType] = useState<string>("")
+  const [previewDoc, setPreviewDoc] = useState<{ title: string; url: string; type: string } | null>(null)
   const [isScanningOcr, setIsScanningOcr] = useState(false)
   const [ocrConfidence, setOcrConfidence] = useState<number | null>(null)
-  
+
   // Brochure upload
   const [brochureFileName, setBrochureFileName] = useState<string | null>(null)
   const [isSummarizingBrochure, setIsSummarizingBrochure] = useState(false)
   const [brochureSummary, setBrochureSummary] = useState(false)
 
-  // ── DYNAMIC HOSPITAL PATIENT LOOKUP ──
+  // ── INSURANCE-REFERRED HOSPITAL PATIENT LOOKUP ──
+  // Only patients with an actual persisted Insurance referral or Billing->Insurance
+  // handover record are eligible here (OP, ER, and IP pathways). EMR/Bed/ER records
+  // are joined read-only to enrich demographics and admission details without exposing
+  // unreferred patients or creating duplicate entries.
   const hospitalPatients = useMemo(() => {
-    const list: Array<{
+    type ReferredPatient = {
       uhid: string
       name: string
       age: string
@@ -121,76 +225,194 @@ export default function InsuranceIntakeView({
       ip: string
       dept: string
       admission: string
+      admittedOn: string
+      encounterType: string
+      referralStatus: string
       insurer?: string
       tpa?: string
       policy?: string
       member?: string
       corporate?: string
       sum?: string
-    }> = []
+    }
+
+    const byKey = new Map<string, ReferredPatient>()
 
     try {
-      // 1. Inpatient Wards & Beds
+      const norm = (s?: string | null) => (s || "").trim().toLowerCase()
+
+      // Read-only EMR & admission lookup tables for enriching referred patients
       const beds = BedDatabase.load().filter((b) => b.status === "Occupied")
+      const bedByUhid = new Map<string, typeof beds[0]>()
+      const bedByName = new Map<string, typeof beds[0]>()
       beds.forEach((b) => {
-        if (b.patient_name || b.patient_id) {
-          list.push({
-            uhid: b.patient_id || `UH-IP-${b.id}`,
-            name: `${b.patient_name || ""} ${b.patient_last_name || ""}`.trim(),
-            age: b.patient_age ? String(b.patient_age) : "",
-            gender: b.patient_gender || "",
-            dob: "",
-            phone: b.patient_phone || "",
-            email: "",
-            address: `${b.ward} - Room ${b.room_no} / Bed ${b.bed_no}`,
-            ip: `IP-${b.admission_id || b.id}`,
-            dept: b.ward || "Inpatient Wards",
-            admission: b.bed_type === "ICU" ? "Emergency / ICU Admission" : "Inpatient Admission",
-          })
-        }
+        if (b.patient_id) bedByUhid.set(norm(b.patient_id), b)
+        const bName = norm(`${b.patient_name || ""} ${b.patient_last_name || ""}`)
+        if (bName) bedByName.set(bName, b)
       })
 
-      // 2. Emergency Room Visits
       const erVisits = ErDatabase.getVisits("all")
+      const erByUhid = new Map<string, typeof erVisits[0]>()
+      const erByName = new Map<string, typeof erVisits[0]>()
       erVisits.forEach((v) => {
-        if (v.patient_name || v.patient_id) {
-          list.push({
-            uhid: v.patient_id || `UH-ER-${v.id}`,
-            name: `${v.patient_name || ""} ${v.patient_last_name || ""}`.trim(),
-            age: v.patient_age ? String(v.patient_age) : "",
-            gender: v.patient_gender || "",
-            dob: "",
-            phone: v.patient_phone || "",
-            email: "",
-            address: "",
-            ip: v.visit_no || `ER-${v.id}`,
-            dept: "Emergency",
-            admission: "Emergency Admission",
-          })
-        }
+        if (v.patient_id) erByUhid.set(norm(v.patient_id), v)
+        const vName = norm(`${v.patient_name || ""} ${v.patient_last_name || ""}`)
+        if (vName) erByName.set(vName, v)
       })
 
-      // 3. Outpatient Department
       const opPatients = db.getPatients()
+      const opByUhid = new Map<string, typeof opPatients[0]>()
+      const opByName = new Map<string, typeof opPatients[0]>()
       opPatients.forEach((p) => {
-        list.push({
-          uhid: p.umr || (p as any).id,
-          name: p.name,
-          age: p.age ? String(p.age) : "",
-          gender: p.gender || "",
-          dob: p.dob || "",
-          phone: p.phone || "",
+        if (p.umr) opByUhid.set(norm(p.umr), p)
+        if ((p as any).id) opByUhid.set(norm((p as any).id), p)
+        if (p.name) opByName.set(norm(p.name), p)
+      })
+
+      const upsertReferred = (src: {
+        uhid: string
+        name: string
+        age?: number | string
+        gender?: string
+        phone?: string
+        ip?: string
+        dept?: string
+        admissionDate?: string
+        carePathway?: string
+        encounterType?: string
+        referralStatus: string
+        insurer?: string
+        tpa?: string
+        policy?: string
+        member?: string
+        sum?: number | string
+      }) => {
+        const cleanUhid = (src.uhid || "").trim()
+        const cleanName = (src.name || "").trim()
+        const dedupKey = norm(cleanUhid) || norm(cleanName)
+        if (!dedupKey || byKey.has(dedupKey)) return
+
+        const uKey = norm(cleanUhid)
+        const nKey = norm(cleanName)
+        const bed = (uKey && bedByUhid.get(uKey)) || (nKey && bedByName.get(nKey)) || undefined
+        const er = (uKey && erByUhid.get(uKey)) || (nKey && erByName.get(nKey)) || undefined
+        const op = (uKey && opByUhid.get(uKey)) || (nKey && opByName.get(nKey)) || undefined
+
+        const resolvedUhid = cleanUhid || op?.umr || bed?.patient_id || er?.patient_id || ""
+        const resolvedName =
+          cleanName ||
+          op?.name ||
+          (bed ? `${bed.patient_name || ""} ${bed.patient_last_name || ""}`.trim() : "") ||
+          (er ? `${er.patient_name || ""} ${er.patient_last_name || ""}`.trim() : "")
+        if (!resolvedUhid || !resolvedName) return
+
+        const resolvedAge = src.age || op?.age || bed?.patient_age || er?.patient_age || ""
+        const resolvedGender = src.gender || op?.gender || bed?.patient_gender || er?.patient_gender || ""
+        const resolvedPhone = src.phone || op?.phone || bed?.patient_phone || er?.patient_phone || ""
+        const resolvedAddress =
+          op?.address ||
+          (bed ? `${bed.ward} - Room ${bed.room_no} / Bed ${bed.bed_no}` : "")
+        const resolvedIp =
+          (bed ? `IP-${bed.admission_id || bed.id}` : "") ||
+          src.ip ||
+          er?.visit_no ||
+          ""
+        const resolvedDept =
+          bed?.ward ||
+          src.dept ||
+          (er ? "Emergency" : src.encounterType === "OP" ? "Outpatient" : "Inpatient")
+        const resolvedAdmission =
+          src.carePathway ||
+          (bed
+            ? bed.bed_type === "ICU"
+              ? "Emergency / ICU Admission"
+              : "Inpatient Admission"
+            : er || src.encounterType === "ER"
+              ? "Emergency Admission"
+              : "Planned Surgical / Medical")
+        const rawAdmit = src.admissionDate || bed?.admission_date || ""
+        const admittedOnIso = rawAdmit ? String(rawAdmit).slice(0, 10) : ""
+
+        byKey.set(dedupKey, {
+          uhid: resolvedUhid,
+          name: resolvedName,
+          age: resolvedAge ? String(resolvedAge) : "",
+          gender: resolvedGender,
+          dob: op?.dob || "",
+          phone: resolvedPhone,
           email: "",
-          address: p.address || "",
-          ip: "",
-          dept: "Outpatient",
-          admission: "Planned Surgical / Medical",
+          address: resolvedAddress,
+          ip: resolvedIp,
+          dept: resolvedDept,
+          admission: resolvedAdmission,
+          admittedOn: admittedOnIso,
+          encounterType: src.encounterType || (bed ? "IP" : er ? "ER" : "OP"),
+          referralStatus: src.referralStatus,
+          insurer: src.insurer,
+          tpa: src.tpa,
+          policy: src.policy,
+          member: src.member,
+          sum: src.sum ? String(src.sum) : undefined,
+        })
+      }
+
+      // 1. Persisted Insurance referral / case records (OP, ER, IP, ICU, OT)
+      const activeCases = InsuranceEngineService.getClaims().filter(
+        (c) => c.status !== "CLOSED" && c.status !== "NOT_ELIGIBLE",
+      )
+      activeCases.forEach((c) => {
+        upsertReferred({
+          uhid: c.patientId || c.mrn || "",
+          name: c.patientName || "",
+          age: c.age,
+          gender: c.gender,
+          phone: c.phone,
+          ip: c.encounterId,
+          dept: c.department,
+          admissionDate: c.admissionDate || c.dateOfService,
+          carePathway: c.carePathway,
+          encounterType: c.encounterType,
+          referralStatus: STATUS_META[c.status]?.label || c.status,
+          insurer: c.policy?.insurerName,
+          tpa: c.policy?.tpaName,
+          policy: c.policy?.policyNumber,
+          member: c.policy?.memberId,
+          sum: c.policy?.sumInsured,
         })
       })
-    } catch {}
 
-    return list
-  }, [])
+      // 2. Persisted Billing -> Insurance handovers (including any OP/ER/IP billed to insurance)
+      const billedToInsurance = BillingDatabase.getClaims().filter(
+        (b) =>
+          Boolean(b.tpa?.billedAt) ||
+          (Boolean(b.insuranceProvider) && b.insuranceProvider !== "Self-Pay"),
+      )
+      billedToInsurance.forEach((b) => {
+        upsertReferred({
+          uhid: b.patientId || b.mrn || "",
+          name: b.patientName || "",
+          age: b.age,
+          gender: b.gender,
+          phone: b.phone,
+          ip: b.encounterId,
+          dept: b.department,
+          admissionDate: b.dateOfService,
+          carePathway: b.carePathway,
+          encounterType: /emergency|\ber\b/i.test(b.department || "")
+            ? "ER"
+            : /outpatient|\bop\b/i.test(b.department || "")
+              ? "OP"
+              : "IP",
+          referralStatus: b.tpa?.billedAt ? "Billed to Insurance" : "Insurance Linked",
+          insurer: b.insuranceProvider,
+          tpa: b.tpa?.tpaName,
+          policy: b.policyNumber,
+        })
+      })
+    } catch { }
+
+    return Array.from(byKey.values())
+  }, [referralRefreshTick])
 
   const handleSelectPatient = (p: typeof hospitalPatients[0]) => {
     setUhid(p.uhid)
@@ -205,20 +427,55 @@ export default function InsuranceIntakeView({
     setIpNo(p.ip)
     setDepartment(p.dept)
     setAdmissionType(p.admission)
+    setAdmittedOn(p.admittedOn)
     if (p.insurer) setInsurerName(p.insurer)
     if (p.tpa) setTpaName(p.tpa)
     if (p.policy) setPolicyNo(p.policy)
     if (p.member) setMemberId(p.member)
     if (p.corporate) setCorporate(p.corporate)
     if (p.sum) setSumInsured(p.sum)
-    notify(`Loaded EMR records for ${p.name} (${p.uhid})`, "success")
+    notify(`Loaded EMR records for ${p.name} (${p.uhid}) · ${p.referralStatus}`, "success")
+  }
+
+  const matchesReferredSearch = (
+    p: typeof hospitalPatients[0],
+    tab: "uhid" | "name" | "mobile" | "ip",
+    rawQuery: string,
+  ): boolean => {
+    const q = rawQuery.toLowerCase().trim()
+    if (!q) return false
+    if (tab === "uhid") return p.uhid.toLowerCase().includes(q)
+    if (tab === "name") return p.name.toLowerCase().includes(q)
+    if (tab === "mobile") {
+      const qDigits = q.replace(/\D/g, "")
+      const pDigits = (p.phone || "").replace(/\D/g, "")
+      return (qDigits.length > 0 && pDigits.includes(qDigits)) || (p.phone || "").toLowerCase().includes(q)
+    }
+    return (p.ip || "").toLowerCase().includes(q)
+  }
+
+  const executeReferredSearch = () => {
+    const q = searchQuery.trim()
+    if (!q) {
+      notify("Please enter search terms.", "error")
+      return
+    }
+    const match = hospitalPatients.find((p) => matchesReferredSearch(p, searchTab, q))
+    if (match) {
+      handleSelectPatient(match)
+    } else {
+      notify(`No insurance-referred patient found matching "${searchQuery}". Only patients referred to Insurance appear here.`, "error")
+    }
   }
 
   const handleSimulateCardUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
       const file = e.target.files[0]
+      if (cardFileUrl) URL.revokeObjectURL(cardFileUrl)
       setCardFileName(file.name)
-      setCardFileSize(`${Math.round(file.size / 1024)} KB`)
+      setCardFileSize(`${Math.max(1, Math.round(file.size / 1024))} KB`)
+      setCardFileUrl(URL.createObjectURL(file))
+      setCardFileType(file.type || "")
       setIsScanningOcr(true)
       setTimeout(() => {
         setIsScanningOcr(false)
@@ -271,6 +528,8 @@ export default function InsuranceIntakeView({
       const existing = InsuranceEngineService.activeCaseForPatient({ id: uhid.trim(), name: patientName.trim() })
       if (existing) {
         InsuranceEngineService.updatePolicy(existing.id, policy)
+        void InsuranceSync.flushNow()
+        try { localStorage.removeItem(INTAKE_DRAFT_KEY) } catch {}
         notify(`Insurance details updated for ${patientName} (${existing.id}).`, "success")
         onComplete(existing.id)
         return
@@ -293,6 +552,8 @@ export default function InsuranceIntakeView({
         },
         policy,
       )
+      void InsuranceSync.flushNow()
+      try { localStorage.removeItem(INTAKE_DRAFT_KEY) } catch {}
       notify(`Insurance case ${created.id} opened for ${patientName}.`, "success")
       onComplete(created.id)
     } catch (e) {
@@ -396,21 +657,19 @@ export default function InsuranceIntakeView({
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-3">
                   <div
-                    className={`w-7 h-7 rounded-none flex items-center justify-center font-bold text-xs transition-all border ${
-                      step === s.n
-                        ? "bg-blue-600 text-white border-blue-700 shadow-sm"
-                        : step > s.n
+                    className={`w-7 h-7 rounded-none flex items-center justify-center font-bold text-xs transition-all border ${step === s.n
+                      ? "bg-blue-600 text-white border-blue-700 shadow-sm"
+                      : step > s.n
                         ? "bg-slate-800 text-white border-slate-800"
                         : "bg-slate-100 text-slate-500 border-slate-300 group-hover:bg-slate-200"
-                    }`}
+                      }`}
                   >
                     {step > s.n ? <Check size={14} /> : s.n}
                   </div>
                   <div>
                     <span
-                      className={`font-bold block tracking-tight ${
-                        step === s.n ? "text-slate-900" : "text-slate-600 group-hover:text-slate-900"
-                      }`}
+                      className={`font-bold block tracking-tight ${step === s.n ? "text-slate-900" : "text-slate-600 group-hover:text-slate-900"
+                        }`}
                     >
                       {s.label}
                     </span>
@@ -449,29 +708,33 @@ export default function InsuranceIntakeView({
                     </div>
                     <div>
                       <h2 className="text-sm font-bold text-slate-900">Search Existing Patient (EMR)</h2>
-                      <p className="text-xs text-slate-500">Lookup by UHID, Patient Name, Mobile or IP number</p>
+                      <p className="text-xs text-slate-500">Lookup insurance-referred patients by UHID, Patient Name, Mobile or IP number</p>
                     </div>
                   </div>
 
-                  {/* Active Hospital Patients Chips (if any exist in EMR/Beds) */}
-                  {hospitalPatients.length > 0 && (
+                  {/* Active Hospital Patients Chips (Insurance-Referred only) */}
+                  {hospitalPatients.length > 0 ? (
                     <div className="flex items-center gap-1.5 text-xs flex-wrap">
                       <span className="text-[11px] text-slate-500 font-semibold">Active Hospital Patients:</span>
                       {hospitalPatients.slice(0, 5).map((p) => (
                         <button
                           key={p.uhid}
                           type="button"
+                          title={`${p.encounterType} · ${p.referralStatus}`}
                           onClick={() => handleSelectPatient(p)}
-                          className={`px-2.5 py-1 rounded-none font-mono text-[11px] border transition-all cursor-pointer shadow-2xs ${
-                            uhid === p.uhid
-                              ? "bg-blue-600 text-white border-blue-700 font-bold shadow-xs"
-                              : "bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-300"
-                          }`}
+                          className={`px-2.5 py-1 rounded-none font-mono text-[11px] border transition-all cursor-pointer shadow-2xs ${uhid === p.uhid
+                            ? "bg-blue-600 text-white border-blue-700 font-bold shadow-xs"
+                            : "bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-300"
+                            }`}
                         >
                           {p.name} ({p.uhid})
                         </button>
                       ))}
                     </div>
+                  ) : (
+                    <span className="text-[11px] text-slate-500 font-medium">
+                      No insurance-referred patients yet (refer from OP, ER, IP, or Billing).
+                    </span>
                   )}
                 </div>
 
@@ -488,11 +751,10 @@ export default function InsuranceIntakeView({
                         key={tab.id}
                         type="button"
                         onClick={() => setSearchTab(tab.id as any)}
-                        className={`pb-2 transition-colors cursor-pointer relative ${
-                          searchTab === tab.id
-                            ? "text-blue-700 font-bold"
-                            : "text-slate-600 hover:text-slate-900"
-                        }`}
+                        className={`pb-2 transition-colors cursor-pointer relative ${searchTab === tab.id
+                          ? "text-blue-700 font-bold"
+                          : "text-slate-600 hover:text-slate-900"
+                          }`}
                       >
                         {tab.label}
                         {searchTab === tab.id && (
@@ -512,37 +774,71 @@ export default function InsuranceIntakeView({
                         type="text"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="Search patient by UHID, Name, Mobile or IP number..."
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault()
+                            executeReferredSearch()
+                          }
+                        }}
+                        placeholder={
+                          searchTab === "uhid"
+                            ? "Search referred patient by UHID..."
+                            : searchTab === "name"
+                              ? "Search referred patient by Patient Name..."
+                              : searchTab === "mobile"
+                                ? "Search referred patient by Mobile number..."
+                                : "Search referred patient by IP number..."
+                        }
                         className="w-full h-11 pl-10 pr-4 bg-white border border-slate-300 rounded-none text-xs font-mono font-semibold text-slate-900 focus:outline-none focus:border-blue-600 shadow-sm"
                       />
                     </div>
                     <button
                       type="button"
-                      onClick={() => {
-                        const q = searchQuery.toLowerCase().trim()
-                        if (!q) {
-                          notify("Please enter search terms.", "error")
-                          return
-                        }
-                        const match = hospitalPatients.find(p =>
-                          p.uhid.toLowerCase().includes(q) ||
-                          p.name.toLowerCase().includes(q) ||
-                          (p.phone && p.phone.includes(q)) ||
-                          (p.ip && p.ip.toLowerCase().includes(q))
-                        )
-                        if (match) {
-                          handleSelectPatient(match)
-                          notify(`Loaded patient details for ${match.name} (${match.uhid})`, "success")
-                        } else {
-                          notify(`No matching patient record found for "${searchQuery}". Enter details below.`, "error")
-                        }
-                      }}
+                      onClick={executeReferredSearch}
                       className="h-11 px-5 bg-blue-600 hover:bg-blue-700 text-white rounded-none flex items-center justify-center cursor-pointer transition-all shadow-md shadow-blue-500/20 hover:shadow-lg"
-                      title="Search patient"
+                      title="Search referred patient"
                     >
                       <Search size={18} />
                     </button>
                   </div>
+
+                  {searchQuery.trim().length > 0 && searchQuery.trim() !== uhid.trim() && (
+                    <div className="border border-slate-200 bg-slate-50 divide-y divide-slate-200">
+                      {(() => {
+                        const matches = hospitalPatients.filter((p) =>
+                          matchesReferredSearch(p, searchTab, searchQuery),
+                        )
+                        if (matches.length === 0) {
+                          return (
+                            <div className="px-3 py-2 text-[11px] text-slate-500">
+                              No insurance-referred patients match "{searchQuery}".
+                            </div>
+                          )
+                        }
+                        return matches.slice(0, 6).map((p) => (
+                          <button
+                            key={p.uhid}
+                            type="button"
+                            onClick={() => handleSelectPatient(p)}
+                            className="w-full px-3 py-2 text-left hover:bg-blue-50 flex items-center justify-between gap-3 cursor-pointer"
+                          >
+                            <div className="text-xs font-semibold text-slate-800">
+                              {p.name}{" "}
+                              <span className="font-mono text-slate-500">({p.uhid})</span>
+                              {p.ip ? (
+                                <span className="ml-2 font-mono text-[11px] text-blue-700">
+                                  {p.ip}
+                                </span>
+                              ) : null}
+                            </div>
+                            <span className="text-[11px] text-slate-600">
+                              {p.encounterType} · {p.referralStatus}
+                            </span>
+                          </button>
+                        ))
+                      })()}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -960,11 +1256,10 @@ export default function InsuranceIntakeView({
                         setTpaName(ins.tpa)
                         notify(`Selected ${ins.name}`, "success")
                       }}
-                      className={`p-3 rounded-none border text-left transition-all cursor-pointer shadow-xs ${
-                        insurerName.toLowerCase().includes(ins.badge.toLowerCase()) || insurerName === ins.name
-                          ? "bg-blue-50 border-blue-600 ring-1 ring-blue-600 shadow-sm"
-                          : "bg-white border-slate-300 hover:bg-slate-50"
-                      }`}
+                      className={`p-3 rounded-none border text-left transition-all cursor-pointer shadow-xs ${insurerName.toLowerCase().includes(ins.badge.toLowerCase()) || insurerName === ins.name
+                        ? "bg-blue-50 border-blue-600 ring-1 ring-blue-600 shadow-sm"
+                        : "bg-white border-slate-300 hover:bg-slate-50"
+                        }`}
                     >
                       <div className="font-black text-slate-900 text-xs font-mono">{ins.badge}</div>
                       <div className="text-[11px] font-bold text-slate-700 truncate mt-0.5">{ins.name}</div>
@@ -989,6 +1284,10 @@ export default function InsuranceIntakeView({
                         }}
                         className={`${sqField} font-bold pr-8 appearance-none`}
                       >
+                        <option value="">Choose insurance company...</option>
+                        {insurerName && !masterInsurers.some((i) => i.companyName === insurerName) && (
+                          <option value={insurerName}>{insurerName}</option>
+                        )}
                         {masterInsurers.map((ins) => (
                           <option key={ins.id} value={ins.companyName}>
                             {ins.companyName} ({ins.companyCode})
@@ -1163,14 +1462,26 @@ export default function InsuranceIntakeView({
                       <div className="flex items-center gap-1">
                         <button
                           type="button"
-                          onClick={() => notify("Card preview opened", "success")}
+                          onClick={() => {
+                            if (cardFileUrl) {
+                              setPreviewDoc({ title: cardFileName || "TPA Card / E-Card", url: cardFileUrl, type: cardFileType })
+                            } else {
+                              notify("No file preview available. Please re-upload the card.", "error")
+                            }
+                          }}
                           className="p-1 hover:bg-blue-100 text-blue-700 rounded-none cursor-pointer"
+                          title="Preview uploaded card"
                         >
                           <Eye size={15} />
                         </button>
                         <button
                           type="button"
-                          onClick={() => setCardFileName(null)}
+                          onClick={() => {
+                            if (cardFileUrl) URL.revokeObjectURL(cardFileUrl)
+                            setCardFileName(null)
+                            setCardFileUrl(null)
+                            setCardFileType("")
+                          }}
                           className="p-1 hover:bg-rose-100 text-rose-600 rounded-none cursor-pointer"
                         >
                           <Trash2 size={15} />
@@ -1206,14 +1517,26 @@ export default function InsuranceIntakeView({
                       <div className="flex items-center gap-1">
                         <button
                           type="button"
-                          onClick={() => notify("ID Proof preview opened", "success")}
+                          onClick={() => {
+                            if (idProofFileUrl) {
+                              setPreviewDoc({ title: idProofFileName || "Patient ID Proof", url: idProofFileUrl, type: idProofFileType })
+                            } else {
+                              notify("No file preview available. Please re-upload the ID proof.", "error")
+                            }
+                          }}
                           className="p-1 hover:bg-emerald-100 text-emerald-700 rounded-none cursor-pointer"
+                          title="Preview uploaded ID proof"
                         >
                           <Eye size={15} />
                         </button>
                         <button
                           type="button"
-                          onClick={() => setIdProofFileName(null)}
+                          onClick={() => {
+                            if (idProofFileUrl) URL.revokeObjectURL(idProofFileUrl)
+                            setIdProofFileName(null)
+                            setIdProofFileUrl(null)
+                            setIdProofFileType("")
+                          }}
                           className="p-1 hover:bg-rose-100 text-rose-600 rounded-none cursor-pointer"
                         >
                           <Trash2 size={15} />
@@ -1230,8 +1553,12 @@ export default function InsuranceIntakeView({
                         accept="image/*,.pdf"
                         onChange={(e) => {
                           if (e.target.files?.[0]) {
-                            setIdProofFileName(e.target.files[0].name)
-                            setIdProofFileSize("380 KB")
+                            const file = e.target.files[0]
+                            if (idProofFileUrl) URL.revokeObjectURL(idProofFileUrl)
+                            setIdProofFileName(file.name)
+                            setIdProofFileSize(`${Math.max(1, Math.round(file.size / 1024))} KB`)
+                            setIdProofFileUrl(URL.createObjectURL(file))
+                            setIdProofFileType(file.type || "")
                             notify("Aadhaar ID Proof uploaded!", "success")
                           }
                         }}
@@ -1386,89 +1713,145 @@ export default function InsuranceIntakeView({
       {/* ───────────────────────────────────────────────────────────── */}
       {/* 4. STEP 3: VERIFY & HANDOVER TO PRE-AUTHORIZATION             */}
       {/* ───────────────────────────────────────────────────────────── */}
-      {step === 3 && (
-        <div className="p-6 max-w-4xl mx-auto w-full space-y-6">
-          <div className="bg-white border border-slate-300/80 rounded-none p-6 space-y-5 shadow-md shadow-slate-200/60">
-            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
-              <div className="flex items-center gap-3.5">
-                <div className="w-12 h-12 rounded-none bg-emerald-50 border border-emerald-300 text-emerald-700 flex items-center justify-center font-bold text-xl shadow-xs">
-                  <CheckCircle2 size={26} />
+      {step === 3 && (() => {
+        const intakeCase = uhid.trim() || patientName.trim()
+          ? InsuranceEngineService.activeCaseForPatient({ id: uhid.trim(), name: patientName.trim() })
+          : undefined
+        const st = intakeCase?.status
+        const isQuery = st === "PREAUTH_QUERY"
+        const isRejected = st === "PREAUTH_REJECTED" || st === "NOT_ELIGIBLE"
+        const isInsurerApproved = st === "PREAUTH_APPROVED" || st === "TREATMENT_IN_PROGRESS"
+        const isInsurerEligible = st === "ELIGIBLE"
+        const reason = isQuery
+          ? (intakeCase?.queries?.[0]?.queryText || intakeCase?.preAuth?.responseNote)
+          : isRejected
+            ? (intakeCase?.preAuth?.responseNote || intakeCase?.eligibility?.notes)
+            : undefined
+
+        const badgeLabel = isInsurerApproved
+          ? "✓ Pre-Auth Approved"
+          : isInsurerEligible
+            ? "✓ Insurer Eligible"
+            : isQuery
+              ? "Query / More information required"
+              : isRejected
+                ? (st === "NOT_ELIGIBLE" ? "Not Eligible" : "Pre-Auth Rejected")
+                : "Pending insurer/TPA response"
+
+        const badgeCls = isInsurerApproved || isInsurerEligible
+          ? "text-emerald-900 bg-emerald-50 border-emerald-300"
+          : isRejected
+            ? "text-rose-900 bg-rose-50 border-rose-300"
+            : "text-amber-900 bg-amber-50 border-amber-300"
+
+        const docLabel = ocrConfidence
+          ? `OCR scan complete (${ocrConfidence}% · pending insurer decision)`
+          : cardFileName && idProofFileName
+            ? "Documents attached (pending insurer decision)"
+            : cardFileName || idProofFileName
+              ? "Partial documents attached"
+              : "Pending document upload"
+
+        return (
+          <div className="p-6 max-w-4xl mx-auto w-full space-y-6">
+            <div className="bg-white border border-slate-300/80 rounded-none p-6 space-y-5 shadow-md shadow-slate-200/60">
+              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
+                <div className="flex items-center gap-3.5">
+                  <div className={`w-12 h-12 rounded-none border flex items-center justify-center font-bold text-xl shadow-xs ${isInsurerApproved || isInsurerEligible
+                    ? "bg-emerald-50 border-emerald-300 text-emerald-700"
+                    : isRejected
+                      ? "bg-rose-50 border-rose-300 text-rose-700"
+                      : "bg-amber-50 border-amber-300 text-amber-700"
+                    }`}>
+                    {isInsurerApproved || isInsurerEligible ? <CheckCircle2 size={26} /> : <FileText size={24} />}
+                  </div>
+                  <div>
+                    <div className="text-xs text-slate-500 font-bold uppercase tracking-wider">
+                      {isInsurerApproved || isInsurerEligible ? "INSURER DECISION RECORDED" : "INTAKE & DOCUMENTS CAPTURED"}
+                    </div>
+                    <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2 mt-0.5">
+                      <span>{patientName}</span>
+                      {insurerName && (
+                        <span className="text-xs px-2.5 py-0.5 rounded-none bg-slate-100 text-slate-800 border border-slate-300 font-bold">
+                          {insurerName}
+                        </span>
+                      )}
+                    </h2>
+                  </div>
+                </div>
+
+                <span className={`text-xs font-bold px-3 py-1.5 rounded-none border shadow-2xs ${badgeCls}`}>
+                  {badgeLabel}
+                </span>
+              </div>
+
+              {reason && (
+                <div className={`p-3 rounded-none border text-xs ${isRejected ? "bg-rose-50 border-rose-200 text-rose-900" : "bg-amber-50 border-amber-200 text-amber-900"
+                  }`}>
+                  <strong>{isRejected ? "Rejection reason:" : "Insurer query:"}</strong> {reason}
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs bg-slate-50 p-4 rounded-none border border-slate-200 shadow-2xs">
+                <div>
+                  <span className="text-slate-500 font-bold text-[10.5px] uppercase block">UHID / IP Ref</span>
+                  <div className="font-bold text-slate-900 font-mono text-xs mt-0.5">{uhid} / {ipNo || "—"}</div>
                 </div>
                 <div>
-                  <div className="text-xs text-slate-500 font-bold uppercase tracking-wider">INTAKE &amp; CASHLESS PRE-ELIGIBILITY CONFIRMED</div>
-                  <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2 mt-0.5">
-                    <span>{patientName}</span>
-                    <span className="text-xs px-2.5 py-0.5 rounded-none bg-emerald-100 text-emerald-900 border border-emerald-300 font-bold">
-                      {insurerName}
-                    </span>
-                  </h2>
+                  <span className="text-slate-500 font-bold text-[10.5px] uppercase block">TPA Card ID</span>
+                  <div className="font-bold text-slate-900 font-mono text-xs mt-0.5">{memberId || "—"}</div>
+                </div>
+                <div>
+                  <span className="text-slate-500 font-bold text-[10.5px] uppercase block">Sum Insured</span>
+                  <div className="font-bold text-slate-900 font-mono text-xs mt-0.5">{sumInsured && !Number.isNaN(parseInt(sumInsured)) ? `₹ ${parseInt(sumInsured).toLocaleString("en-IN")}` : "—"}</div>
+                </div>
+                <div>
+                  <span className="text-slate-500 font-bold text-[10.5px] uppercase block">Card &amp; ID Proof</span>
+                  <div className="font-bold text-slate-800 text-xs mt-0.5">{docLabel}</div>
                 </div>
               </div>
 
-              <span className="text-xs font-bold text-emerald-900 bg-emerald-50 px-3 py-1.5 rounded-none border border-emerald-300 shadow-2xs">
-                ✓ Eligibility Verified
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs bg-slate-50 p-4 rounded-none border border-slate-200 shadow-2xs">
-              <div>
-                <span className="text-slate-500 font-bold text-[10.5px] uppercase block">UHID / IP Ref</span>
-                <div className="font-bold text-slate-900 font-mono text-xs mt-0.5">{uhid} / {ipNo}</div>
-              </div>
-              <div>
-                <span className="text-slate-500 font-bold text-[10.5px] uppercase block">TPA Card ID</span>
-                <div className="font-bold text-slate-900 font-mono text-xs mt-0.5">{memberId}</div>
-              </div>
-              <div>
-                <span className="text-slate-500 font-bold text-[10.5px] uppercase block">Sum Insured</span>
-                <div className="font-bold text-emerald-800 font-mono text-xs mt-0.5">{sumInsured && !Number.isNaN(parseInt(sumInsured)) ? `₹ ${parseInt(sumInsured).toLocaleString("en-IN")}` : "—"}</div>
-              </div>
-              <div>
-                <span className="text-slate-500 font-bold text-[10.5px] uppercase block">Card &amp; ID Proof</span>
-                <div className="font-bold text-emerald-700 text-xs mt-0.5">✓ Verified with OCR</div>
-              </div>
-            </div>
-
-            {/* Handover Callout */}
-            <div className="p-4 bg-sky-50 border border-sky-200 rounded-none flex flex-wrap items-center justify-between gap-4 shadow-xs">
-              <div className="space-y-1">
-                <div className="text-xs font-bold text-sky-900 flex items-center gap-1.5">
-                  <Sparkles size={15} className="text-sky-700" /> Ready to Formulate Pre-Authorization Requisition
+              {/* Handover Callout */}
+              <div className="p-4 bg-sky-50 border border-sky-200 rounded-none flex flex-wrap items-center justify-between gap-4 shadow-xs">
+                <div className="space-y-1">
+                  <div className="text-xs font-bold text-sky-900 flex items-center gap-1.5">
+                    <Sparkles size={15} className="text-sky-700" /> Ready to Formulate Pre-Authorization Requisition
+                  </div>
+                  <p className="text-xs text-slate-600">
+                    Patient demographics, policy details, and uploaded documents are captured. Proceed to submit the <strong className="text-slate-900">{insurerName || "insurer"} Pre-Auth Requisition</strong> and await the insurer/TPA decision.
+                  </p>
                 </div>
-                <p className="text-xs text-slate-600">
-                  All demographic fields, TPA card verification, and policy limits are captured. Proceed to generate the official <strong className="text-slate-900">{insurerName} 4-Page Pre-Auth Requisition</strong>.
-                </p>
-              </div>
 
+                <button
+                  type="button"
+                  onClick={handleSubmit}
+                  className="h-10 px-5 rounded-none bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center gap-2 transition-all cursor-pointer shadow-md shadow-blue-500/20 hover:shadow-lg"
+                >
+                  <span>Generate Pre-Auth Form</span>
+                  <ArrowRight size={14} />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between pt-3 border-t border-slate-300">
+              <button
+                type="button"
+                onClick={() => setStep(2)}
+                className="h-9 px-4 rounded-none bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold text-xs transition-all cursor-pointer shadow-sm hover:shadow"
+              >
+                ← Back to Card &amp; Policy
+              </button>
               <button
                 type="button"
                 onClick={handleSubmit}
-                className="h-10 px-5 rounded-none bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center gap-2 transition-all cursor-pointer shadow-md shadow-blue-500/20 hover:shadow-lg"
+                className="h-9 px-5 rounded-none bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer shadow-md shadow-emerald-500/20 hover:shadow-lg"
               >
-                <span>Generate Pre-Auth Form</span>
-                <ArrowRight size={14} />
+                <Check size={14} /> Save Intake &amp; Open Pre-Auth Desk
               </button>
             </div>
           </div>
-
-          <div className="flex items-center justify-between pt-3 border-t border-slate-300">
-            <button
-              type="button"
-              onClick={() => setStep(2)}
-              className="h-9 px-4 rounded-none bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold text-xs transition-all cursor-pointer shadow-sm hover:shadow"
-            >
-              ← Back to Card &amp; Policy
-            </button>
-            <button
-              type="button"
-              onClick={handleSubmit}
-              className="h-9 px-5 rounded-none bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer shadow-md shadow-emerald-500/20 hover:shadow-lg"
-            >
-              <Check size={14} /> Save Intake &amp; Open Pre-Auth Desk
-            </button>
-          </div>
-        </div>
-      )}
+        )
+      })()}
 
       {/* Patient Profile Pop-Up Card Modal */}
       <PatientProfileModal
@@ -1496,6 +1879,48 @@ export default function InsuranceIntakeView({
           corporateName: corporate,
         }}
       />
+
+      {previewDoc && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4"
+          onClick={() => setPreviewDoc(null)}
+        >
+          <div
+            className="bg-white border border-slate-300 shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+              <div className="flex items-center gap-2 min-w-0">
+                <Eye size={16} className="text-blue-600 shrink-0" />
+                <span className="font-bold text-slate-900 text-sm truncate">{previewDoc.title}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewDoc(null)}
+                className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-200 cursor-pointer"
+                aria-label="Close preview"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="p-4 overflow-auto flex-1 bg-slate-100 flex items-center justify-center">
+              {previewDoc.type === "application/pdf" || previewDoc.title.toLowerCase().endsWith(".pdf") ? (
+                <iframe
+                  src={previewDoc.url}
+                  title={previewDoc.title}
+                  className="w-full h-[70vh] border border-slate-200 bg-white"
+                />
+              ) : (
+                <img
+                  src={previewDoc.url}
+                  alt={previewDoc.title}
+                  className="max-w-full max-h-[70vh] object-contain border border-slate-200 bg-white shadow-sm"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

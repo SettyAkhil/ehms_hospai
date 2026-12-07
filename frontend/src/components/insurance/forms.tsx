@@ -1,5 +1,7 @@
 import { useMemo, useRef, useState } from "react"
-import { ArrowDown, ArrowUp, FileUp, Plus, Trash2 } from "lucide-react"
+import { ArrowDown, ArrowUp, Eye, FileUp, Plus, Trash2 } from "lucide-react"
+import ClaimDocumentPreviewModal from "./ClaimDocumentPreviewModal"
+import { uploadClaimDocumentFile } from "../../utils/claimDocumentPreview"
 import { InsuranceEngineService } from "../../services/insuranceDb"
 import type {
   ClaimDeductionReason,
@@ -254,6 +256,7 @@ export function DocumentChecklist({
   const input = useRef<HTMLInputElement>(null)
   const target = useRef<string | null>(null)
   const [adding, setAdding] = useState<{ category: DocumentCategory; type: string; mandatory: boolean } | null>(null)
+  const [previewDoc, setPreviewDoc] = useState<ComprehensiveClaimRecord["documents"][number] | null>(null)
   const docs = c.documents.filter((d) => !categories || categories.includes(d.category))
   const groups = CATEGORY_ORDER.map((cat) => ({ cat, items: docs.filter((d) => d.category === cat) })).filter((g) => g.items.length)
   const mandatory = docs.filter((d) => d.isMandatory)
@@ -296,7 +299,11 @@ export function DocumentChecklist({
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0]
-          if (f && target.current) attempt(notify, () => E.uploadDocument(c.id, target.current!, f.name), `${f.name} attached.`)
+          const docId = target.current
+          if (f && docId) {
+            attempt(notify, () => E.uploadDocument(c.id, docId, f.name), `${f.name} attached.`)
+            void uploadClaimDocumentFile(c.id, docId, f).catch(() => {})
+          }
           e.target.value = ""
         }}
       />
@@ -363,6 +370,15 @@ export function DocumentChecklist({
                         : "Not uploaded"}
                   </div>
                 </div>
+                {d.isUploaded && (
+                  <button
+                    type="button"
+                    className="px-2.5 h-8 bg-blue-50 border border-blue-200 rounded-[8px] hover:bg-blue-100 text-blue-700 text-[12px] font-semibold cursor-pointer inline-flex items-center gap-1"
+                    onClick={() => setPreviewDoc(d)}
+                  >
+                    <Eye size={13} /> Preview
+                  </button>
+                )}
                 <button
                   type="button"
                   className="px-2.5 h-8 bg-white border border-slate-200 rounded-[8px] hover:border-blue-600 hover:text-blue-700 text-slate-700 text-[12px] font-semibold cursor-pointer inline-flex items-center gap-1"
@@ -388,6 +404,12 @@ export function DocumentChecklist({
           </ul>
         </div>
       ))}
+      <ClaimDocumentPreviewModal
+        isOpen={!!previewDoc}
+        claim={c}
+        document={previewDoc}
+        onClose={() => setPreviewDoc(null)}
+      />
     </div>
   )
 }

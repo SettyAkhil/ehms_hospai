@@ -1,3 +1,4 @@
+
 # EHMS - Code fixes, code bugs and code-structure work
 
 Scope: application code only (backend, hr-api, ocr-backend, frontend, ocr-frontend). Infrastructure, AI model servers and deployment are handled elsewhere.

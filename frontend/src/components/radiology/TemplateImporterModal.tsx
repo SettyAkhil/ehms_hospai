@@ -103,7 +103,7 @@ export default function TemplateImporterModal({
   onSuccess,
   initialTemplate = null,
   currentRole = "Radiology Technologist",
-  currentUserName = "Alex Rivera, RT(R)",
+  currentUserName = "Radiology Staff",
 }: TemplateImporterModalProps) {
   // Steps: "upload" | "extracting" | "compare_edit"
   const [step, setStep] = useState<"upload" | "extracting" | "compare_edit">(

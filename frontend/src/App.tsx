@@ -1124,69 +1124,7 @@ function NotificationPanel({
   )
 }
 
-function NursingDashboard() {
-  const activeCases = IpCare.cases().filter((c) => !c.dischargedAt)
-  return (
-    <div className="flex-1 overflow-y-auto bg-[#F0F2F5]">
-      <div className="bg-white border-b border-[#DDE2EC] px-6 py-3">
-        <h1 className="text-base font-semibold text-gray-900">
-          Nursing Dashboard
-        </h1>
-        <p className="text-[11.5px] text-[#64748B]">
-          Live Inpatient Ward Census · {activeCases.length} active patient{activeCases.length === 1 ? "" : "s"}
-        </p>
-      </div>
-      <div className="p-5">
-        {activeCases.length === 0 ? (
-          <div className="bg-white border border-[#DDE2EC] rounded p-8 text-center">
-            <div className="text-[13px] font-semibold text-[#334155]">
-              No admitted patients on the ward
-            </div>
-            <p className="text-[11.5px] text-[#64748B] mt-1">
-              Admitted patients assigned to beds will appear here automatically.
-            </p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {activeCases.map((c) => (
-              <div
-                key={c.id}
-                className="bg-white border border-[#DDE2EC] rounded p-4"
-              >
-                <div className="flex items-start justify-between mb-2">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-[11px] text-[#94A3B8]">
-                        Rm {c.roomNo || "—"} · Bed {c.bedNo || "—"}
-                      </span>
-                    </div>
-                    <div className="text-[13px] font-semibold text-gray-900 mt-0.5">
-                      {c.patientName}
-                    </div>
-                    <div className="text-[11.5px] text-[#64748B]">
-                      {c.age} yrs · {c.ward}
-                    </div>
-                  </div>
-                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-[#EFF6FF] text-[#1D4ED8]">
-                    Admitted
-                  </span>
-                </div>
-                <div className="space-y-1.5 text-[12px]">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[#64748B]">Doctor</span>
-                    <span className="font-medium text-[#0F172A]">
-                      {c.attendingDoctorName || "Unassigned"}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  )
-}
+
 
 interface StaffProfile {
   id: string
@@ -1855,13 +1793,6 @@ export default function App() {
     setAdminInspectingDoctor(null)
     setAppSessionAuthenticated(true)
     setUserRole(userData.role)
-    const resolvedDoctor = resolveDoctorAccount({
-      doctorId: userData.doctorId,
-      username: userData.user,
-      name: userData.staffName || userData.user,
-      specialty: userData.staffDepartment,
-      department: userData.staffDepartment,
-    })
 
     const roleIdUpper = (userData.role || "").toUpperCase()
     const userRoleKey = userData.user.trim().toLowerCase()
@@ -1877,13 +1808,17 @@ export default function App() {
         roleIdUpper.includes("SURGEON") ||
         roleIdUpper.includes("PHYSICIAN") ||
         roleIdUpper.includes("CLINICIAN") ||
-        Boolean(userData.doctorId) ||
-        Boolean(
-          resolvedDoctor &&
-            (resolvedDoctor.username.toLowerCase() === userRoleKey ||
-              resolvedDoctor.id.toLowerCase() === userRoleKey ||
-              resolvedDoctor.staffId.toLowerCase() === userRoleKey),
-        ))
+        Boolean(userData.doctorId))
+
+    const resolvedDoctor = isDoctor
+      ? resolveDoctorAccount({
+          doctorId: userData.doctorId,
+          username: userData.user,
+          name: userData.staffName || userData.user,
+          specialty: userData.staffDepartment,
+          department: userData.staffDepartment,
+        })
+      : null
 
     const doctor = isDoctor ? resolvedDoctor : null
     setActiveDoctor(doctor)
@@ -1899,7 +1834,7 @@ export default function App() {
         id: doctor.staffId,
         name: doctor.name,
         role: userData.role || "ROLE_DOCTOR",
-        title: doctor.qualification || "Consultant Physician",
+        title: userData.staffTitle || doctor.qualification || "Consultant Physician",
         department: `${doctor.specialty} · ${doctor.room}`,
       })
     } else if (userData.staffName) {
@@ -1983,6 +1918,18 @@ export default function App() {
       cancelled = true
     }
   }, [])
+
+  const refreshUserPermissions = async (targetModule?: string) => {
+    try {
+      const response = await apiFetch<{ user: AuthenticatedUser | null }>("/api/auth/session")
+      if (response.user) {
+        handleLogin(loginUserFromAuthenticated(response.user))
+        if (targetModule) setModule(targetModule as Module)
+      }
+    } catch {
+      /* ignore */
+    }
+  }
 
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
@@ -2794,7 +2741,8 @@ export default function App() {
                       )
                     }
                     return (
-                      c.key === item.key ||
+                      isModuleAccessible(c.key, userRole, userPermissions, activeStaff) &&
+                      (
                       (item.key === "pharmacy" &&
                         (userPermissions.includes("pharmacy") ||
                           userPermissions.includes("pharmacy_rx") ||
@@ -2818,6 +2766,7 @@ export default function App() {
                       !subModulesGranted ||
                       userPermissions.includes(c.key) ||
                       userPermissions.some((p) => p.startsWith(c.key + ":") || p.startsWith(c.key + "."))
+                      )
                     )
                   })
 
@@ -3236,6 +3185,7 @@ export default function App() {
                         }}
                         onOpenAdmin={isSuperAdminUser ? () => setModule("admin") : undefined}
                         onNavigateToModule={(mod) => setModule(mod as Module)}
+                        onRefreshPermissions={refreshUserPermissions}
                       />
                     ) : (
                       <>
@@ -3741,6 +3691,7 @@ export default function App() {
                   <DoctorPortal
                     key={activeDoctor.id}
                     doctor={activeDoctor}
+                    roleTitle={activeStaff.title}
                     isSuperAdmin={false}
                     initialView={subModule === "ip" ? "ip" : undefined}
                     onOpenErVisit={(visitId) => {
@@ -3776,6 +3727,7 @@ export default function App() {
                   <DoctorPortal
                     key={activeDoctor.id}
                     doctor={activeDoctor}
+                    roleTitle={activeStaff.title}
                     isSuperAdmin={false}
                     initialView={subModule === "ip" ? "ip" : undefined}
                     onOpenErVisit={(visitId) => {
@@ -3785,8 +3737,17 @@ export default function App() {
                   />
                 ) : (
                   <DepartmentAccessDenied
-                    department="Doctor Workspace"
-                    requiredRole="Authenticated Doctor or Clinical Administrator"
+                    moduleKey="doctor_portal"
+                    activeStaff={activeStaff}
+                    userRole={userRole}
+                    userPermissions={userPermissions}
+                    onNavigateHome={() => {
+                      const firstAllowed = getFirstAllowedModule(userRole, userPermissions, activeStaff)
+                      setModule(firstAllowed)
+                    }}
+                    onOpenAdmin={isSuperAdminUser ? () => setModule("admin") : undefined}
+                    onNavigateToModule={(mod) => setModule(mod as Module)}
+                    onRefreshPermissions={refreshUserPermissions}
                   />
                 ))}
               {module === "admissions" && (

@@ -86,6 +86,19 @@ export type DateFilterType =
 
 // ── Shared presentation helpers ─────────────────────────────────────────────
 
+export const getClaimDate = (c: ClaimRecord): Date => {
+  if (c.createdAt) {
+    const d = new Date(c.createdAt)
+    if (!isNaN(d.getTime())) return d
+  }
+  if (c.dateOfService) {
+    const str = c.dateOfService.includes("T") ? c.dateOfService : `${c.dateOfService}T00:00:00`
+    const d = new Date(str)
+    if (!isNaN(d.getTime())) return d
+  }
+  return new Date(0)
+}
+
 const inr = (n: number) => `₹${Math.round(n || 0).toLocaleString("en-IN")}`
 
 const fmtDate = (iso?: string) => {
@@ -288,10 +301,12 @@ export default function Billing({
 
   // ── Selected Patient / Bill for POS Settlement ──────────────────────────────
   const [selectedClaimId, setSelectedClaimId] = useState<string | null>(null)
+  const [userDeselected, setUserDeselected] = useState(false)
 
   useEffect(() => {
     setStatusFilter("unpaid")
     setSelectedClaimId(null)
+    setUserDeselected(false)
   }, [scope])
 
   // ── POS Payment Form State ──────────────────────────────────────────────────
@@ -333,19 +348,36 @@ export default function Billing({
   const [quickService, setQuickService] = useState("")
   const [quickAmount, setQuickAmount] = useState<number>(0)
   // Everything Administration has priced (Rates & Charges): services, lab tests, imaging studies, extra charges.
-  const [, setRateTick] = useState(0)
+  const [rateTick, setRateTick] = useState(0)
   useEffect(() => {
     const bump = () => setRateTick((n) => n + 1)
     const offs = [PriceMaster.onUpdate(bump), DiagnosticTariffDatabase.onUpdate(bump)]
     return () => offs.forEach((f) => f())
   }, [])
-  const billableItems = (): { name: string; category: InvoiceItem["category"]; cpt: string; price: number }[] => [
-    ...getServiceCatalogue().filter((s) => s.price > 0).map((s) => ({ name: s.name, category: s.category as InvoiceItem["category"], cpt: s.cpt, price: s.price })),
-    ...getOrderableTests().filter((t) => t.price > 0).map((t) => ({ name: t.name, category: (t.kind === "Laboratory" ? "Laboratory" : "Radiology / Imaging") as InvoiceItem["category"], cpt: "", price: t.price })),
-  ]
+  const billableItems = useMemo(
+    (): { name: string; category: InvoiceItem["category"]; cpt: string; price: number }[] => [
+      ...getServiceCatalogue()
+        .filter((s) => s.price > 0)
+        .map((s) => ({
+          name: s.name,
+          category: s.category as InvoiceItem["category"],
+          cpt: s.cpt,
+          price: s.price,
+        })),
+      ...getOrderableTests()
+        .filter((t) => t.price > 0)
+        .map((t) => ({
+          name: t.name,
+          category: (t.kind === "Laboratory" ? "Laboratory" : "Radiology / Imaging") as InvoiceItem["category"],
+          cpt: "",
+          price: t.price,
+        })),
+    ],
+    [rateTick],
+  )
   const pickQuickService = (text: string) => {
     setQuickService(text)
-    const hit = billableItems().find((i) => i.name.toLowerCase() === text.trim().toLowerCase())
+    const hit = billableItems.find((i) => i.name.toLowerCase() === text.trim().toLowerCase())
     if (hit) setQuickAmount(hit.price)
   }
 
@@ -433,7 +465,7 @@ export default function Billing({
         if (found) {
           BillingDatabase.clearPreselectedClaimForBilling()
           setSelectedClaimId(found.id)
-          const bal = found.balanceDue || 0
+          const bal = Math.round(found.balanceDue || 0)
           setPayAmount(bal)
           setTenderedCash(bal)
           setIsSplitPay(false)
@@ -461,7 +493,7 @@ export default function Billing({
   useEffect(() => {
     const c = claims.find((x) => x.id === selectedClaimId)
     if (!c) return
-    const bal = c.balanceDue || 0
+    const bal = Math.round(c.balanceDue || 0)
     setPayAmount(bal)
     setTenderedCash(bal)
     setIsSplitPay(false)
@@ -477,8 +509,9 @@ export default function Billing({
 
   // When selected claim changes, update pay amount
   const handleSelectClaim = (claim: ClaimRecord) => {
+    setUserDeselected(false)
     setSelectedClaimId(claim.id)
-    const bal = claim.balanceDue || 0
+    const bal = Math.round(claim.balanceDue || 0)
     setPayAmount(bal)
     setTenderedCash(bal)
     setIsSplitPay(false)
@@ -528,16 +561,21 @@ export default function Billing({
     const curYear = new Date().getFullYear()
     const years = new Set<number>([curYear, curYear - 1, curYear - 2])
     scopedClaims.forEach((c) => {
-      const d = new Date(c.createdAt || c.dateOfService || 0)
-      if (!isNaN(d.getTime())) {
-        years.add(d.getFullYear())
+      const raw = c.createdAt || c.dateOfService
+      if (raw) {
+        const d = new Date(raw)
+        if (!isNaN(d.getTime()) && d.getFullYear() > 2000) {
+          years.add(d.getFullYear())
+        }
       }
     })
     return Array.from(years).sort((a, b) => b - a)
   }, [scopedClaims])
 
-  // ── Filtered Claims for the POS Queue ───────────────────────────────────────
-  const filteredClaims = useMemo(() => {
+  // ── All Claims in Scope matching Date / Month / Time Filters ──────────────
+  const dateFilteredClaims = useMemo(() => {
+    if (dateFilterType === "all") return scopedClaims
+
     const now = new Date()
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).getTime()
     const todayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999).getTime()
@@ -546,7 +584,40 @@ export default function Billing({
     const yestEnd = new Date(yestDate.getFullYear(), yestDate.getMonth(), yestDate.getDate(), 23, 59, 59, 999).getTime()
     const lastMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1)
 
-    const list = scopedClaims.filter((c) => {
+    return scopedClaims.filter((c) => {
+      const claimDate = getClaimDate(c)
+      const claimTime = claimDate.getTime()
+      if (isNaN(claimTime) || claimTime === 0) return false
+
+      if (dateFilterType === "today") {
+        if (claimTime < todayStart || claimTime > todayEnd) return false
+      } else if (dateFilterType === "yesterday") {
+        if (claimTime < yestStart || claimTime > yestEnd) return false
+      } else if (dateFilterType === "this_month") {
+        if (claimDate.getFullYear() !== now.getFullYear() || claimDate.getMonth() !== now.getMonth()) return false
+      } else if (dateFilterType === "last_month") {
+        if (claimDate.getFullYear() !== lastMonthDate.getFullYear() || claimDate.getMonth() !== lastMonthDate.getMonth()) return false
+      } else if (dateFilterType === "month_year") {
+        if (filterYear !== "" && claimDate.getFullYear() !== Number(filterYear)) return false
+        if (filterMonth !== "" && claimDate.getMonth() + 1 !== Number(filterMonth)) return false
+      } else if (dateFilterType === "time_range") {
+        if (fromDateTime) {
+          const fromMs = new Date(fromDateTime).getTime()
+          if (!isNaN(fromMs) && claimTime < fromMs) return false
+        }
+        if (toDateTime) {
+          const toMs = new Date(toDateTime).getTime() + (toDateTime.length === 16 ? 59999 : 0)
+          if (!isNaN(toMs) && claimTime > toMs) return false
+        }
+      }
+
+      return true
+    })
+  }, [scopedClaims, dateFilterType, filterMonth, filterYear, fromDateTime, toDateTime])
+
+  // ── Filtered Claims for the POS Queue ───────────────────────────────────────
+  const filteredClaims = useMemo(() => {
+    const list = dateFilteredClaims.filter((c) => {
       // Dept filter
       if (deptFilter !== "All") {
         const matchesMainDept = c.department === deptFilter
@@ -576,48 +647,21 @@ export default function Billing({
         if (!matchName && !matchUmr && !matchInv && !matchDept) return false
       }
 
-      // Date / Month-Year / Certain Time-to-Time Filter
-      if (dateFilterType !== "all") {
-        const claimDate = new Date(c.createdAt || c.dateOfService || 0)
-        const claimTime = claimDate.getTime()
-        if (isNaN(claimTime)) return false
-
-        if (dateFilterType === "today") {
-          if (claimTime < todayStart || claimTime > todayEnd) return false
-        } else if (dateFilterType === "yesterday") {
-          if (claimTime < yestStart || claimTime > yestEnd) return false
-        } else if (dateFilterType === "this_month") {
-          if (claimDate.getFullYear() !== now.getFullYear() || claimDate.getMonth() !== now.getMonth()) return false
-        } else if (dateFilterType === "last_month") {
-          if (claimDate.getFullYear() !== lastMonthDate.getFullYear() || claimDate.getMonth() !== lastMonthDate.getMonth()) return false
-        } else if (dateFilterType === "month_year") {
-          if (filterYear !== "" && claimDate.getFullYear() !== Number(filterYear)) return false
-          if (filterMonth !== "" && claimDate.getMonth() + 1 !== Number(filterMonth)) return false
-        } else if (dateFilterType === "time_range") {
-          if (fromDateTime) {
-            const fromMs = new Date(fromDateTime).getTime()
-            if (!isNaN(fromMs) && claimTime < fromMs) return false
-          }
-          if (toDateTime) {
-            const toMs = new Date(toDateTime).getTime() + (toDateTime.length === 16 ? 59999 : 0)
-            if (!isNaN(toMs) && claimTime > toMs) return false
-          }
-        }
-      }
-
       return true
     })
 
     return list.sort((a, b) => {
       // Newest first. The selected bill is NOT moved to the top: clicking a patient must not reorder the list.
-      const timeB = new Date(b.createdAt || b.dateOfService || 0).getTime()
-      const timeA = new Date(a.createdAt || a.dateOfService || 0).getTime()
+      const timeB = getClaimDate(b).getTime()
+      const timeA = getClaimDate(a).getTime()
       return timeB - timeA
     })
-  }, [scopedClaims, deptFilter, statusFilter, searchQuery, dateFilterType, filterMonth, filterYear, fromDateTime, toDateTime])
+  }, [dateFilteredClaims, deptFilter, statusFilter, searchQuery])
 
   // Auto-select the first matching patient in the scoped queue so the right-side billing section is immediately active
   useEffect(() => {
+    if (userDeselected) return
+
     if (filteredClaims.length > 0) {
       // Functional update: a bill preselected in this same render (a deep
       // link from the dashboard, ER or registration) must win over the
@@ -628,7 +672,7 @@ export default function Billing({
     } else {
       setSelectedClaimId(null)
     }
-  }, [filteredClaims, selectedClaimId])
+  }, [filteredClaims, userDeselected])
 
   // ── Financial Metrics Computation ───────────────────────────────────────────
   const metrics = useMemo(() => {
@@ -668,14 +712,14 @@ export default function Billing({
     }
   }, [scopedClaims, paymentsList, scopeDef])
 
-  // Metrics specific to current filtered bills
+  // Metrics specific to current filtered bills across the active period (independent of queue status filter)
   const filteredMetrics = useMemo(() => {
-    const totalCollected = filteredClaims.reduce((sum, c) => sum + (c.amountPaid || 0), 0)
-    const totalOutstanding = filteredClaims.reduce((sum, c) => sum + (c.balanceDue || 0), 0)
-    const totalBilled = filteredClaims.reduce((sum, c) => sum + (c.totalAmount || 0), 0)
-    const pendingCount = filteredClaims.filter((c) => (c.balanceDue || 0) > 0).length
+    const totalCollected = dateFilteredClaims.reduce((sum, c) => sum + (c.amountPaid || 0), 0)
+    const totalOutstanding = dateFilteredClaims.reduce((sum, c) => sum + (c.balanceDue || 0), 0)
+    const totalBilled = dateFilteredClaims.reduce((sum, c) => sum + (c.totalAmount || 0), 0)
+    const pendingCount = dateFilteredClaims.filter((c) => (c.balanceDue || 0) > 0).length
     return { totalCollected, totalOutstanding, totalBilled, pendingCount }
-  }, [filteredClaims])
+  }, [dateFilteredClaims])
 
   // ── Payment Processing Handlers ────────────────────────────────────────────
   const handleInitiatePayment = (e: React.FormEvent) => {
@@ -689,6 +733,18 @@ export default function Billing({
       showToast("Please enter a valid payment amount greater than ₹0", "error")
       return
     }
+
+    if (isSplitPay) {
+      const sum = (splitCashAmount || 0) + (splitDigitalAmount || 0)
+      if (sum !== payAmount) {
+        setSplitDigitalAmount(Math.max(0, payAmount - (splitCashAmount || 0)))
+      }
+    } else if (payMode === "Cash") {
+      if ((tenderedCash || 0) < payAmount) {
+        setTenderedCash(payAmount)
+      }
+    }
+
     setShowConfirmPayModal(true)
   }
 
@@ -725,28 +781,15 @@ export default function Billing({
       const hasDiag =
         clearanceStatus.hasLabOrders || clearanceStatus.hasRadStudies
 
-      // Only dispatch departmental clearance when the bill is FULLY SETTLED (balanceDue <= 0)
+      // If fully settled and diagnostic orders exist, prompt the cashier via postPayClearanceModal
       if ((claim.balanceDue || 0) <= 0 && hasDiag) {
-        if (clearanceStatus.hasLabOrders) {
-          BillingDatabase.dispatchClearanceToDepartment(
-            claim.patientName,
-            "Laboratory",
-            payment.receiptNo,
-            clearanceStatus.labTestNames.join(" + ")
-          )
-        }
-        if (clearanceStatus.hasRadStudies) {
-          BillingDatabase.dispatchClearanceToDepartment(
-            claim.patientName,
-            "Radiology",
-            payment.receiptNo,
-            clearanceStatus.radStudyNames.join(" + ")
-          )
-        }
+        setShowReceiptModal(false)
+        setPostPayClearanceModal({ claim, payment })
+      } else {
+        setReceiptData({ claim, payment })
+        setShowReceiptModal(true)
       }
 
-      setReceiptData({ claim, payment })
-      setShowReceiptModal(true)
       showToast(
         `✓ Payment of ₹${payAmount.toLocaleString("en-IN")} recorded successfully! Receipt ${payment.receiptNo} generated.`,
         "success",
@@ -997,6 +1040,10 @@ export default function Billing({
       showToast("Patient name is required", "error")
       return
     }
+    if (!quickAmount || quickAmount <= 0) {
+      showToast("Bill amount must be greater than ₹0", "error")
+      return
+    }
 
     try {
       const umr =
@@ -1006,9 +1053,9 @@ export default function Billing({
           id: `ITEM-${Date.now()}`,
           description: quickService,
           category:
-            billableItems().find((i) => i.name.toLowerCase() === quickService.trim().toLowerCase())?.category ||
+            billableItems.find((i) => i.name.toLowerCase() === quickService.trim().toLowerCase())?.category ||
             (quickDept === "Laboratory" ? "Laboratory" : quickDept === "Radiology" ? "Radiology / Imaging" : "Consultation"),
-          cptCode: billableItems().find((i) => i.name.toLowerCase() === quickService.trim().toLowerCase())?.cpt || "",
+          cptCode: billableItems.find((i) => i.name.toLowerCase() === quickService.trim().toLowerCase())?.cpt || "",
           quantity: 1,
           unitPrice: quickAmount,
           total: quickAmount,
@@ -1045,6 +1092,9 @@ export default function Billing({
       setShowQuickBillModal(false)
       setQuickPatientName("")
       setQuickUmr("")
+      setQuickService("")
+      setQuickAmount(0)
+      setUserDeselected(false)
       setSelectedClaimId(newClaim.id)
       setPayAmount(newClaim.balanceDue || 0)
       showToast(
@@ -1060,7 +1110,8 @@ export default function Billing({
   // ── Export CSV Handler ──────────────────────────────────────────────────────
   const handleExportCSV = () => {
     try {
-      const csv = BillingDatabase.exportClaimsToCSV(filteredClaims)
+      const claimsToExport = filteredClaims.length > 0 ? filteredClaims : dateFilteredClaims
+      const csv = BillingDatabase.exportClaimsToCSV(claimsToExport)
       const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" })
       const url = URL.createObjectURL(blob)
       const link = document.createElement("a")
@@ -1080,7 +1131,7 @@ export default function Billing({
       document.body.appendChild(link)
       link.click()
       document.body.removeChild(link)
-      showToast(`Billing & Revenue CSV downloaded (${filteredClaims.length} bills)!`, "success")
+      showToast(`Billing & Revenue CSV downloaded (${claimsToExport.length} bills)!`, "success")
     } catch {
       showToast("Failed to export CSV", "error")
     }
@@ -1156,7 +1207,7 @@ export default function Billing({
               tone="blue"
               icon={Receipt}
               label={dateFilterType !== "all" ? "Period Bills" : (scope === "all" ? "Active Patient Accounts" : "Bills to settle")}
-              value={String(dateFilterType !== "all" ? filteredClaims.length : (scope === "all" ? scopedClaims.length : metrics.pendingBillsCount))}
+              value={String(dateFilterType !== "all" ? dateFilteredClaims.length : (scope === "all" ? scopedClaims.length : metrics.pendingBillsCount))}
               sub={dateFilterType !== "all" ? `Gross: ${inr(filteredMetrics.totalBilled)}` : (scopeDef.departments ? scopeDef.departments.join(" · ") : "All departments")}
             />
             {scope === "ip" ? (
@@ -1557,7 +1608,7 @@ export default function Billing({
                     // Only admissions can be billed to insurance; OP is patient-pay.
                     const cashless = isCashlessEligible(selectedClaim)
                     const tone = deptTone(selectedClaim.department)
-                    const balance = selectedClaim.balanceDue || 0
+                    const balance = Math.round(selectedClaim.balanceDue || 0)
                     const los = daysSince(selectedClaim.dateOfService)
                     const bedCharges = selectedClaim.items
                       .filter((i) => i.category === "Room / Bed Charges")
@@ -1620,7 +1671,10 @@ export default function Billing({
                           </div>
                           <button
                             type="button"
-                            onClick={() => setSelectedClaimId(null)}
+                            onClick={() => {
+                              setUserDeselected(true)
+                              setSelectedClaimId(null)
+                            }}
                             className="px-3 py-1 bg-slate-100 border border-slate-300 hover:bg-slate-200 text-slate-700 text-[11.5px] font-bold rounded-xs transition-colors cursor-pointer shrink-0"
                           >
                             Deselect Patient
@@ -2058,11 +2112,12 @@ export default function Billing({
                                 <input
                                   type="number"
                                   required
+                                  step={1}
                                   min={1}
                                   max={balance}
-                                  value={Number.isFinite(payAmount) ? payAmount : ""}
+                                  value={Number.isFinite(payAmount) ? Math.round(payAmount) : ""}
                                   onChange={(e) =>
-                                    setPayAmount(Math.min(balance, Math.max(0, Number(e.target.value) || 0)))
+                                    setPayAmount(Math.min(balance, Math.max(0, Math.round(Number(e.target.value) || 0))))
                                   }
                                   className={`${fieldCls} text-[15px] font-bold`}
                                 />
@@ -2610,7 +2665,7 @@ export default function Billing({
                   required
                   value={quickPatientName}
                   onChange={(e) => setQuickPatientName(e.target.value)}
-                  placeholder="e.g. Rahul Verma"
+                  placeholder="e.g. Patient Name"
                   className="w-full px-3 py-1.5 bg-white border border-slate-300 text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none"
                 />
               </div>
@@ -2662,7 +2717,7 @@ export default function Billing({
                   className="w-full px-3 py-1.5 bg-white border border-slate-300 text-xs"
                 />
                 <datalist id="billing-priced-items">
-                  {billableItems().map((i) => (
+                  {billableItems.map((i) => (
                     <option key={`${i.category}-${i.name}`} value={i.name}>{`₹${i.price}`}</option>
                   ))}
                 </datalist>
@@ -2750,9 +2805,74 @@ interface UmrLedger {
 
 function UnifiedBillView() {
   const [patientId, setPatientId] = useState("")
-  const [ledger, setLedger] = useState<UmrLedger | null>(null)
+  const [ledger, setLedger] = useState<(UmrLedger & { patient_name?: string }) | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [directory, setDirectory] = useState<
+    Array<{ patient_id: string; patient_name: string; invoice_count: number; total_amount: number; due_amount: number }>
+  >([])
+
+  useEffect(() => {
+    let cancelled = false
+    const loadDirectory = async () => {
+      const byPatient = new Map<
+        string,
+        { patient_id: string; patient_name: string; invoice_count: number; total_amount: number; due_amount: number }
+      >()
+
+      try {
+        for (const l of BillingDatabase.getAllUmrLedgers()) {
+          if (!l.umr || !l.invoices?.length) continue
+          const total = l.invoices.reduce((a, x) => a + Number(x.totalAmount || 0), 0)
+          const paid = l.invoices.reduce((a, x) => a + Number(x.amountPaid || 0), 0)
+          byPatient.set(l.umr.toUpperCase(), {
+            patient_id: l.umr,
+            patient_name: l.patientName || l.umr,
+            invoice_count: l.invoices.length,
+            total_amount: total,
+            due_amount: Math.max(0, total - paid),
+          })
+        }
+      } catch {}
+
+      try {
+        const invRes = await apiFetch<{
+          invoices?: Array<{
+            patient_id?: string
+            patient_name?: string
+            invoice_no?: string
+            total_amount?: number
+            paid_amount?: number
+            due_amount?: number
+          }>
+        }>("/api/billing/invoices?include=items")
+        for (const inv of invRes?.invoices || []) {
+          const pid = String(inv.patient_id || "").trim()
+          if (!pid) continue
+          const key = pid.toUpperCase()
+          const cur = byPatient.get(key) || {
+            patient_id: pid,
+            patient_name: inv.patient_name || pid,
+            invoice_count: 0,
+            total_amount: 0,
+            due_amount: 0,
+          }
+          cur.invoice_count += 1
+          cur.total_amount += Number(inv.total_amount || 0)
+          cur.due_amount += Number(inv.due_amount ?? Math.max(0, Number(inv.total_amount || 0) - Number(inv.paid_amount || 0)))
+          byPatient.set(key, cur)
+        }
+      } catch {}
+
+      if (!cancelled) {
+        setDirectory(Array.from(byPatient.values()).sort((a, b) => b.total_amount - a.total_amount))
+      }
+    }
+    void loadDirectory()
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const search = async (id: string) => {
     const rawQuery = id.trim()
@@ -2760,56 +2880,101 @@ function UnifiedBillView() {
     setLoading(true)
     setError(null)
 
-    // Resolve patient query to actual UMR if name or partial was entered
+    const qLower = rawQuery.toLowerCase()
     let targetUmr = rawQuery
-    const allLedgers = BillingDatabase.getAllUmrLedgers()
-    const matchingLedger = allLedgers.find((l) =>
-      l.umr.toLowerCase() === rawQuery.toLowerCase() ||
-      l.patientName.toLowerCase().includes(rawQuery.toLowerCase()) ||
-      (l.mrn && l.mrn.toLowerCase() === rawQuery.toLowerCase())
-    )
-    if (matchingLedger) {
-      targetUmr = matchingLedger.umr
+    let resolvedName = ""
+
+    // 1. Resolve from local BillingDatabase (UMR, MRN, Name, or Invoice No)
+    try {
+      const allLedgers = BillingDatabase.getAllUmrLedgers()
+      const matchingLedger = allLedgers.find(
+        (l) =>
+          (l.umr || "").toLowerCase() === qLower ||
+          (l.mrn || "").toLowerCase() === qLower ||
+          (l.patientName || "").toLowerCase().includes(qLower) ||
+          (l.invoices || []).some((inv) => (inv.invoiceNo || "").toLowerCase() === qLower),
+      )
+      if (matchingLedger) {
+        targetUmr = matchingLedger.umr
+        resolvedName = matchingLedger.patientName || ""
+      }
+    } catch {}
+
+    // 2. If not resolved locally, resolve from backend /api/patients and /api/billing/invoices
+    if (targetUmr === rawQuery) {
+      try {
+        const ptRes = await apiFetch<{
+          patients?: Array<{ patient_id: string; name?: string; last_name?: string }>
+        }>(`/api/patients?q=${encodeURIComponent(rawQuery)}`)
+        const pts = ptRes?.patients || []
+        const exact =
+          pts.find((p) => p.patient_id.toLowerCase() === qLower) ||
+          pts.find((p) => `${p.name || ""} ${p.last_name || ""}`.trim().toLowerCase().includes(qLower))
+        if (exact?.patient_id) {
+          targetUmr = exact.patient_id
+          resolvedName = `${exact.name || ""} ${exact.last_name || ""}`.trim()
+        }
+      } catch {}
+    }
+
+    if (targetUmr === rawQuery) {
+      const dirMatch = directory.find(
+        (d) =>
+          d.patient_id.toLowerCase() === qLower ||
+          d.patient_name.toLowerCase().includes(qLower),
+      )
+      if (dirMatch) {
+        targetUmr = dirMatch.patient_id
+        resolvedName = dirMatch.patient_name
+      }
     }
 
     // Local ledger (every bill raised in this app across all departments)
     const fromLocal = (): UmrLedger | null => {
-      const l = BillingDatabase.getUmrLedger(targetUmr)
-      if (!l || !l.invoices.length) return null
-      const invoices: RealInvoice[] = l.invoices.map((c, i) => ({
-        id: i + 1,
-        invoice_no: c.invoiceNo,
-        module: c.department,
-        total_amount: Number(c.totalAmount || 0),
-        paid_amount: Number(c.amountPaid || 0),
-        due_amount: Math.max(0, Number(c.totalAmount || 0) - Number(c.amountPaid || 0)),
-        payment_status: (Number(c.balanceDue || 0) <= 0 || (Number(c.amountPaid || 0) >= Number(c.totalAmount || 0)))
-          ? "paid"
-          : (Number(c.amountPaid || 0) > 0 ? "partial" : "unpaid"),
-        created_at: c.createdAt || c.dateOfService || new Date().toISOString(),
-        items: c.items.map((it, j) => ({
-          id: j + 1,
-          description: it.description,
-          category: it.category,
-          quantity: it.quantity,
-          unit_price: it.unitPrice,
-          total: it.total,
-          insurance_covered: it.insuranceCovered || 0,
-          patient_payable: it.patientPayable,
-        })),
-      }))
-      const totalAmount = invoices.reduce((a, x) => a + x.total_amount, 0)
-      const paidAmount = invoices.reduce((a, x) => a + x.paid_amount, 0)
-      const dueAmount = Math.max(0, totalAmount - paidAmount)
-      return {
-        patient_id: l.umr,
-        invoices,
-        totals: {
-          total_amount: totalAmount,
-          paid_amount: paidAmount,
-          due_amount: dueAmount,
-          invoice_count: invoices.length,
-        },
+      try {
+        const l = BillingDatabase.getUmrLedger(targetUmr)
+        if (!l || !l.invoices.length) return null
+        if (!resolvedName && l.patientName) resolvedName = l.patientName
+        const invoices: RealInvoice[] = l.invoices.map((c, i) => ({
+          id: i + 1,
+          invoice_no: c.invoiceNo,
+          module: c.department,
+          total_amount: Number(c.totalAmount || 0),
+          paid_amount: Number(c.amountPaid || 0),
+          due_amount: Math.max(0, Number(c.totalAmount || 0) - Number(c.amountPaid || 0)),
+          payment_status:
+            Number(c.balanceDue || 0) <= 0 || Number(c.amountPaid || 0) >= Number(c.totalAmount || 0)
+              ? "paid"
+              : Number(c.amountPaid || 0) > 0
+                ? "partial"
+                : "unpaid",
+          created_at: c.createdAt || c.dateOfService || new Date().toISOString(),
+          items: (c.items || []).map((it, j) => ({
+            id: j + 1,
+            description: it.description,
+            category: it.category,
+            quantity: it.quantity,
+            unit_price: it.unitPrice,
+            total: it.total,
+            insurance_covered: it.insuranceCovered || 0,
+            patient_payable: it.patientPayable,
+          })),
+        }))
+        const totalAmount = invoices.reduce((a, x) => a + x.total_amount, 0)
+        const paidAmount = invoices.reduce((a, x) => a + x.paid_amount, 0)
+        const dueAmount = Math.max(0, totalAmount - paidAmount)
+        return {
+          patient_id: l.umr,
+          invoices,
+          totals: {
+            total_amount: totalAmount,
+            paid_amount: paidAmount,
+            due_amount: dueAmount,
+            invoice_count: invoices.length,
+          },
+        }
+      } catch {
+        return null
       }
     }
 
@@ -2848,16 +3013,20 @@ function UnifiedBillView() {
       const totalPaid = mergedInvoices.reduce((a, x) => a + Number(x.paid_amount || 0), 0)
       const totalDue = Math.max(0, totalBilled - totalPaid)
 
-      const best: UmrLedger | null = mergedInvoices.length > 0 ? {
-        patient_id: data?.patient_id || local?.patient_id || targetUmr,
-        invoices: mergedInvoices,
-        totals: {
-          total_amount: totalBilled,
-          paid_amount: totalPaid,
-          due_amount: totalDue,
-          invoice_count: mergedInvoices.length,
-        },
-      } : null
+      const best: (UmrLedger & { patient_name?: string }) | null =
+        mergedInvoices.length > 0
+          ? {
+              patient_id: data?.patient_id || local?.patient_id || targetUmr,
+              patient_name: resolvedName || undefined,
+              invoices: mergedInvoices,
+              totals: {
+                total_amount: totalBilled,
+                paid_amount: totalPaid,
+                due_amount: totalDue,
+                invoice_count: mergedInvoices.length,
+              },
+            }
+          : null
 
       setLedger(best)
       if (!best || !best.invoices.length) {
@@ -2865,7 +3034,7 @@ function UnifiedBillView() {
       }
     } catch {
       const local = fromLocal()
-      setLedger(local)
+      setLedger(local ? { ...local, patient_name: resolvedName || undefined } : null)
       if (!local) setError(`No invoices found for patient query "${rawQuery}".`)
     } finally {
       setLoading(false)
@@ -2897,7 +3066,7 @@ function UnifiedBillView() {
         <div className="flex gap-2">
           <input
             type="text"
-            placeholder="Patient ID, UMR, or Name (e.g. UMR10001, PAT-1042, Rahul)"
+            placeholder="Patient ID, UMR, or Name (e.g. UMR-1001, PAT-1001)"
             value={patientId}
             onChange={(e) => setPatientId(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && search(patientId)}
@@ -2913,10 +3082,42 @@ function UnifiedBillView() {
           </button>
         </div>
         {error && <p className="text-xs text-rose-600 font-medium mt-2">{error}</p>}
+        {directory.length > 0 && (
+          <div className="mt-3 pt-3 border-t border-slate-100">
+            <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+              Patients with Recorded Bills ({directory.length})
+            </div>
+            <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+              {directory.slice(0, 20).map((d) => (
+                <button
+                  key={d.patient_id}
+                  type="button"
+                  onClick={() => {
+                    setPatientId(d.patient_id)
+                    void search(d.patient_id)
+                  }}
+                  className="px-2.5 py-1 text-[11px] bg-slate-50 hover:bg-blue-50 border border-slate-200 hover:border-blue-300 rounded text-slate-700 hover:text-blue-700 font-medium cursor-pointer transition-colors"
+                >
+                  <span className="font-mono font-bold">{d.patient_id}</span>
+                  {d.patient_name && d.patient_name !== d.patient_id ? ` · ${d.patient_name}` : ""}
+                  {" · "}
+                  <span className="text-slate-500">₹{Math.round(d.total_amount).toLocaleString("en-IN")}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {ledger && ledger.invoices.length > 0 && (
         <>
+          <div className="bg-white border border-slate-200 px-4 py-2.5 flex items-center justify-between flex-wrap gap-2 shadow-2xs">
+            <div className="text-xs text-slate-700">
+              Showing Unified Bill for{" "}
+              <strong className="text-slate-900">{ledger.patient_name || ledger.patient_id}</strong>{" "}
+              <span className="font-mono text-slate-500">({ledger.patient_id})</span>
+            </div>
+          </div>
           {/* Financial Overview Cards */}
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
             <div className="bg-white border border-slate-200 p-3 shadow-2xs">

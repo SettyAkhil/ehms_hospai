@@ -640,8 +640,31 @@ class SurgeryDbService {
     try {
       const raw = localStorage.getItem(CACHE_KEY)
       if (raw) {
-        this.cases = JSON.parse(raw)
-        this.cases = (this.cases || []).filter(c => c && !String(c.id).startsWith("SURG-10") && !String(c.id).startsWith("SURG-11"))
+        const parsed: SurgicalCase[] = JSON.parse(raw)
+        this.cases = (parsed || []).filter((c) => {
+          if (!c) return false
+          const pName = String(c.patientName || "").toLowerCase()
+          const mrn = String(c.mrn || "").toLowerCase()
+          const proc = String(c.procedureName || "").toLowerCase()
+          const surg = String(c.surgeon || "").toLowerCase()
+          if (
+            pName.includes("chopper") ||
+            pName.includes("demo") ||
+            pName.includes("test") ||
+            mrn.includes("er-pat-108029") ||
+            proc.includes("chopper") ||
+            surg.includes("adams") ||
+            surg.includes("rodriguez") ||
+            String(c.id).startsWith("SURG-10") ||
+            String(c.id).startsWith("SURG-11")
+          ) {
+            return false
+          }
+          return true
+        })
+        if (this.cases.length !== parsed.length) {
+          localStorage.setItem(CACHE_KEY, JSON.stringify(this.cases))
+        }
       } else {
         this.cases = []
       }
@@ -688,16 +711,14 @@ class SurgeryDbService {
   public async refresh(): Promise<SurgicalCase[]> {
     try {
       const res = await apiFetch<{ cases: any[] }>("/api/ot/cases")
-      if (res?.cases && res.cases.length > 0) {
+      if (res && Array.isArray(res.cases)) {
         this.cases = res.cases.map(toSurgicalCase)
-      } else if (!this.cases || this.cases.length === 0) {
-        this.cases = []
+      } else {
+        this.loadFromCache()
       }
       this.saveToCache()
     } catch {
-      if (!this.cases || this.cases.length === 0) {
-        this.cases = []
-      }
+      this.loadFromCache()
     }
     this.notifyListeners()
     return this.getCases()

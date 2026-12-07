@@ -1,0 +1,307 @@
+# EHMS production stack: high availability, multi-tenant.
+#
+#   cp deploy/.env.prod.example deploy/.env.prod       # fill in every value; put TLS certificates in deploy/nginx/certs/
+#   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod up -d --build
+#
+#   internet -> nginx (TLS, rate limits, upload limits)
+#                 |-- /hms-api/*  -> backend x2 (Gunicorn / Flask) -> pgbouncer -> db-primary ==WAL stream==> db-replica
+#                 |                      |-> redis (rate limits, AI circuit breaker, Celery broker)
+#                 |                      '-> vllm (AI review, over a guarded, time-limited call)
+#                 '-- everything else -> web (React app + sync)           celery-worker -> redis / pgbouncer
+#
+# Start-up order, enforced by depends_on, every step idempotent:
+#   db-primary healthy -> db-roles (create ehms_owner / ehms_app_user)  -> migrate (schema + seeding, AS THE OWNER)
+#   -> db-rls (row-level security policies)  -> backend, celery-worker (AS THE LIMITED RUNTIME ROLE, no owner credentials)
+#
+# Only nginx publishes ports. The owner credentials exist only in: migrate, db-rls, db-roles, audit-maintenance (never in the web tier).
+name: ehms-prod
+
+x-runtime-env: &runtime-env
+  APP_ENV: production
+  TRUST_PROXY: "true"
+  # through PgBouncer, as the limited role (it owns nothing and cannot bypass row-level security). No DATABASE_ADMIN_URL here, on purpose.
+  DATABASE_URL: postgresql://ehms_app_user:${APP_DB_PASSWORD:?set APP_DB_PASSWORD}@pgbouncer:6432/${POSTGRES_DB:-hospai}
+  EHMS_SKIP_BOOTSTRAP: "true"            # schema and seeding belong to the migrate job, not to every replica
+  PG_POOL_MIN: "1"
+  PG_POOL_MAX: "10"                      # must be >= Gunicorn threads per worker (8): the pool raises when empty, it does not wait
+  REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379/0
+  CELERY_BROKER_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
+  CELERY_TASK_ALWAYS_EAGER: "false"      # background tasks go to the worker, not into the request thread
+  SESSION_PEPPER: ${SESSION_PEPPER:?set SESSION_PEPPER (random, 32+ chars)}
+  SESSION_COOKIE_SECURE: "true"
+  SESSION_COOKIE_SAMESITE: Lax
+  SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-12}
+  PUBLIC_BASE_URL: ${PUBLIC_APP_URL:-}
+  VLLM_BASE_URL: http://vllm:8700/v1
+  AI_REVIEW_TIMEOUT_SECONDS: ${AI_REVIEW_TIMEOUT_SECONDS:-2.5}
+  AI_MAX_CONCURRENT: ${AI_MAX_CONCURRENT:-2}
+  AI_BREAKER_FAILURES: ${AI_BREAKER_FAILURES:-3}
+  AI_BREAKER_COOLDOWN_SECONDS: ${AI_BREAKER_COOLDOWN_SECONDS:-30}
+
+x-owner-db-env: &owner-db-env
+  APP_ENV: production
+  DATABASE_ADMIN_URL: postgresql://ehms_owner:${OWNER_DB_PASSWORD:?set OWNER_DB_PASSWORD}@db:5432/${POSTGRES_DB:-hospai}
+  DATABASE_URL: postgresql://ehms_owner:${OWNER_DB_PASSWORD}@db:5432/${POSTGRES_DB:-hospai}
+
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+  # ------------------------------------------------------------------ database: primary + streaming standby --------------------
+  db-primary:
+    <<: *restart
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-hospai}
+      POSTGRES_USER: ${POSTGRES_USER:-hospai}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+      REPLICATION_PASSWORD: ${REPLICATION_PASSWORD:?set REPLICATION_PASSWORD}
+      TZ: UTC
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - max_wal_senders=10
+      - -c
+      - max_replication_slots=10
+      - -c
+      - wal_keep_size=1GB
+      - -c
+      - archive_mode=on
+      - -c
+      # every finished WAL segment is copied to the archive (never overwriting one): the basis of point-in-time recovery
+      - archive_command=test ! -f /wal_archive/%f && cp %p /wal_archive/%f
+      - -c
+      - archive_timeout=300
+      - -c
+      - max_connections=200
+      - -c
+      - timezone=UTC
+      - -c
+      - password_encryption=scram-sha-256
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - wal_archive:/wal_archive
+      - ./postgres/primary-init:/docker-entrypoint-initdb.d:ro
+    networks:
+      default:
+        aliases: [db]                      # pgbouncer.ini and the one-off jobs reach the primary as "db"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-hospai} -d ${POSTGRES_DB:-hospai}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  db-replica:
+    <<: *restart
+    image: postgres:16
+    entrypoint: ["sh", "/replica-entrypoint.sh"]
+    environment:
+      PRIMARY_HOST: db-primary
+      REPLICATION_PASSWORD: ${REPLICATION_PASSWORD}
+      TZ: UTC
+    volumes:
+      - pgreplica:/var/lib/postgresql/data
+      - ./postgres/replica-entrypoint.sh:/replica-entrypoint.sh:ro
+    depends_on:
+      db-primary: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-hospai}"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+
+  db-backup:
+    <<: *restart
+    image: postgres:16
+    entrypoint: ["sh", "/backup.sh"]
+    environment:
+      PRIMARY_HOST: db-primary
+      REPLICATION_PASSWORD: ${REPLICATION_PASSWORD}
+      BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+    volumes:
+      - pgbackups:/backups
+      - wal_archive:/wal_archive
+      - ./postgres/backup.sh:/backup.sh:ro
+    depends_on:
+      db-primary: {condition: service_healthy}
+
+  # ------------------------------------------------------------------ one-off jobs (idempotent; run on every `up`) -------------------
+  db-roles:
+    image: postgres:16
+    restart: "no"
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
+      OWNER_DB_PASSWORD: ${OWNER_DB_PASSWORD}
+    volumes:
+      - ./db:/sql:ro
+    command: >
+      sh -c 'psql -h db -U ${POSTGRES_USER:-hospai} -d ${POSTGRES_DB:-hospai} -v ON_ERROR_STOP=1
+      -v app_password="$$APP_DB_PASSWORD" -v owner_password="$$OWNER_DB_PASSWORD" -f /sql/01_runtime_role.sql'
+    depends_on:
+      db-primary: {condition: service_healthy}
+
+  migrate:
+    build: {context: .., dockerfile: deploy/backend.Dockerfile}
+    image: ehms-backend
+    restart: "no"
+    environment:
+      <<: *owner-db-env
+      SESSION_PEPPER: ${SESSION_PEPPER}
+      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:?set INITIAL_ADMIN_PASSWORD (8+ chars, change after first login)}
+      SEED_INITIAL_ADMIN: "true"
+    command: ["python", "-m", "utils.bootstrap"]
+    depends_on:
+      db-roles: {condition: service_completed_successfully}
+
+  db-rls:
+    image: postgres:16
+    restart: "no"
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./db:/sql:ro
+    command: ["sh", "-c", "psql -h db -U ${POSTGRES_USER:-hospai} -d ${POSTGRES_DB:-hospai} -v ON_ERROR_STOP=1 -f /sql/02_row_level_security.sql"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
+  # ------------------------------------------------------------------ connection pooling -----------------------------------------
+  pgbouncer:
+    <<: *restart
+    build: {context: .., dockerfile: deploy/pgbouncer/Dockerfile}
+    image: ehms-pgbouncer
+    environment:
+      APP_DB_USER: ehms_app_user
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
+      PGBOUNCER_ADMIN_PASSWORD: ${PGBOUNCER_ADMIN_PASSWORD:-}
+    depends_on:
+      db-roles: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/6432' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    <<: *restart
+    image: redis:7-alpine
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD}", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # ------------------------------------------------------------------ application tier ------------------------------------------
+  backend:
+    <<: *restart
+    build: {context: .., dockerfile: deploy/backend.Dockerfile}
+    image: ehms-backend
+    environment: *runtime-env
+    deploy:
+      replicas: ${BACKEND_REPLICAS:-2}
+    expose: ["8010"]
+    depends_on:
+      db-rls: {condition: service_completed_successfully}
+      pgbouncer: {condition: service_started}
+      redis: {condition: service_healthy}
+
+  celery-worker:
+    <<: *restart
+    build: {context: .., dockerfile: deploy/backend.Dockerfile}
+    image: ehms-backend
+    environment: *runtime-env
+    command: ["celery", "-A", "celery_worker", "worker", "--loglevel=INFO", "--concurrency=${CELERY_CONCURRENCY:-4}"]
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A celery_worker inspect ping -d celery@$$HOSTNAME --timeout 5 || exit 1"]
+      interval: 60s
+      timeout: 15s
+      retries: 3
+    depends_on:
+      db-rls: {condition: service_completed_successfully}
+      pgbouncer: {condition: service_started}
+      redis: {condition: service_healthy}
+
+  web:
+    <<: *restart
+    build: {context: .., dockerfile: deploy/web.Dockerfile}
+    image: ehms-web
+    environment:
+      PORT: "8443"
+      BACKEND_URL: http://backend:8010
+      SYNC_AUTH_URL: http://backend:8010/api/auth/session
+      VLLM_URL: http://vllm:8700
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-}
+      TRUST_PROXY: "true"
+      DATA_DIR: /data
+    volumes:
+      - webdata:/data
+    expose: ["8443"]
+    depends_on:
+      - backend
+
+  # keeps the audit-log partitions created ahead of time; the only long-running service besides the migrate job that holds owner credentials
+  audit-maintenance:
+    <<: *restart
+    build: {context: .., dockerfile: deploy/backend.Dockerfile}
+    image: ehms-backend
+    environment: *owner-db-env
+    command: ["sh", "-c", "while true; do python -m utils.audit_partitions || echo 'audit partition maintenance failed' >&2; sleep 86400; done"]
+    depends_on:
+      db-rls: {condition: service_completed_successfully}
+
+  # ------------------------------------------------------------------ AI model server -------------------------------------------
+  # Needs an NVIDIA GPU and the NVIDIA container toolkit. If the model runs on another host, delete this service and set VLLM_BASE_URL
+  # (backend) and VLLM_URL (web) to that host. The backend treats the model as optional: a slow or absent model never delays the safety check.
+  vllm:
+    <<: *restart
+    image: vllm/vllm-openai:latest
+    command: ["--model", "${VLLM_MODEL:?set VLLM_MODEL}", "--port", "8700", "--max-model-len", "${VLLM_MAX_MODEL_LEN:-8192}"]
+    environment:
+      HF_TOKEN: ${HF_TOKEN:-}
+    volumes:
+      - hfcache:/root/.cache/huggingface
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - {driver: nvidia, count: 1, capabilities: [gpu]}
+    expose: ["8700"]
+    ipc: host
+
+  # ------------------------------------------------------------------ the only published service ---------------------------------
+  nginx:
+    <<: *restart
+    image: nginx:1.27-alpine
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/proxy_common.conf:/etc/nginx/proxy_common.conf:ro
+      - ./nginx/certs:/etc/nginx/certs:ro
+    depends_on:
+      - backend
+      - web
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/healthz || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  pgdata:
+  pgreplica:
+  wal_archive:
+  pgbackups:
+  redisdata:
+  webdata:
+  hfcache:

@@ -1,0 +1,97 @@
+kind,term,value
+abbreviation,htn,hypertension
+abbreviation,t2dm,type 2 diabetes mellitus
+abbreviation,dm2,type 2 diabetes mellitus
+abbreviation,niddm,type 2 diabetes mellitus
+abbreviation,t1dm,type 1 diabetes mellitus
+abbreviation,uti,urinary tract infection
+abbreviation,cap,community acquired pneumonia
+abbreviation,copd,chronic obstructive pulmonary disease
+abbreviation,ckd,chronic kidney disease
+abbreviation,aki,acute kidney injury
+abbreviation,cad,coronary artery disease
+abbreviation,ihd,ischemic heart disease
+abbreviation,acs,acute coronary syndrome
+abbreviation,gerd,gastroesophageal reflux disease
+abbreviation,urti,upper respiratory tract infection
+abbreviation,lrti,lower respiratory tract infection
+abbreviation,chf,heart failure
+abbreviation,hf,heart failure
+abbreviation,af,atrial fibrillation
+abbreviation,dvt,deep vein thrombosis
+abbreviation,tb,tuberculosis
+noise,a,
+noise,acute,
+noise,an,
+noise,and,
+noise,are,
+noise,at,
+noise,bd,
+noise,c/o,
+noise,cap,
+noise,capsule,
+noise,case,
+noise,chronic,
+noise,complaint,
+noise,complaints,
+noise,day,
+noise,days,
+noise,disease,
+noise,disorder,
+noise,for,
+noise,had,
+noise,has,
+noise,have,
+noise,history,
+noise,hx,
+noise,in,
+noise,inj,
+noise,is,
+noise,k/c/o,
+noise,known,
+noise,likely,
+noise,management,
+noise,mg,
+noise,mild,
+noise,ml,
+noise,moderate,
+noise,months,
+noise,od,
+noise,of,
+noise,on,
+noise,patient,
+noise,presented,
+noise,presenting,
+noise,presents,
+noise,probable,
+noise,pt,
+noise,severe,
+noise,since,
+noise,stage,
+noise,suspected,
+noise,syndrome,
+noise,syp,
+noise,tab,
+noise,tablet,
+noise,tds,
+noise,the,
+noise,to,
+noise,treatment,
+noise,type,
+noise,was,
+noise,week,
+noise,weeks,
+noise,with,
+noise,without,
+noise,x,
+noise,year,
+noise,years,
+noise,yrs,
+non_allopathic,siddha,
+non_allopathic,ayush,
+non_allopathic,ayurved,
+non_allopathic,homoeo,
+non_allopathic,homeo,
+non_allopathic,unani,
+non_allopathic,yoga,
+non_allopathic,naturopath,

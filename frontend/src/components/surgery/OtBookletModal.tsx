@@ -129,7 +129,7 @@ export const OtBookletModal: React.FC<OtBookletModalProps> = ({
     prepXrayReports: "Enclosed",
     prepLabReports: "Enclosed",
     prepHandoffBy: "RN Pham (Ward)",
-    prepTakenOverBy: "RN Murphy (OT Nurse)",
+    prepTakenOverBy: "Staff Nurse (OT)",
 
     // Page 10: WHO 3-Phase
     whoSignIn: true,
@@ -158,7 +158,7 @@ export const OtBookletModal: React.FC<OtBookletModalProps> = ({
     operativeFindings: "Procedure proceeded routinely. Gallbladder inflamed with multiple calculi. No bile duct injury.",
     preOpDiagnosis: "Symptomatic Cholelithiasis",
     postOpDiagnosis: "Chronic Calculous Cholecystitis",
-    asstSurgeons: "Dr. Patel",
+    asstSurgeons: "",
     skinPrep: "Betadine & Chlorhexidine",
 
     // Page 13: Operation Notes

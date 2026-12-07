@@ -2,7 +2,7 @@ import io
 
 from flask import Blueprint, g, jsonify, request, send_file
 
-from shared.session_auth import require_permissions
+from shared.session_auth import require_permissions, require_session
 from shared.hospital import current_hospital_id
 from shared.audit import log_audit_event
 from shared.responses import validate_required_fields
@@ -56,15 +56,42 @@ def _current_username():
 
 
 @er_bp.get("/api/er/visits")
-@require_permissions("er.read")
+@require_session
 def er_visits_list():
+    from flask import g
+    from core.auth import resolve_user_permissions
+
     hospital_id = current_hospital_id()
     status = request.args.get("status")
     active_only = request.args.get("active_only") == "true"
+    user_perms = resolve_user_permissions(g.current_user)
+    if "er.read" in user_perms:
+        visits = list_er_visits(
+            hospital_id=hospital_id, status=status, active_only=active_only
+        )
+        return jsonify({"visits": [dict(v) for v in visits]})
+
+    # Allow doctors/clinicians without full ER module access to view ER visits assigned to them
+    is_doctor_or_clinical = (
+        "doctor" in (g.current_user.get("job_role") or "").lower()
+        or "opd.read" in user_perms
+        or "patients.read" in user_perms
+        or "beds.read" in user_perms
+    )
+    if not is_doctor_or_clinical:
+        return jsonify({"error": "Forbidden", "required_permissions": ["er.read"]}), 403
+
+    doc_name = (g.current_user.get("full_name") or "").strip().lower().removeprefix("dr.").strip()
     visits = list_er_visits(
         hospital_id=hospital_id, status=status, active_only=active_only
     )
-    return jsonify({"visits": [dict(v) for v in visits]})
+    mine = [
+        dict(v)
+        for v in visits
+        if doc_name
+        and doc_name in (v.get("assigned_doctor_name") or "").strip().lower().removeprefix("dr.").strip()
+    ]
+    return jsonify({"visits": mine})
 
 
 @er_bp.get("/api/er/track-board")

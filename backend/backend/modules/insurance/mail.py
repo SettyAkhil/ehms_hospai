@@ -20,18 +20,65 @@ import ssl
 from email import policy
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid, parsedate_to_datetime
+from functools import wraps
 
 from cryptography.fernet import Fernet, InvalidToken
 from flask import g, jsonify, request
 
 from shared.audit import log_audit_event
 from shared.hospital import current_hospital_id
-from shared.session_auth import require_permissions
+from shared.session_auth import require_session, resolve_user_permissions
 from utils.database import get_connection
 
-CASE_TAG = re.compile(r"\[(CLM-[A-Za-z0-9-]+)\]")
+
+def _require_any_permission(*allowed_permissions):
+    """Allow access if the authenticated user holds at least one of the listed permissions."""
+    def decorator(view):
+        @wraps(view)
+        @require_session
+        def wrapper(*args, **kwargs):
+            user_permissions = resolve_user_permissions(g.current_user)
+            if not any(p in user_permissions for p in allowed_permissions):
+                return (
+                    jsonify(
+                        {
+                            "error": "Forbidden",
+                            "required_any_permission": list(allowed_permissions),
+                        }
+                    ),
+                    403,
+                )
+            return view(*args, **kwargs)
+
+        return wrapper
+
+    return decorator
+
+CASE_TAG = re.compile(r"(?:\[(CLM-[A-Za-z0-9-]+)\]|\b(CLM-\d{4}-[A-Za-z0-9]+)\b)")
 MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024
+
+
+def _extract_case_id(subject):
+    tag = CASE_TAG.search(str(subject or ""))
+    return (tag.group(1) or tag.group(2)) if tag else None
 _ready = False
+
+
+def normalize_msg_id(mid, raw_bytes=None):
+    """Normalize RFC 5322 Message-ID to canonical '<local-part@domain>' format."""
+    s = str(mid or "").strip()
+    if not s:
+        if raw_bytes:
+            h = hashlib.sha256(raw_bytes).hexdigest()[:24]
+            return f"<noid-{h}@local>"
+        return ""
+    inner = s.strip("<>").strip()
+    if not inner:
+        if raw_bytes:
+            h = hashlib.sha256(raw_bytes).hexdigest()[:24]
+            return f"<noid-{h}@local>"
+        return ""
+    return f"<{inner}>"
 
 
 # ---------------------------------------------------------------- storage
@@ -75,6 +122,29 @@ def ensure_mail_tables():
             """
         )
         cur.execute("CREATE INDEX IF NOT EXISTS ix_ins_mail_case ON insurance_mails (hospital_id, case_id)")
+        # Clean up any existing duplicate records by (hospital_id, message_id) or trimmed brackets, keeping earliest id
+        try:
+            cur.execute(
+                """
+                DELETE FROM insurance_mails a USING insurance_mails b
+                WHERE a.id > b.id AND a.hospital_id = b.hospital_id
+                  AND TRIM(BOTH '<>' FROM TRIM(a.message_id)) = TRIM(BOTH '<>' FROM TRIM(b.message_id))
+                """
+            )
+            cur.execute(
+                """
+                DELETE FROM insurance_mails a USING insurance_mails b
+                WHERE a.id > b.id AND a.hospital_id = b.hospital_id
+                  AND a.case_id = b.case_id
+                  AND a.direction = b.direction
+                  AND COALESCE(a.from_addr, '') = COALESCE(b.from_addr, '')
+                  AND COALESCE(a.subject, '') = COALESCE(b.subject, '')
+                  AND COALESCE(a.body, '') = COALESCE(b.body, '')
+                """
+            )
+            cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_ins_mail_hosp_msgid ON insurance_mails (hospital_id, message_id)")
+        except Exception:
+            pass
         conn.commit()
     _ready = True
 
@@ -129,30 +199,31 @@ def _public(cfg, has_password):
 
 
 # ---------------------------------------------------------------- SMTP / IMAP
-def _smtp_connect(cfg, password):
+def _smtp_connect(cfg, password, timeout=10):
     host, port = cfg["smtpHost"], int(cfg.get("smtpPort") or 587)
     security = (cfg.get("smtpSecurity") or "starttls").lower()
     ctx = ssl.create_default_context()
     if security == "ssl":
-        server = smtplib.SMTP_SSL(host, port, timeout=20, context=ctx)
+        server = smtplib.SMTP_SSL(host, port, timeout=timeout, context=ctx)
     else:
-        server = smtplib.SMTP(host, port, timeout=20)
+        server = smtplib.SMTP(host, port, timeout=timeout)
         server.ehlo()
         if security == "starttls":
             server.starttls(context=ctx)
             server.ehlo()
-    if cfg.get("username") and password:
-        server.login(cfg["username"], password)
+    login_user = (cfg.get("username") or cfg.get("fromAddress") or "").strip()
+    if login_user and password:
+        server.login(login_user, password)
     return server
 
 
-def _imap_connect(cfg, password):
+def _imap_connect(cfg, password, timeout=10):
     host, port = cfg["imapHost"], int(cfg.get("imapPort") or 993)
     security = (cfg.get("imapSecurity") or "ssl").lower()
     if security == "ssl":
-        box = imaplib.IMAP4_SSL(host, port, ssl_context=ssl.create_default_context(), timeout=20)
+        box = imaplib.IMAP4_SSL(host, port, ssl_context=ssl.create_default_context(), timeout=timeout)
     else:
-        box = imaplib.IMAP4(host, port, timeout=20)
+        box = imaplib.IMAP4(host, port, timeout=timeout)
         if security == "starttls":
             box.starttls(ssl.create_default_context())
     box.login(cfg.get("username") or cfg["fromAddress"], password)
@@ -176,14 +247,16 @@ def parse_inbound(raw_bytes, known_outbound_ids):
     msg = email.message_from_bytes(raw_bytes, policy=policy.default)
     subject = str(msg.get("Subject") or "")
     refs = " ".join(filter(None, [str(msg.get("In-Reply-To") or ""), str(msg.get("References") or "")]))
-    case_id = None
-    tag = CASE_TAG.search(subject)
-    if tag:
-        case_id = tag.group(1)
-    else:
+    case_id = _extract_case_id(subject)
+    if not case_id:
         for mid in re.findall(r"<[^>]+>", refs):
-            if mid in known_outbound_ids:
-                case_id = known_outbound_ids[mid]
+            norm_ref = normalize_msg_id(mid)
+            if norm_ref in known_outbound_ids:
+                case_id = known_outbound_ids[norm_ref]
+                break
+            bare_ref = norm_ref.strip("<>")
+            if bare_ref in known_outbound_ids:
+                case_id = known_outbound_ids[bare_ref]
                 break
     if not case_id:
         return None
@@ -193,8 +266,8 @@ def parse_inbound(raw_bytes, known_outbound_ids):
         sent_at = None
     return {
         "case_id": case_id,
-        "message_id": str(msg.get("Message-ID") or "").strip() or "<noid-%s>" % hashlib.sha1(raw_bytes).hexdigest(),
-        "in_reply_to": str(msg.get("In-Reply-To") or "").strip() or None,
+        "message_id": normalize_msg_id(msg.get("Message-ID"), raw_bytes=raw_bytes),
+        "in_reply_to": normalize_msg_id(msg.get("In-Reply-To")) or None,
         "from": str(msg.get("From") or ""),
         "to": str(msg.get("To") or ""),
         "cc": str(msg.get("Cc") or ""),
@@ -209,10 +282,34 @@ def _actor():
     return (getattr(g, "current_user", None) or {}).get("username")
 
 
+def _norm_core_body(b):
+    s = re.sub(r"<[^>]+>", " ", str(b or ""))
+    s = re.sub(r"(?m)^>.*$", "", s)
+    s = re.sub(r"(?is)on\s+.*?wrote:.*$", "", s)
+    s = re.sub(r"(?is)confidentiality notice:?.*$", "", s)
+    s = re.sub(r"(?is)regards,?.*$", "", s)
+    s = re.sub(r"[^a-zA-Z0-9\s]", " ", s).lower()
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _is_duplicate_content(case_id, body, existing_bodies_by_case):
+    cb = _norm_core_body(body)
+    if not cb:
+        return False
+    for eb in existing_bodies_by_case.get(case_id, ()):
+        if cb == eb:
+            return True
+        if len(cb) >= 60 and len(eb) >= 60 and (cb in eb or eb in cb):
+            return True
+    return False
+
+
 def _row_to_mail(r):
     d = dict(r)
+    norm_mid = normalize_msg_id(d["message_id"])
     return {
-        "id": d["message_id"],
+        "id": norm_mid,
+        "messageId": norm_mid,
         "caseId": d["case_id"],
         "direction": d["direction"],
         "from": d["from_addr"],
@@ -221,7 +318,7 @@ def _row_to_mail(r):
         "subject": d["subject"],
         "body": d["body"],
         "attachments": d["attachments"] if isinstance(d["attachments"], list) else json.loads(d["attachments"] or "[]"),
-        "at": d["sent_at"].isoformat() if d.get("sent_at") else None,
+        "at": d["sent_at"].isoformat() if d.get("sent_at") else (d["created_at"].isoformat() if d.get("created_at") else None),
         "by": d.get("created_by"),
     }
 
@@ -229,13 +326,13 @@ def _row_to_mail(r):
 # ---------------------------------------------------------------- routes
 def register_mail_routes(bp):
     @bp.get("/api/insurance-mail/settings")
-    @require_permissions("billing.read")
+    @_require_any_permission("billing.read", "billing.claims.write", "patients.insurance.write")
     def mail_settings_get():
         cfg, pw = _load_settings(current_hospital_id())
         return jsonify(_public(cfg, bool(pw)))
 
     @bp.put("/api/insurance-mail/settings")
-    @require_permissions("billing.claims.write")
+    @_require_any_permission("billing.claims.write", "patients.insurance.write")
     def mail_settings_put():
         body = request.get_json(force=True, silent=True) or {}
         required = ["fromAddress", "smtpHost"]
@@ -262,6 +359,10 @@ def register_mail_routes(bp):
         if cfg["smtpSecurity"] not in ("ssl", "starttls", "none") or cfg["imapSecurity"] not in ("ssl", "starttls", "none"):
             return jsonify({"error": "security must be ssl, starttls or none"}), 400
         new_pw = body.get("password")
+        if isinstance(new_pw, str):
+            is_gmail = "gmail.com" in cfg["smtpHost"].lower() or "gmail.com" in cfg["imapHost"].lower()
+            if is_gmail and len(new_pw.replace(" ", "")) == 16:
+                new_pw = new_pw.replace(" ", "")
         password = new_pw if new_pw else old_pw  # blank keeps the stored password
         ensure_mail_tables()
         with get_connection() as conn:
@@ -279,50 +380,65 @@ def register_mail_routes(bp):
         return jsonify(_public(cfg, bool(password)))
 
     @bp.post("/api/insurance-mail/test")
-    @require_permissions("billing.claims.write")
+    @_require_any_permission("billing.claims.write", "patients.insurance.write")
     def mail_test():
-        """Checks the saved settings: SMTP login, and IMAP login if an IMAP host is set. Sends nothing."""
+        """Checks the saved settings: SMTP login, and IMAP login if an IMAP host is set."""
         hospital_id = current_hospital_id()
         cfg, password = _load_settings(hospital_id)
         if not cfg:
             return jsonify({"error": "Save the mailbox settings first"}), 400
+        test_to = str((request.get_json(silent=True) or {}).get("to") or "").strip()
         result = {"smtp": {"ok": False}, "imap": {"ok": None}}
+        server = None
         try:
-            server = _smtp_connect(cfg, password)
-            server.quit()
+            server = _smtp_connect(cfg, password, timeout=8)
             result["smtp"] = {"ok": True}
+            if test_to:
+                if not re.match(r"^[^\s@]+@[^\s@]+\.[^\s@]+$", test_to):
+                    result["smtp"] = {"ok": False, "error": "The test address is not a valid email address"}
+                else:
+                    try:
+                        msg = EmailMessage()
+                        msg["From"] = '"%s" <%s>' % (cfg.get("fromName") or "Insurance Desk", cfg["fromAddress"])
+                        msg["To"] = test_to
+                        msg["Subject"] = "Test email from the hospital insurance desk"
+                        msg["Date"] = formatdate(localtime=False)
+                        msg["Message-ID"] = make_msgid(domain=cfg["fromAddress"].split("@")[-1])
+                        msg.set_content("This is a test message. The insurance mailbox is linked and can send email.")
+                        server.send_message(msg, to_addrs=[test_to])
+                        result["testSent"] = test_to
+                    except Exception as e:  # noqa: BLE001
+                        result["smtp"] = {"ok": False, "error": "Connected, but the test email was refused: %s" % str(e)[:260]}
+        except smtplib.SMTPAuthenticationError as e:
+            result["smtp"] = {"ok": False, "error": "SMTP authentication failed: %s" % str(e)[:260]}
+        except (TimeoutError, OSError, ssl.SSLError) as e:
+            result["smtp"] = {"ok": False, "error": "SMTP connection failed or timed out: %s" % str(e)[:260]}
         except Exception as e:  # noqa: BLE001 - report any connection problem to the user
             result["smtp"] = {"ok": False, "error": str(e)[:300]}
+        finally:
+            if server is not None:
+                try:
+                    server.quit()
+                except Exception:  # noqa: BLE001
+                    pass
         if cfg.get("imapHost"):
+            box = None
             try:
-                box = _imap_connect(cfg, password)
+                box = _imap_connect(cfg, password, timeout=8)
                 status, _ = box.select(cfg.get("imapFolder") or "INBOX", readonly=True)
-                box.logout()
                 result["imap"] = {"ok": status == "OK"}
+            except imaplib.IMAP4.error as e:
+                result["imap"] = {"ok": False, "error": "IMAP authentication/folder failed: %s" % str(e)[:260]}
+            except (TimeoutError, OSError, ssl.SSLError) as e:
+                result["imap"] = {"ok": False, "error": "IMAP connection failed or timed out: %s" % str(e)[:260]}
             except Exception as e:  # noqa: BLE001
                 result["imap"] = {"ok": False, "error": str(e)[:300]}
-        # Optionally prove delivery end to end by sending a short test message to an address.
-        test_to = str((request.get_json(silent=True) or {}).get("to") or "").strip()
-        if test_to and result["smtp"]["ok"]:
-            if not re.match(r"^[^\s@]+@[^\s@]+\.[^\s@]+$", test_to):
-                result["smtp"] = {"ok": False, "error": "The test address is not a valid email address"}
-            else:
-                try:
-                    msg = EmailMessage()
-                    msg["From"] = '"%s" <%s>' % (cfg.get("fromName") or "Insurance Desk", cfg["fromAddress"])
-                    msg["To"] = test_to
-                    msg["Subject"] = "Test email from the hospital insurance desk"
-                    msg["Date"] = formatdate(localtime=False)
-                    msg["Message-ID"] = make_msgid(domain=cfg["fromAddress"].split("@")[-1])
-                    msg.set_content("This is a test message. The insurance mailbox is linked and can send email.")
-                    server = _smtp_connect(cfg, password)
+            finally:
+                if box is not None:
                     try:
-                        server.send_message(msg, to_addrs=[test_to])
-                    finally:
-                        server.quit()
-                    result["testSent"] = test_to
-                except Exception as e:  # noqa: BLE001
-                    result["smtp"] = {"ok": False, "error": "Connected, but the test email was refused: %s" % str(e)[:300]}
+                        box.logout()
+                    except Exception:  # noqa: BLE001
+                        pass
         cfg["lastTest"] = {"at": formatdate(localtime=False), "smtp": result["smtp"]["ok"], "imap": result["imap"]["ok"]}
         with get_connection() as conn:
             cur = conn.cursor()
@@ -331,7 +447,7 @@ def register_mail_routes(bp):
         return jsonify(result)
 
     @bp.post("/api/insurance-mail/send")
-    @require_permissions("billing.claims.write")
+    @_require_any_permission("billing.claims.write", "patients.insurance.write")
     def mail_send():
         body = request.get_json(force=True, silent=True) or {}
         case_id = str(body.get("caseId") or "").strip()
@@ -339,6 +455,7 @@ def register_mail_routes(bp):
         cc = [a.strip() for a in re.split(r"[;,]", str(body.get("cc") or "")) if a.strip()]
         subject = str(body.get("subject") or "").strip()
         text = str(body.get("body") or "")
+        html_body = str(body.get("html") or "").strip()
         if not case_id or not CASE_TAG.fullmatch("[" + case_id + "]"):
             return jsonify({"error": "caseId is required (like CLM-2026-12345)"}), 400
         addr = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
@@ -361,10 +478,35 @@ def register_mail_routes(bp):
         msg["Subject"] = subject
         msg["Date"] = formatdate(localtime=False)
         domain = cfg["fromAddress"].split("@")[-1]
-        message_id = make_msgid(domain=domain)
+        message_id = normalize_msg_id(make_msgid(domain=domain))
         msg["Message-ID"] = message_id
         msg["X-HospAI-Case"] = case_id
         msg.set_content(text)
+        if html_body:
+            msg.add_alternative(html_body, subtype="html")
+            inline_images = body.get("inlineImages") or []
+            if inline_images:
+                html_part = msg.get_payload()[-1]
+                for img in inline_images:
+                    cid = str(img.get("cid") or "").strip().strip("<>")
+                    if not cid:
+                        continue
+                    try:
+                        img_data = base64.b64decode(img.get("contentBase64") or "", validate=True)
+                    except Exception:  # noqa: BLE001
+                        continue
+                    img_name = os.path.basename(str(img.get("name") or "inline.png"))
+                    img_type = str(img.get("type") or "image/png")
+                    maintype, _, subtype = img_type.partition("/")
+                    if maintype == "image":
+                        html_part.add_related(
+                            img_data,
+                            maintype="image",
+                            subtype=subtype or "png",
+                            cid=f"<{cid}>",
+                            disposition="inline",
+                            filename=img_name,
+                        )
         total, names = 0, []
         for att in body.get("attachments") or []:
             try:
@@ -379,12 +521,24 @@ def register_mail_routes(bp):
             maintype, _, subtype = ctype.partition("/")
             msg.add_attachment(data, maintype=maintype or "application", subtype=subtype or "octet-stream", filename=name)
             names.append(name)
+        sent_at_dt = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).replace(tzinfo=None)
+        smtp_response = "250 Accepted by SMTP server"
         try:
-            server = _smtp_connect(cfg, password)
+            server = _smtp_connect(cfg, password, timeout=15)
             try:
-                server.send_message(msg, to_addrs=to + cc)
+                refused = server.send_message(msg, to_addrs=to + cc)
+                if refused:
+                    refused_str = "; ".join(f"{addr}: {err[0]} {err[1]!r}" for addr, err in refused.items())
+                    return jsonify({"error": f"SMTP server refused recipient(s): {refused_str[:260]}"}), 502
             finally:
-                server.quit()
+                try:
+                    server.quit()
+                except Exception:
+                    pass
+        except smtplib.SMTPAuthenticationError as e:
+            return jsonify({"error": f"SMTP authentication failed: {str(e)[:260]}"}), 502
+        except (TimeoutError, OSError, ssl.SSLError) as e:
+            return jsonify({"error": f"SMTP connection failed or timed out: {str(e)[:260]}"}), 502
         except Exception as e:  # noqa: BLE001
             return jsonify({"error": "The mail server refused the message: %s" % str(e)[:300]}), 502
         ensure_mail_tables()
@@ -393,16 +547,25 @@ def register_mail_routes(bp):
             cur.execute(
                 """INSERT INTO insurance_mails
                    (hospital_id, case_id, direction, message_id, from_addr, to_addr, cc_addr, subject, body, attachments, sent_at, created_by)
-                   VALUES (?, ?, 'out', ?, ?, ?, ?, ?, ?, ?::jsonb, CURRENT_TIMESTAMP, ?)
+                   VALUES (?, ?, 'out', ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?)
                    ON CONFLICT (hospital_id, message_id) DO NOTHING""",
-                (hospital_id, case_id, message_id, cfg["fromAddress"], ", ".join(to), ", ".join(cc), subject, text, json.dumps(names), _actor()),
+                (hospital_id, case_id, message_id, cfg["fromAddress"], ", ".join(to), ", ".join(cc), subject, text, json.dumps(names), sent_at_dt, _actor()),
             )
             conn.commit()
-        log_audit_event("send", "insurance_mail", case_id, {"to": to, "subject": subject, "attachments": names})
-        return jsonify({"ok": True, "messageId": message_id, "subject": subject, "from": cfg["fromAddress"], "attachments": names})
+        log_audit_event("send", "insurance_mail", case_id, {"to": to, "subject": subject, "attachments": names, "messageId": message_id})
+        return jsonify({
+            "ok": True,
+            "messageId": message_id,
+            "subject": subject,
+            "from": cfg["fromAddress"],
+            "attachments": names,
+            "deliveryStatus": "Sent",
+            "smtpResponse": smtp_response,
+            "sentAt": sent_at_dt.isoformat() + "Z",
+        })
 
     @bp.post("/api/insurance-mail/sync")
-    @require_permissions("billing.claims.write")
+    @_require_any_permission("billing.claims.write", "patients.insurance.write")
     def mail_sync():
         """Read the inbox (read-only) and keep only replies that belong to an insurance case."""
         hospital_id = current_hospital_id()
@@ -413,32 +576,81 @@ def register_mail_routes(bp):
         ensure_mail_tables()
         with get_connection() as conn:
             cur = conn.cursor()
-            cur.execute("SELECT message_id, case_id FROM insurance_mails WHERE hospital_id = ? AND direction = 'out'", (hospital_id,))
-            outbound = {r[0]: r[1] for r in cur.fetchall()}
-            cur.execute("SELECT message_id FROM insurance_mails WHERE hospital_id = ?", (hospital_id,))
-            have = {r[0] for r in cur.fetchall()}
+            cur.execute("SELECT message_id, case_id, direction, body FROM insurance_mails WHERE hospital_id = ?", (hospital_id,))
+            all_known = cur.fetchall()
+            known_ids = {normalize_msg_id(r[0]): r[1] for r in all_known if r[0]}
+            have = {normalize_msg_id(r[0]) for r in all_known if r[0]}
+            have_bare = {r[0].strip("<>").strip() for r in all_known if r[0] and r[0].strip("<>").strip()}
+            existing_bodies_by_case = {}
+            for r in all_known:
+                if (r[2] or "in").lower() == "in" and r[1] and r[3]:
+                    cb = _norm_core_body(r[3])
+                    if cb:
+                        existing_bodies_by_case.setdefault(r[1], []).append(cb)
         scanned = ignored = 0
         new_rows = []
         try:
-            box = _imap_connect(cfg, password)
+            box = _imap_connect(cfg, password, timeout=20)
             box.select(cfg.get("imapFolder") or "INBOX", readonly=True)
             since = (__import__("datetime").date.today() - __import__("datetime").timedelta(days=days)).strftime("%d-%b-%Y")
             status, data = box.search(None, "SINCE", since)
             ids = (data[0].split() if status == "OK" and data and data[0] else [])[-200:]
-            for num in ids:
+            matching_nums = []
+            if ids:
+                # Batch-fetch headers first so scanning 100+ inbox messages takes <1s instead of 30s+
+                msg_set = b",".join(ids)
+                h_status, h_parts = box.fetch(msg_set, "(BODY.PEEK[HEADER.FIELDS (SUBJECT MESSAGE-ID IN-REPLY-TO REFERENCES)])")
+                if h_status == "OK" and h_parts:
+                    for item in h_parts:
+                        if not isinstance(item, tuple) or len(item) < 2:
+                            continue
+                        seq_match = re.match(rb"(\d+)\s+\(", item[0])
+                        if not seq_match:
+                            continue
+                        seq_num = seq_match.group(1)
+                        scanned += 1
+                        hdr = email.message_from_bytes(item[1], policy=policy.default)
+                        subj = str(hdr.get("Subject") or "")
+                        mid = normalize_msg_id(hdr.get("Message-ID") or "")
+                        bare_mid = mid.strip("<>")
+                        refs = " ".join(filter(None, [str(hdr.get("In-Reply-To") or ""), str(hdr.get("References") or "")]))
+                        matched_case = _extract_case_id(subj) is not None or any(
+                            normalize_msg_id(m_id) in known_ids or m_id.strip("<>") in known_ids
+                            for m_id in re.findall(r"<[^>]+>", refs)
+                        )
+                        if not matched_case:
+                            ignored += 1
+                            continue
+                        if mid and (mid in have or bare_mid in have_bare):
+                            continue
+                        matching_nums.append(seq_num)
+            for num in matching_nums:
                 status, parts = box.fetch(num, "(BODY.PEEK[])")  # PEEK: never marks mail as read
                 if status != "OK" or not parts or not isinstance(parts[0], tuple):
                     continue
-                scanned += 1
-                rec = parse_inbound(parts[0][1], outbound)
+                rec = parse_inbound(parts[0][1], known_ids)
                 if not rec:
                     ignored += 1
                     continue
-                if rec["message_id"] in have:
+                bare_rec_mid = rec["message_id"].strip("<>")
+                if rec["message_id"] in have or bare_rec_mid in have_bare:
+                    continue
+                if _is_duplicate_content(rec["case_id"], rec["body"], existing_bodies_by_case):
+                    have.add(rec["message_id"])
+                    have_bare.add(bare_rec_mid)
                     continue
                 new_rows.append(rec)
                 have.add(rec["message_id"])
+                have_bare.add(bare_rec_mid)
+                known_ids[rec["message_id"]] = rec["case_id"]
+                cb = _norm_core_body(rec["body"])
+                if cb:
+                    existing_bodies_by_case.setdefault(rec["case_id"], []).append(cb)
             box.logout()
+        except imaplib.IMAP4.error as e:
+            return jsonify({"error": "IMAP authentication or folder error: %s" % str(e)[:260]}), 502
+        except (TimeoutError, OSError, ssl.SSLError) as e:
+            return jsonify({"error": "IMAP connection failed or timed out: %s" % str(e)[:260]}), 502
         except Exception as e:  # noqa: BLE001
             return jsonify({"error": "Could not read the mailbox: %s" % str(e)[:300]}), 502
         saved = []
@@ -450,18 +662,29 @@ def register_mail_routes(bp):
                         """INSERT INTO insurance_mails
                            (hospital_id, case_id, direction, message_id, in_reply_to, from_addr, to_addr, cc_addr, subject, body, attachments, sent_at, created_by)
                            VALUES (?, ?, 'in', ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, 'mailbox-sync')
-                           ON CONFLICT (hospital_id, message_id) DO NOTHING""",
+                           ON CONFLICT (hospital_id, message_id) DO NOTHING
+                           RETURNING id""",
                         (hospital_id, r["case_id"], r["message_id"], r["in_reply_to"], r["from"], r["to"], r["cc"],
                          r["subject"], r["body"], json.dumps(r["attachments"]), r["sent_at"]),
                     )
-                    saved.append({"id": r["message_id"], "caseId": r["case_id"], "from": r["from"], "subject": r["subject"],
-                                  "body": r["body"], "attachments": r["attachments"], "at": r["sent_at"].isoformat() if r["sent_at"] else None})
+                    inserted_row = cur.fetchone()
+                    if inserted_row:
+                        saved.append({
+                            "id": r["message_id"],
+                            "messageId": r["message_id"],
+                            "caseId": r["case_id"],
+                            "from": r["from"],
+                            "subject": r["subject"],
+                            "body": r["body"],
+                            "attachments": r["attachments"],
+                            "at": r["sent_at"].isoformat() if r["sent_at"] else None
+                        })
                 conn.commit()
         log_audit_event("sync", "insurance_mail", None, {"scanned": scanned, "new": len(saved), "ignored": ignored})
         return jsonify({"scanned": scanned, "ignored": ignored, "new": saved})
 
     @bp.get("/api/insurance-mail/messages")
-    @require_permissions("billing.read")
+    @_require_any_permission("billing.read", "billing.claims.write", "patients.insurance.write")
     def mail_messages():
         case_id = request.args.get("caseId")
         ensure_mail_tables()
@@ -476,4 +699,31 @@ def register_mail_routes(bp):
                 tuple(params),
             )
             rows = cur.fetchall()
-        return jsonify({"messages": [_row_to_mail(r) for r in rows]})
+        seen_mids = set()
+        seen_sigs = set()
+        seen_bodies_by_case = {}
+        deduped = []
+        for r in rows:
+            m = _row_to_mail(r)
+            mid = normalize_msg_id(m.get("messageId") or m.get("id"))
+            sig = (
+                m.get("caseId"),
+                m.get("direction"),
+                (m.get("subject") or "").strip().lower(),
+                (m.get("body") or "").strip().replace("\r\n", "\n"),
+            )
+            if mid and mid in seen_mids:
+                continue
+            if sig in seen_sigs:
+                continue
+            if (m.get("direction") or "in").lower() == "in" and _is_duplicate_content(m.get("caseId"), m.get("body"), seen_bodies_by_case):
+                continue
+            if mid:
+                seen_mids.add(mid)
+            seen_sigs.add(sig)
+            if (m.get("direction") or "in").lower() == "in" and m.get("caseId"):
+                cb = _norm_core_body(m.get("body"))
+                if cb:
+                    seen_bodies_by_case.setdefault(m.get("caseId"), []).append(cb)
+            deduped.append(m)
+        return jsonify({"messages": deduped})

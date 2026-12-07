@@ -1239,7 +1239,7 @@ export class GeneralReportsService {
         patientName: e.patientName,
         department: e.dept || "General Medicine",
         visitType: e.isNew ? "New Consultation" : "Follow-up",
-        doctor: e.assignedDoctor || "Dr. Assigned",
+        doctor: e.assignedDoctor || "Duty Doctor",
         status: e.status,
         priority: "Routine",
         actionRoute: "reports_op",
@@ -1821,7 +1821,7 @@ export class GeneralReportsService {
       patientName: e.patientName,
       ageGender: `${e.age} / ${e.sex}`,
       department: e.dept || "General Medicine",
-      doctor: e.assignedDoctor || "Dr. Assigned",
+      doctor: e.assignedDoctor || "Duty Doctor",
       visitType: e.isNew ? "New Consultation" : "Follow-up",
       status: e.status,
     }))
@@ -2103,7 +2103,7 @@ export class GeneralReportsService {
       patientName:
         `${v.patient_name || "Emergency"} ${v.patient_last_name || "Patient"}`.trim(),
       priority: v.triage_category || "Urgent",
-      doctor: v.assigned_doctor_name || "Dr. ER On-Duty",
+      doctor: v.assigned_doctor_name || "ER Physician",
       bed: v.triage_bed_label || "Bay 1",
       status: v.status || "Active",
       disposition: v.status === "Closed" ? "Discharged" : "In Treatment",
@@ -2356,7 +2356,7 @@ export class GeneralReportsService {
           `${b.patient_name || "Inpatient"} ${b.patient_last_name || ""}`.trim(),
         ward: b.ward,
         bed: b.bed_no,
-        doctor: "Dr. Attending Physician",
+        doctor: "Attending Physician",
         admissionDate: b.admission_date || range.startDateStr,
         dischargeDate: "Admitted (Active)",
         status: "Inpatient",
@@ -2543,7 +2543,7 @@ export class GeneralReportsService {
     // Chart B: Doctor-wise Appointments (Bar)
     const docMap: Record<string, number> = {}
     filtered.forEach((e) => {
-      const doc = e.assignedDoctor || "Dr. Assigned"
+      const doc = e.assignedDoctor || "Duty Doctor"
       docMap[doc] = (docMap[doc] || 0) + 1
     })
     const doctorAppts = Object.entries(docMap)
@@ -2606,7 +2606,7 @@ export class GeneralReportsService {
       umr: e.umr,
       patient: e.patientName,
       department: e.dept || "General Medicine",
-      doctor: e.assignedDoctor || "Dr. Assigned",
+      doctor: e.assignedDoctor || "Duty Doctor",
       appointmentType: e.isNew ? "New Consultation" : "Follow-up",
       status: e.status,
     }))

@@ -1,5 +1,6 @@
-import React, { useState } from "react"
-import { ShieldAlert, ArrowLeft, Lock, CheckCircle2, UserCheck, Settings } from "lucide-react"
+import React, { useEffect, useState } from "react"
+import { ShieldAlert, ArrowLeft, Lock, CheckCircle2, UserCheck, Settings, Clock, XCircle, RefreshCw, Send } from "lucide-react"
+import { PermissionRequestsApi, type PermissionRequestRecord } from "../services/permissionRequests"
 
 interface DepartmentAccessDeniedProps {
   moduleKey: string
@@ -15,6 +16,7 @@ interface DepartmentAccessDeniedProps {
   onNavigateHome: () => void
   onOpenAdmin?: () => void
   onNavigateToModule?: (mod: string) => void
+  onRefreshPermissions?: (targetModule?: string) => Promise<void> | void
 }
 
 const DEPT_INFO: Record<string, { name: string; icon: string; description: string }> = {
@@ -22,6 +24,7 @@ const DEPT_INFO: Record<string, { name: string; icon: string; description: strin
   outpatient: { name: "Outpatient Department (OPD)", icon: "🩺", description: "Doctor consultations, appointment queues, and vitals recording" },
   op_management: { name: "Outpatient Department (OPD)", icon: "🩺", description: "Doctor consultations, appointment queues, and vitals recording" },
   clinical: { name: "Clinical & Doctor Workspace", icon: "📋", description: "Clinical encounters, electronic prescriptions, and diagnostic charting" },
+  doctor_portal: { name: "Doctor Workspace", icon: "🩺", description: "Consultant doctor consultations, outpatient/inpatient queues, and clinical charting" },
   chart: { name: "Clinical Encounters", icon: "📋", description: "Clinical notes, electronic prescriptions, and diagnosis records" },
   emergency: { name: "Emergency Department (ER)", icon: "🚨", description: "Emergency triage, resuscitation bays, trauma care, and rapid intake" },
   inpatient: { name: "Inpatient Department (IPD)", icon: "🛏️", description: "Ward occupancy, bed transfers, admission and discharge management" },
@@ -33,6 +36,7 @@ const DEPT_INFO: Record<string, { name: string; icon: string; description: strin
   billing: { name: "Billing & Cash Desk", icon: "💳", description: "Inpatient/Outpatient invoicing, fee settlements, and receipts" },
   surgery: { name: "Operation Theatre & Surgery", icon: "🔪", description: "Operation theatre bookings, surgical notes, and anesthesia records" },
   insurance: { name: "Insurance & TPA", icon: "🛡️", description: "Cashless pre-auth requests, claim document packs, query responses, settlements" },
+  insurance_claims: { name: "Insurance Claims & Queries", icon: "🛡️", description: "Manage inpatient insurance claims, pre-auth enhancements, and query responses" },
   employees: { name: "Hospital Staff & Users", icon: "👥", description: "Employee master directory, credentials, and access role governance" },
   intelligence: { name: "Hosp AI Clinical Intelligence", icon: "🤖", description: "Diagnostic triage suggestions, symptom assistance, and clinical NLP" },
   reports: { name: "Hospital Analytics & Reports", icon: "📈", description: "Executive statistics, census reports, financial summaries, and KPIs" },
@@ -48,10 +52,37 @@ export default function DepartmentAccessDenied({
   onNavigateHome,
   onOpenAdmin,
   onNavigateToModule,
+  onRefreshPermissions,
 }: DepartmentAccessDeniedProps) {
-  const [requestSent, setRequestSent] = useState(false)
-  const dept = DEPT_INFO[moduleKey] || {
-    name: moduleKey.charAt(0).toUpperCase() + moduleKey.slice(1).replace(/_/g, " "),
+  const safeKey = moduleKey || "department"
+  const [selectedModule, setSelectedModule] = useState(safeKey)
+  const [showRequestForm, setShowRequestForm] = useState(false)
+  const [reason, setReason] = useState("")
+  const [submitting, setSubmitting] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const [myRequests, setMyRequests] = useState<PermissionRequestRecord[]>([])
+
+  useEffect(() => {
+    setSelectedModule(moduleKey || "department")
+    setErrorMsg(null)
+  }, [moduleKey])
+
+  const loadMyRequests = async () => {
+    try {
+      const res = await PermissionRequestsApi.listMine()
+      if (Array.isArray(res.requests)) setMyRequests(res.requests)
+    } catch {
+      /* ignore when unauthenticated */
+    }
+  }
+
+  useEffect(() => {
+    void loadMyRequests()
+  }, [])
+
+  const dept = DEPT_INFO[selectedModule] || {
+    name: selectedModule.charAt(0).toUpperCase() + selectedModule.slice(1).replace(/_/g, " "),
     icon: "🏥",
     description: "Hospital department operations and patient care records",
   }
@@ -61,8 +92,54 @@ export default function DepartmentAccessDenied({
     userPermissions.includes(k) || userPermissions.some((p) => p.startsWith(k + ":") || p.startsWith(k + "."))
   )
 
-  const handleRequestAccess = () => {
-    setRequestSent(true)
+  const requestableModules = Object.entries(DEPT_INFO).filter(
+    ([k]) => k !== "admin" && k !== "dashboard" && !userPermissions.includes(k)
+  )
+
+  const latestForSelected = myRequests.find(
+    (r) => r.requestedModule.toLowerCase() === selectedModule.toLowerCase()
+  )
+  const hasPendingForSelected = latestForSelected?.status === "PENDING"
+  const isApprovedForSelected = latestForSelected?.status === "APPROVED"
+  const isRejectedForSelected = latestForSelected?.status === "REJECTED"
+
+  const handleRequestAccess = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault()
+    if (!showRequestForm) {
+      setShowRequestForm(true)
+      setErrorMsg(null)
+      return
+    }
+    if (reason.trim().length < 3) {
+      setErrorMsg("Please enter a brief reason explaining why you need access to this module.")
+      return
+    }
+    setSubmitting(true)
+    setErrorMsg(null)
+    try {
+      await PermissionRequestsApi.submit({
+        requestedModule: selectedModule,
+        requestedModuleLabel: dept.name,
+        reason: reason.trim(),
+      })
+      setReason("")
+      setShowRequestForm(false)
+      await loadMyRequests()
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Could not submit permission request.")
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleRefreshAndOpen = async () => {
+    if (!onRefreshPermissions) return
+    setRefreshing(true)
+    try {
+      await onRefreshPermissions(selectedModule)
+    } finally {
+      setRefreshing(false)
+    }
   }
 
   return (
@@ -137,12 +214,121 @@ export default function DepartmentAccessDenied({
           </div>
         )}
 
-        {/* Request Access Feedback */}
-        {requestSent && (
-          <div className="bg-emerald-50 border border-emerald-200 p-3 text-[12.5px] text-emerald-800 flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>Access request for <strong>{dept.name}</strong> has been logged and sent to your Hospital Administrator.</span>
+        {/* Live Permission Request Status */}
+        {hasPendingForSelected && latestForSelected && (
+          <div className="bg-amber-50 border border-amber-200 p-3.5 text-[12.5px] text-amber-900 space-y-1">
+            <div className="flex items-center gap-2 font-bold">
+              <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>Permission Request Pending Review</span>
+            </div>
+            <p className="text-[12px] text-amber-800">
+              Your request for <strong>{dept.name}</strong> (submitted {latestForSelected.createdAt ? new Date(latestForSelected.createdAt).toLocaleString("en-IN") : "recently"}) is awaiting administrator approval.
+            </p>
+            <p className="text-[11.5px] text-amber-700 italic">Reason: &ldquo;{latestForSelected.reason}&rdquo;</p>
           </div>
+        )}
+
+        {isApprovedForSelected && latestForSelected && (
+          <div className="bg-emerald-50 border border-emerald-200 p-3.5 text-[12.5px] text-emerald-900 space-y-2">
+            <div className="flex items-center gap-2 font-bold">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>Access Request Approved!</span>
+            </div>
+            <p className="text-[12px] text-emerald-800">
+              Approved by <strong>{latestForSelected.reviewedBy || "Administrator"}</strong> ({latestForSelected.approvalScope === "ROLE_WIDE" ? "Role-wide" : "Individual"}). Click below to refresh your permissions and enter.
+            </p>
+            {onRefreshPermissions && (
+              <button
+                type="button"
+                onClick={handleRefreshAndOpen}
+                disabled={refreshing}
+                className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
+                <span>{refreshing ? "Refreshing..." : "Refresh Permissions & Open Module"}</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {isRejectedForSelected && latestForSelected && !showRequestForm && (
+          <div className="bg-rose-50 border border-rose-200 p-3.5 text-[12.5px] text-rose-900 space-y-1">
+            <div className="flex items-center gap-2 font-bold">
+              <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
+              <span>Previous Access Request Rejected</span>
+            </div>
+            <p className="text-[12px] text-rose-800">
+              Reviewed by <strong>{latestForSelected.reviewedBy || "Administrator"}</strong>
+              {latestForSelected.reviewedAt ? ` on ${new Date(latestForSelected.reviewedAt).toLocaleString("en-IN")}` : ""}.
+            </p>
+            <p className="text-[12px] text-rose-900">
+              <strong>Rejection reason:</strong> {latestForSelected.rejectionReason || "No reason provided"}
+            </p>
+          </div>
+        )}
+
+        {/* Request Form */}
+        {showRequestForm && !hasPendingForSelected && (
+          <form onSubmit={handleRequestAccess} className="bg-[#F8FAFC] border border-[#CBD5E1] p-4 space-y-3">
+            <div className="text-[12px] font-bold text-[#0F172A]">Submit Department Access Request</div>
+            <div>
+              <label className="block text-[11px] font-semibold text-[#475569] uppercase tracking-wider mb-1">
+                Requested Module
+              </label>
+              <select
+                value={selectedModule}
+                onChange={(e) => setSelectedModule(e.target.value)}
+                className="w-full border border-[#CBD5E1] bg-white px-3 py-2 text-[12.5px] text-[#0F172A] focus:outline-none focus:border-[#1B4FD8]"
+              >
+                {!DEPT_INFO[selectedModule] && (
+                  <option value={selectedModule}>{dept.name}</option>
+                )}
+                {requestableModules.map(([k, info]) => (
+                  <option key={k} value={k}>
+                    {info.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-[#475569] uppercase tracking-wider mb-1">
+                Reason for Access <span className="text-rose-600">*</span>
+              </label>
+              <textarea
+                rows={3}
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder="Explain why you need access to this module (e.g., handling inpatient pre-auth and claim follow-ups)..."
+                className="w-full border border-[#CBD5E1] bg-white px-3 py-2 text-[12.5px] text-[#0F172A] focus:outline-none focus:border-[#1B4FD8]"
+                required
+              />
+            </div>
+            {errorMsg && (
+              <div className="text-[12px] text-rose-700 bg-rose-50 border border-rose-200 px-3 py-2">
+                {errorMsg}
+              </div>
+            )}
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowRequestForm(false)
+                  setErrorMsg(null)
+                }}
+                className="px-3 py-1.5 text-[12px] font-semibold text-[#475569] bg-white border border-[#CBD5E1] hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="px-4 py-1.5 text-[12px] font-semibold text-white bg-[#1B4FD8] hover:bg-[#1740B4] flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>{submitting ? "Submitting..." : "Submit Request"}</span>
+              </button>
+            </div>
+          </form>
         )}
 
         {/* Action Buttons */}
@@ -157,10 +343,10 @@ export default function DepartmentAccessDenied({
           </button>
 
           <div className="flex items-center gap-2">
-            {!requestSent && (
+            {!hasPendingForSelected && !showRequestForm && !isApprovedForSelected && (
               <button
                 type="button"
-                onClick={handleRequestAccess}
+                onClick={() => void handleRequestAccess()}
                 className="bg-white hover:bg-slate-50 text-[#334155] border border-[#CBD5E1] text-[12.5px] font-semibold px-3.5 py-2 transition-colors cursor-pointer"
               >
                 Request Department Access

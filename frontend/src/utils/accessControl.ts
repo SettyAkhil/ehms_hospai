@@ -24,7 +24,7 @@ export const GROUP_CHILDREN: Record<string, string[]> = {
   emergency: ["emergency", "emergency_ui", "triage"],
   inpatient: ["inpatient", "beds", "admissions", "readmission", "discharge"],
   icu: ["icu", "icu_micu", "icu_sicu", "icu_ccu", "icu_nicu", "icu_picu", "icu_ward"],
-  laboratory: ["laboratory", "lab_dashboard", "lab_orders_collection", "lab_workbench", "lab_reports", "lab_inventory", "lab_quality_analytics", "lab_admin_config", "lab_billing"],
+  laboratory: ["laboratory", "lab_dashboard", "lab_orders_collection", "lab_workbench", "lab_reports", "lab_inventory", "lab_quality_analytics", "lab_admin_config"],
   radiology: ["radiology", "radiology_worklist", "radiology_operations", "radiology_reporting", "radiology_reports", "radiology_template_upload", "radiology_analytics"],
   pharmacy: [
     "pharmacy", "pharmacy_dispensing", "pharmacy_rx", "pharmacy_returns", "pharmacy_medicine", "pharmacy_suppliers", "pharmacy_ocr",
@@ -72,7 +72,7 @@ const BACKEND_GRANTS: Record<string, Rule> = {
   "patients.registration": ["patients", "register", "registry"],
   "patients.appointments": ["patients", "appointments"],
   "patients.consent_desk": ["patients"],
-  "patients.documents": ["patients"],
+  "patients.documents": [],
   "patients.insurance_desk": ["patients", ...ALL("insurance")],
   "patients.clinical_records": ALL("clinical"),
   "patients.bulk_ai": ["patients", "bulk_ai"],
@@ -98,7 +98,7 @@ const BACKEND_GRANTS: Record<string, Rule> = {
   "pharmacy.prescriptions": ["pharmacy", "pharmacy_rx", "pharmacy_dispensing"],
   // AI
   symptom_ai: ALL("intelligence"),
-  "symptom_ai.documents": ["intelligence", "dpi_ocr", "smart_ocr"],
+  "symptom_ai.documents": [],
   // finance
   billing: ALL("billing"),
   "billing.invoices": ["billing", "billing_op", "billing_ip", "billing_er", "lab_billing", "billing_unified", "billing_insured", "payments"],

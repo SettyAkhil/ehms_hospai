@@ -62,17 +62,26 @@ function empty(): PriceState {
   return { fee: {}, bed: {}, service: {}, custom: [], bedTypes: [], hidden: [] }
 }
 
+let _priceCache: { raw: string | null; state: PriceState } | null = null
+
 function load(): PriceState {
   try {
     const raw = typeof localStorage !== "undefined" ? localStorage.getItem(KEY) : null
+    if (_priceCache && _priceCache.raw === raw) {
+      return _priceCache.state
+    }
     if (raw) {
       const p = JSON.parse(raw)
-      return { ...empty(), ...p, fee: p.fee || {}, bed: p.bed || {}, service: p.service || {}, custom: Array.isArray(p.custom) ? p.custom : [], bedTypes: Array.isArray(p.bedTypes) ? p.bedTypes : [], hidden: Array.isArray(p.hidden) ? p.hidden : [] }
+      const state: PriceState = { ...empty(), ...p, fee: p.fee || {}, bed: p.bed || {}, service: p.service || {}, custom: Array.isArray(p.custom) ? p.custom : [], bedTypes: Array.isArray(p.bedTypes) ? p.bedTypes : [], hidden: Array.isArray(p.hidden) ? p.hidden : [] }
+      _priceCache = { raw, state }
+      return state
     }
   } catch {
     /* fall through */
   }
-  return empty()
+  const fallback = empty()
+  _priceCache = { raw: null, state: fallback }
+  return fallback
 }
 
 function save(s: PriceState) {

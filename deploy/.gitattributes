@@ -1,0 +1,10 @@
+# Linux containers and psql read these files: they must stay LF even in a Windows checkout.
+*.sh              text eol=lf
+*.sql             text eol=lf
+*.conf            text eol=lf
+*.ini             text eol=lf
+*.yml             text eol=lf
+*.md              text eol=lf
+Dockerfile        text eol=lf
+*.Dockerfile      text eol=lf
+.env*             text eol=lf

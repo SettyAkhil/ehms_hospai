@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { BedDouble, Download, Hourglass, IndianRupee, Search, ShieldCheck, Users, X } from "lucide-react"
+import { BedDouble, Download, Hourglass, IndianRupee, Printer, Search, ShieldCheck, Users, X } from "lucide-react"
 import { BillingDatabase, type ClaimRecord, type PaymentRecord } from "../../services/billingDb"
 import { BedDatabase, type BedRecord } from "../../services/bedDb"
 import { ErDatabase } from "../../services/erDb"
@@ -49,6 +49,13 @@ export interface Row {
 const METHODS: PaymentRecord["paymentMethod"][] = ["Cash", "UPI / Digital", "Debit Card", "Credit Card", "Bank Transfer", "Cheque"]
 const norm = (s?: string | null) => String(s || "").trim().toUpperCase()
 const mono = "font-mono"
+const escHtml = (s?: string | number | null) =>
+  String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
 
 type Tone = "emerald" | "blue" | "amber" | "rose" | "slate" | "purple" | "sky"
 const BADGE: Record<Tone, string> = {
@@ -130,35 +137,48 @@ export default function InsuredPatientBilling({ onOpenBill, onOpenInsurance, ini
     const caseBy = new Map<string, ComprehensiveClaimRecord>()
     const caseList = [...cases].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
     for (const c of caseList) for (const id of [norm(c.patientId), norm(c.mrn)]) if (id && (!caseBy.has(id) || (caseBy.get(id)!.status === "CLOSED" && c.status !== "CLOSED"))) caseBy.set(id, c)
-    const bills = new Map(BillingDatabase.getClaims().map((b) => [b.id, b]))
+    const allBills = BillingDatabase.getClaims()
+    const bills = new Map(allBills.map((b) => [b.id, b]))
+    const patientBy = new Map(patients.map((p) => [norm(p.umr), p]))
     const visitsBy = new Map<string, DBOPEncounter[]>()
     encounters.forEach((e) => visitsBy.set(norm(e.umr), [...(visitsBy.get(norm(e.umr)) || []), e]))
 
+    const sentBills = allBills
+      .filter((b) => b.status !== "Voided" && Boolean(b.tpa?.billedAt))
+      .sort((a, b) => String(b.tpa?.billedAt || b.createdAt || "").localeCompare(String(a.tpa?.billedAt || a.createdAt || "")))
+
     const out: Row[] = []
     const seen = new Set<string>()
-    const add = (umr: string, base: Partial<Row>) => {
+    const add = (umr: string, sentBill: ClaimRecord) => {
       const k = norm(umr)
       if (!k || seen.has(k)) return
       seen.add(k)
+      const pt = patientBy.get(k)
       const visits = visitsBy.get(k) || []
       const opToday = visits.find((e) => String(e.createdAt || e.date || "").slice(0, 10) === today && e.status !== "OP Completed") || null
       const bed = bedOf.get(k) || null
       const policies = policiesBy.get(k) || []
-      const c = caseBy.get(k)
-      const b = c?.billingClaimId ? bills.get(c.billingClaimId) : undefined
+      const c = cases.find((x) => x.billingClaimId === sentBill.id) || caseBy.get(k)
+      const b = sentBill
       const used = c ? policies.find((p) => p.policyNumber === c.policy.policyNumber) : undefined
       const policy = used || policies.find((p) => p.status === "Active") || policies[0]
       const a = c ? approvalOf(c) : undefined
       const v = c && b && b.status !== "Voided" ? billView(c, b) : undefined
       out.push({
-        key: k, umr, name: base.name || "Unknown", age: base.age, sex: base.sex, phone: base.phone, address: base.address, bloodGroup: base.bloodGroup, registered: base.registered,
+        key: k,
+        umr,
+        name: pt?.name || b.patientName || c?.patientName || [bed?.patient_name, bed?.patient_last_name].filter(Boolean).join(" ") || "Unknown",
+        age: pt?.age ?? c?.age ?? bed?.patient_age ?? undefined,
+        sex: pt?.sex ?? c?.gender ?? bed?.patient_gender ?? undefined,
+        phone: pt?.phone ?? c?.phone ?? bed?.patient_phone ?? undefined,
+        address: pt?.address,
+        bloodGroup: pt?.bloodGroup,
+        registered: pt?.createdAt,
         visits: visits.length, er: erNow.has(k), bed, icu: !!bed && (bed.bed_type === "ICU" || /icu/i.test(bed.ward || "")), op: opToday,
-        policies, policy, c, b: v ? b : undefined, a, v, expired: policies.length > 0 && policies.every((p) => validity(p).expired),
+        policies, policy, c, b: v ? b : b, a, v, expired: policies.length > 0 && policies.every((p) => validity(p).expired),
       })
     }
-    patients.forEach((p) => add(p.umr, { name: p.name, age: p.age, sex: p.sex, phone: p.phone, address: p.address, bloodGroup: p.bloodGroup, registered: p.createdAt }))
-    caseList.forEach((c) => add(c.patientId, { name: c.patientName, age: c.age, sex: c.gender, phone: c.phone }))
-    bedOf.forEach((b) => add(b.patient_id!, { name: [b.patient_name, b.patient_last_name].filter(Boolean).join(" "), age: b.patient_age ?? undefined, sex: b.patient_gender ?? undefined, phone: b.patient_phone ?? undefined }))
+    sentBills.forEach((b) => add(b.patientId, b))
     return out
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cases, tick])
@@ -224,12 +244,23 @@ export default function InsuredPatientBilling({ onOpenBill, onOpenInsurance, ini
       <BillingHeader
         icon={Users}
         title="Patients & Insurance"
-        pill="All patients"
-        subtitle="Where each patient is, their insurance policy and what it pays, what the insurer approved, and what the patient owes."
+        pill="Sent to insurance"
+        subtitle="Patients whose bills were sent to Insurance, their policy and coverage, insurer approval, and what the patient owes."
         actions={
-          <button type="button" onClick={exportCsv} disabled={!shown.length} className={`${headerBtnSoft} disabled:opacity-40`}>
-            <Download size={13} /> Export CSV
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => open && printPatientSummary(open, notify)}
+              disabled={!open}
+              className={`${headerBtnSoft} disabled:opacity-40`}
+              title="Print selected patient's billing & insurance summary"
+            >
+              <Printer size={13} /> Print
+            </button>
+            <button type="button" onClick={exportCsv} disabled={!shown.length} className={`${headerBtnSoft} disabled:opacity-40`}>
+              <Download size={13} /> Export CSV
+            </button>
+          </div>
         }
       />
 
@@ -366,6 +397,150 @@ function QueueCard({ r, active, onClick }: { r: Row; active: boolean; onClick: (
 
 // ── the selected patient ─────────────────────────────────────────────────────────────────────────────
 
+/** Opens a clean print dialog for a single patient's billing & insurance summary. */
+function printPatientSummary(r: Row, notify: (m: string) => void, selectedPolicy?: PatientPolicy) {
+  const pol = selectedPolicy || r.policy
+  const val = pol ? validity(pol) : undefined
+  const { c, b, a, v } = r
+  const w = window.open("", "_blank", "width=920,height=760")
+  if (!w) {
+    notify("Please allow pop-ups in your browser to print this patient summary.")
+    return
+  }
+  const statusLabel = r.er ? "In ER" : r.bed ? (r.icu ? "ICU" : "Ward") : r.op ? "OP Visit" : "Not in hospital"
+  const dueLabel = v?.canCollect ? inr(v.due) : v?.running ? "At discharge" : v ? "Nil" : "—"
+  const demoLine = [r.age ? `${r.age} yrs` : "", r.sex, r.bloodGroup, r.phone, r.address].filter(Boolean).join(" · ")
+  const policyHtml = !pol
+    ? `<p class="muted">No insurance policy is on record for this patient (Self-pay).</p>`
+    : `
+      <div class="grid">
+        <div><span>Insurer / TPA</span><strong>${escHtml(pol.insurerName)}${pol.tpaName ? ` via ${escHtml(pol.tpaName)}` : ""}</strong></div>
+        <div><span>Status</span><strong>${escHtml(val?.text || "Valid")} · ${escHtml(pol.lastVerification?.status || "Not verified")}</strong></div>
+        <div><span>Policy No.</span><strong class="mono">${escHtml(pol.policyNumber)}</strong></div>
+        <div><span>Member ID</span><strong class="mono">${escHtml(pol.memberId || "—")}</strong></div>
+        <div><span>Policy Holder</span><strong>${escHtml(pol.policyHolderName || pol.patientName)} (${escHtml(pol.relationship)})</strong></div>
+        <div><span>Valid Until</span><strong>${escHtml(pol.validUntil ? fmtDate(pol.validUntil) : "—")}</strong></div>
+        <div><span>Room Rent / Day</span><strong class="mono">${escHtml(pol.roomRentPerDay ? inr(pol.roomRentPerDay) : "No cap")}</strong></div>
+        <div><span>ICU Rent / Day</span><strong class="mono">${escHtml(pol.icuRentPerDay ? inr(pol.icuRentPerDay) : "No cap")}</strong></div>
+        <div><span>Co-pay</span><strong class="mono">${escHtml(pol.copayPercentage ? `${pol.copayPercentage}%` : "None")}</strong></div>
+        <div><span>Sum Insured / Balance</span><strong class="mono">${escHtml(pol.sumInsured ? `${inr(pol.sumInsured)} / ${inr(pol.balanceAvailable)}` : "—")}</strong></div>
+      </div>`
+
+  const claimHtml =
+    c && a
+      ? `<section>
+          <h3>Insurer Approval</h3>
+          <div class="grid">
+            <div><span>Stage</span><strong>${escHtml(STATUS_META[c.status].label)}</strong></div>
+            <div><span>Status</span><strong>${escHtml(a.label)}</strong></div>
+            <div><span>Approved Amount</span><strong class="mono">${escHtml(a.amount ? inr(a.amount) : "—")}</strong></div>
+            <div><span>Approval Code</span><strong class="mono">${escHtml(a.code || "—")}</strong></div>
+            <div><span>Requested</span><strong class="mono">${escHtml(c.preAuth?.requestedAmount ? inr(c.preAuth.requestedAmount) : "—")}</strong></div>
+            <div><span>Details</span><strong>${escHtml(a.detail)}</strong></div>
+          </div>
+        </section>`
+      : ""
+
+  const billHtml =
+    b && v
+      ? `<section>
+          <h3>Bill ${escHtml(b.invoiceNo || "")}</h3>
+          <table>
+            <tbody>
+              <tr><td>Bill total</td><td class="num mono">${escHtml(inr(v.total))}</td></tr>
+              <tr><td>Insurer pays</td><td class="num mono">${escHtml(v.pendingVerification ? "Pending verification (₹0)" : v.billed ? inr(v.insurerShare) : "Not split yet")}</td></tr>
+              <tr><td>Patient's share</td><td class="num mono">${escHtml(v.pendingVerification ? "Pending eligibility" : v.billed ? inr(v.patientShare) : v.expectedPatientShare !== null ? `~${inr(v.expectedPatientShare)} (estimate)` : "—")}</td></tr>
+              <tr><td>Already paid</td><td class="num mono">${escHtml(inr(v.paid))}</td></tr>
+              <tr class="total"><td>Due now</td><td class="num mono">${escHtml(dueLabel)}</td></tr>
+            </tbody>
+          </table>
+          ${
+            (b.payments?.length ?? 0) > 0
+              ? `<h4>Payments Taken (${b.payments.length})</h4>
+                 <table>
+                   <thead><tr><th>Receipt</th><th>Date & Method</th><th class="num">Amount</th></tr></thead>
+                   <tbody>
+                     ${b.payments
+                       .map(
+                         (p) =>
+                           `<tr><td class="mono">${escHtml(p.receiptNo)}</td><td>${escHtml(fmtDateTime(p.paymentDate))} · ${escHtml(p.paymentMethod)}${p.collectedBy ? ` · ${escHtml(p.collectedBy)}` : ""}</td><td class="num mono">${escHtml(inr(p.amount))}</td></tr>`,
+                       )
+                       .join("")}
+                   </tbody>
+                 </table>`
+              : ""
+          }
+        </section>`
+      : ""
+
+  const html = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Patient Billing & Insurance Summary - ${escHtml(r.name)} (${escHtml(r.umr)})</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color: #0f172a; margin: 24px; font-size: 12.5px; }
+    .hdr { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #1e293b; padding-bottom: 12px; margin-bottom: 16px; }
+    .hdr h1 { margin: 0; font-size: 18px; }
+    .hdr .sub { color: #475569; margin-top: 4px; font-size: 12px; }
+    .owe { text-align: right; }
+    .owe .lbl { font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: #64748b; font-weight: 700; }
+    .owe .val { font-size: 20px; font-weight: 700; font-family: ui-monospace, monospace; }
+    section { border: 1px solid #cbd5e1; padding: 12px 14px; margin-bottom: 14px; break-inside: avoid; }
+    h3 { margin: 0 0 10px 0; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: #1e3a8a; border-bottom: 1px solid #e2e8f0; padding-bottom: 5px; }
+    h4 { margin: 12px 0 6px 0; font-size: 11px; text-transform: uppercase; color: #475569; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; }
+    .grid div span { display: block; font-size: 10.5px; color: #64748b; text-transform: uppercase; }
+    .grid div strong { font-size: 12.5px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .muted { color: #64748b; margin: 0; }
+    table { width: 100%; border-collapse: collapse; margin-top: 4px; }
+    th, td { padding: 6px 4px; border-bottom: 1px solid #e2e8f0; text-align: left; }
+    th { font-size: 10.5px; text-transform: uppercase; color: #64748b; }
+    .num { text-align: right; }
+    tr.total td { font-weight: 700; border-top: 2px solid #94a3b8; border-bottom: none; }
+    .foot { margin-top: 16px; font-size: 11px; color: #64748b; display: flex; justify-content: space-between; }
+    @media print { body { margin: 12mm; } }
+  </style>
+</head>
+<body>
+  <div class="hdr">
+    <div>
+      <h1>${escHtml(r.name)} <span class="mono" style="font-size:13px;color:#475569;">(${escHtml(r.umr)})</span></h1>
+      <div class="sub">${escHtml(statusLabel)}${demoLine ? ` · ${escHtml(demoLine)}` : ""}</div>
+    </div>
+    <div class="owe">
+      <div class="lbl">Patient Owes</div>
+      <div class="val">${escHtml(dueLabel)}</div>
+    </div>
+  </div>
+  <section>
+    <h3>Encounter & Care Summary</h3>
+    <div class="grid">
+      <div><span>Current Location</span><strong>${escHtml(r.bed ? bedLabel(r.bed) : r.op?.dept || statusLabel)}</strong></div>
+      <div><span>Admitted</span><strong>${escHtml(r.bed?.admission_date ? `${fmtDate(r.bed.admission_date)} (Day ${dayCount(r.bed.admission_date)})` : "—")}</strong></div>
+      <div><span>Doctor</span><strong>${escHtml(c?.attendingDoctor || r.op?.assignedDoctor || "—")}</strong></div>
+      <div><span>OP Visits</span><strong>${escHtml(String(r.visits))}${r.registered ? ` (since ${escHtml(fmtDate(r.registered))})` : ""}</strong></div>
+    </div>
+  </section>
+  <section>
+    <h3>Insurance Policy</h3>
+    ${policyHtml}
+  </section>
+  ${claimHtml}
+  ${billHtml}
+  <div class="foot">
+    <span>HospAI · Billing & Insurance Summary</span>
+    <span>Printed ${escHtml(fmtDateTime(new Date().toISOString()))} · ${escHtml(who())}</span>
+  </div>
+  <script>window.onload = function() { window.focus(); window.print(); };</script>
+</body>
+</html>`
+  w.document.open()
+  w.document.write(html)
+  w.document.close()
+}
+
 const Fact = ({ label, value, sub }: { label: string; value: React.ReactNode; sub?: string }) => (
   <div className="px-4 py-3 border-r border-b border-[#E2E8F0] min-w-0">
     <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{label}</div>
@@ -413,6 +588,7 @@ export function PatientWorkspace({ r, notify, onOpenBill, onOpenInsurance }: { r
 
   const stageIdx = c ? Math.min(4, STAGES.indexOf(STATUS_META[c.status].group as (typeof STAGES)[number])) : -1
   const closed = c?.status === "CLOSED"
+  const handlePrintPatient = () => printPatientSummary(r, notify, pol)
 
   return (
     <div className="space-y-4">
@@ -437,7 +613,15 @@ export function PatientWorkspace({ r, notify, onOpenBill, onOpenInsurance }: { r
           <div className="text-right shrink-0">
             <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">Patient owes</div>
             <div className={`font-mono text-[28px] font-bold leading-tight ${v?.canCollect ? "text-amber-700" : "text-slate-400"}`}>{v?.canCollect ? inr(v.due) : v?.running ? "At discharge" : v ? "Nil" : "—"}</div>
-            <div className="flex gap-2 justify-end mt-2">
+            <div className="flex gap-2 justify-end mt-2 flex-wrap">
+              <button
+                type="button"
+                onClick={handlePrintPatient}
+                className="px-3 h-8 bg-white border border-[#CBD5E1] hover:border-blue-600 hover:text-blue-700 text-slate-700 text-[12px] font-bold cursor-pointer inline-flex items-center gap-1.5"
+                title="Print this patient's billing & insurance summary"
+              >
+                <Printer size={13} /> Print
+              </button>
               {c && onOpenInsurance && (
                 <button type="button" onClick={() => onOpenInsurance(c.id)} className="px-3 h-8 bg-white border border-[#CBD5E1] hover:border-blue-600 hover:text-blue-700 text-slate-700 text-[12px] font-bold cursor-pointer inline-flex items-center gap-1.5">
                   <ShieldCheck size={13} /> Insurance case
@@ -523,7 +707,13 @@ export function PatientWorkspace({ r, notify, onOpenBill, onOpenInsurance }: { r
       </section>
 
       {/* What the policy gives for this stay */}
-      {stay && <StayCard benefit={stay.benefit} fromBill={stay.fromBill} />}
+      {v?.pendingVerification ? (
+        <section className="bg-amber-50 border border-amber-200 px-5 py-3.5 text-[12.5px] text-amber-900 shadow-2xs">
+          <strong>Policy Pending KYC / Not Verified:</strong> Insurer coverage is not allocated until policy assignment, KYC, and eligibility verification are completed at the Insurance desk.
+        </section>
+      ) : (
+        stay && <StayCard benefit={stay.benefit} fromBill={stay.fromBill} />
+      )}
 
       {/* Where the claim stands */}
       {c && a && (
@@ -568,10 +758,10 @@ export function PatientWorkspace({ r, notify, onOpenBill, onOpenInsurance }: { r
             <div className="divide-y divide-slate-100 px-5">
               {[
                 ["Bill total", inr(v.total), ""],
-                ["Insurer pays", v.billed ? inr(v.insurerShare) : "Not split yet", "text-blue-800"],
-                ["Patient's share", v.billed ? inr(v.patientShare) : v.expectedPatientShare !== null ? `~${inr(v.expectedPatientShare)} (estimate)` : "—", ""],
+                ["Insurer pays", v.pendingVerification ? "Pending verification (₹0)" : v.billed ? inr(v.insurerShare) : "Not split yet", v.pendingVerification ? "text-amber-800" : "text-blue-800"],
+                ["Patient's share", v.pendingVerification ? `${inr(v.patientShare)} (pending eligibility)` : v.billed ? inr(v.patientShare) : v.expectedPatientShare !== null ? `~${inr(v.expectedPatientShare)} (estimate)` : "—", ""],
                 ["Already paid", inr(v.paid), "text-emerald-700"],
-                ["Due now", v.canCollect ? inr(v.due) : v.running ? "At discharge" : "Nil", v.canCollect ? "text-amber-800 text-[15px]" : ""],
+                ["Due now", v.canCollect ? inr(v.due) : v.pendingVerification ? "Pending verification" : v.running ? "At discharge" : "Nil", v.canCollect ? "text-amber-800 text-[15px]" : ""],
               ].map(([k, val, cls]) => (
                 <div key={k} className="flex items-baseline justify-between gap-4 py-2">
                   <span className="text-[12.5px] text-slate-500">{k}</span>

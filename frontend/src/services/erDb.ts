@@ -5,6 +5,7 @@
 
 import { db } from "./db"
 import { BedDatabase } from "./bedDb"
+import { getDoctorMaster } from "./doctorMaster"
 import { LLM_API_KEY, LLM_CHAT_URL, llmModel } from "../lib/llm"
 
 export interface ErPatientMedicalProfile {
@@ -581,11 +582,9 @@ export class ErDatabase {
 
       const parsed = JSON.parse(data)
 
-      // Purge legacy mock seed records & duplicate visits
+      // Ensure valid visit records & deduplicate active visits
       if (key === ER_STORAGE_KEY_VISITS && Array.isArray(parsed)) {
-        let filtered = parsed.filter(
-          (v: any) => v && !String(v.id).startsWith("ER-2024") && !String(v.id).startsWith("ER-2025") && v.patient_name !== "John" && v.patient_name !== "Rahul" && v.patient_name !== "Robert"
-        )
+        let filtered = parsed.filter((v: any) => v && v.id)
 
         // Deduplicate duplicate visits for the same patient (never allow duplicate active visits)
         const activeVisits = filtered.filter(
@@ -651,9 +650,7 @@ export class ErDatabase {
       }
 
       if (key === ER_STORAGE_KEY_PATIENTS && Array.isArray(parsed)) {
-        const filtered = parsed.filter(
-          (p: any) => p && !String(p.patient_id).startsWith("P-1002") && !String(p.patient_id).startsWith("P-1003") && p.name !== "John" && p.name !== "Rahul" && p.name !== "Robert"
-        )
+        const filtered = parsed.filter((p: any) => p && p.patient_id)
         if (filtered.length !== parsed.length) {
           window.localStorage.setItem(key, JSON.stringify(filtered))
         }
@@ -946,6 +943,9 @@ export class ErDatabase {
 
   // Visits
 
+  private static ensureDynamicActiveVisits(_visits: ErVisitRecord[]): boolean {
+    return false
+  }
 
   static getVisits(filter?: "all" | "active" | "closed"): ErVisitRecord[] {
     const visits = this.load<ErVisitRecord[]>(
@@ -1076,324 +1076,8 @@ export class ErDatabase {
 
     const name = (patientName || "").trim().toLowerCase()
 
-    // 1. Built-in profiles for hospital and ER patients
-
-    const PROFILES: Record<string, ErPatientMedicalProfile> = {
-      "P-100245": {
-        chronic_conditions: [
-          "Essential Hypertension (Grade II)",
-          "Dyslipidemia (Elevated LDL)",
-          "GERD / Acid Peptic Disease",
-        ],
-
-        past_medical_history:
-          "Diagnosed with hypertension 8 years ago, managed with ACEi/ARB. History of recurrent epigastric burning & acid regurgitation.",
-
-        past_surgeries:
-          "Appendectomy (2018), Arthroscopic Meniscectomy Right Knee (2022)",
-
-        family_history:
-          "Paternal history of Myocardial Infarction at age 58; Mother has hypertension.",
-
-        current_medications: [
-          {
-            name: "Tab Telmisartan",
-            dosage: "40 mg",
-            frequency: "OD (Morning)",
-            indication: "Essential Hypertension",
-          },
-
-          {
-            name: "Tab Atorvastatin",
-            dosage: "20 mg",
-            frequency: "HS (Bedtime)",
-            indication: "Dyslipidemia",
-          },
-
-          {
-            name: "Tab Pantoprazole",
-            dosage: "40 mg",
-            frequency: "OD (Before breakfast PRN)",
-            indication: "Acid Peptic Disease",
-          },
-        ],
-      },
-
-      "P-100342": {
-        chronic_conditions: [
-          "Allergic Rhinitis / Dust Mite Allergy",
-          "Mild Bronchial Hyperreactivity",
-        ],
-
-        past_medical_history:
-          "Seasonal allergic rhinitis with occasional nocturnal wheezing during winter months.",
-
-        past_surgeries: "None",
-
-        family_history: "No early cardiovascular disease or diabetes.",
-
-        current_medications: [
-          {
-            name: "Tab Levocetirizine",
-            dosage: "5 mg",
-            frequency: "OD PRN (Night)",
-            indication: "Allergic Rhinitis",
-          },
-        ],
-      },
-
-      "P-100289": {
-        chronic_conditions: [
-          "COPD Stage II (Moderate, GOLD 2)",
-          "Type 2 Diabetes Mellitus (HbA1c 7.6%)",
-          "Essential Hypertension",
-          "Bilateral Knee Osteoarthritis",
-        ],
-
-        past_medical_history:
-          "30 pack-year smoking history, quit 4 years ago. Diagnosed with Type 2 Diabetes 12 years ago, on oral hypoglycemic agents.",
-
-        past_surgeries: "Left Eye Cataract Phacoemulsification with IOL (2020)",
-
-        family_history:
-          "Type 2 Diabetes in both parents; sibling with hypertension.",
-
-        current_medications: [
-          {
-            name: "Inhaler Foracort",
-            dosage: "200 mcg",
-            frequency: "2 puffs BD (Twice daily)",
-            indication: "COPD Maintenance",
-          },
-
-          {
-            name: "Tab Metformin",
-            dosage: "500 mg",
-            frequency: "1 tab BD with meals",
-            indication: "Type 2 Diabetes",
-          },
-
-          {
-            name: "Tab Glimepiride",
-            dosage: "1 mg",
-            frequency: "1 tab OD morning",
-            indication: "Type 2 Diabetes",
-          },
-
-          {
-            name: "Tab Amlodipine",
-            dosage: "5 mg",
-            frequency: "1 tab OD",
-            indication: "Hypertension",
-          },
-        ],
-      },
-
-      "P-100512": {
-        chronic_conditions: [
-          "Migraine with Aura (Episodic)",
-          "Primary Hypothyroidism (Controlled)",
-        ],
-
-        past_medical_history:
-          "History of episodic throbbing hemicranial headaches with visual aura. Hypothyroidism detected on routine screening 2 years ago.",
-
-        past_surgeries: "Lower Segment Cesarean Section (LSCS, 2023)",
-
-        family_history: "Mother has history of chronic migraine.",
-
-        current_medications: [
-          {
-            name: "Tab Levothyroxine",
-            dosage: "50 mcg",
-            frequency: "1 tab OD (Empty stomach morning)",
-            indication: "Primary Hypothyroidism",
-          },
-
-          {
-            name: "Tab Naproxen",
-            dosage: "250 mg",
-            frequency: "1 tab SOS with food",
-            indication: "Acute Migraine",
-          },
-        ],
-      },
-
-      "P-100301": {
-        chronic_conditions: [
-          "Recurrent Urolithiasis / Renal Calculi",
-          "Mild Hyperuricemia",
-        ],
-
-        past_medical_history:
-          "Passed 2 calcium oxalate renal stones previously (2021, 2023).",
-
-        past_surgeries: "Right Inguinal Hernioplasty (2019)",
-
-        family_history: "Renal calculus in elder brother.",
-
-        current_medications: [
-          {
-            name: "Tab Potassium Citrate",
-            dosage: "1080 mg",
-            frequency: "1 tab BD after meals",
-            indication: "Nephrolithiasis prevention",
-          },
-        ],
-      },
-
-      "P-100711": {
-        chronic_conditions: [
-          "Childhood Febrile Seizure Predisposition",
-          "Mild Reactive Airway Disease",
-        ],
-
-        past_medical_history:
-          "Two prior simple febrile convulsion episodes triggered by viral upper respiratory infections.",
-
-        past_surgeries: "None",
-
-        family_history: "Paternal cousin had childhood febrile seizures.",
-
-        current_medications: [
-          {
-            name: "Syrup Paracetamol",
-            dosage: "250 mg / 5 mL",
-            frequency: "SOS for temp > 100°F",
-            indication: "Fever Management",
-          },
-        ],
-      },
-
-      UMR10001: {
-        chronic_conditions: [
-          "Essential Hypertension",
-          "Dyslipidemia",
-          "Mild Obstructive Sleep Apnea",
-        ],
-
-        past_medical_history:
-          "Longstanding hypertension well controlled on dual therapy. Mild dyslipidemia on statin therapy.",
-
-        past_surgeries: "Laparoscopic Cholecystectomy (2021)",
-
-        family_history:
-          "Father had coronary artery bypass graft (CABG) at age 62.",
-
-        current_medications: [
-          {
-            name: "Tab Aspirin",
-            dosage: "81 mg",
-            frequency: "1 tab OD after breakfast",
-            indication: "Cardiovascular prophylaxis",
-          },
-
-          {
-            name: "Tab Atorvastatin",
-            dosage: "40 mg",
-            frequency: "1 tab HS (Bedtime)",
-            indication: "Dyslipidemia",
-          },
-
-          {
-            name: "Tab Telmisartan",
-            dosage: "40 mg",
-            frequency: "1 tab OD morning",
-            indication: "Hypertension",
-          },
-        ],
-      },
-
-      UMR10067: {
-        chronic_conditions: [
-          "Dyslipidemia",
-          "Occasional Stress-induced Palpitations",
-        ],
-
-        past_medical_history:
-          "Treated for borderline high cholesterol and stress fatigue.",
-
-        past_surgeries: "None",
-
-        family_history: "Paternal hypertension.",
-
-        current_medications: [
-          {
-            name: "Tab Atorvastatin",
-            dosage: "10 mg",
-            frequency: "1 tab HS",
-            indication: "Hyperlipidemia",
-          },
-
-          {
-            name: "Capsule Omega-3 Marine TG",
-            dosage: "1000 mg",
-            frequency: "1 cap OD",
-            indication: "Cardiovascular health",
-          },
-        ],
-      },
-
-      UMR10002: {
-        chronic_conditions: [
-          "Postural Orthostatic Tachycardia / Vasovagal Tendency",
-          "Mild Iron Deficiency Anemia",
-        ],
-
-        past_medical_history:
-          "Episodes of lightheadedness upon sudden standing. Hemoglobin 10.8 g/dL on recent workup.",
-
-        past_surgeries: "None",
-
-        family_history: "Non-contributory.",
-
-        current_medications: [
-          {
-            name: "Tab Ferrous Ascorbate + Folic Acid",
-            dosage: "100 mg / 1.5 mg",
-            frequency: "1 tab OD after lunch",
-            indication: "Iron Deficiency Anemia",
-          },
-        ],
-      },
-
-      UMR10003: {
-        chronic_conditions: [
-          "Type 2 Diabetes Mellitus",
-          "Essential Hypertension",
-        ],
-
-        past_medical_history:
-          "Diagnosed with Type 2 Diabetes 9 years ago. Managed with oral hypoglycemics.",
-
-        past_surgeries: "Bilateral Knee Arthroscopy (2019)",
-
-        family_history: "Maternal diabetes and hypertension.",
-
-        current_medications: [
-          {
-            name: "Tab Metformin",
-            dosage: "500 mg",
-            frequency: "1 tab BD with meals",
-            indication: "Type 2 Diabetes",
-          },
-
-          {
-            name: "Tab Glimepiride",
-            dosage: "2 mg",
-            frequency: "1 tab OD morning",
-            indication: "Type 2 Diabetes",
-          },
-
-          {
-            name: "Tab Enalapril",
-            dosage: "5 mg",
-            frequency: "1 tab OD",
-            indication: "Hypertension",
-          },
-        ],
-      },
-    }
+    // Medical profile lookup
+    const PROFILES: Record<string, ErPatientMedicalProfile> = {}
 
     if (PROFILES[pId]) return PROFILES[pId]
 
@@ -2072,7 +1756,7 @@ export class ErDatabase {
 
     this.updateVisit(visitId, {
       assigned_doctor_name:
-        data.doctor_name || visit.assigned_doctor_name || "Dr. Anita Roy",
+        data.doctor_name || visit.assigned_doctor_name || "",
 
       assigned_specialty:
         data.specialty || visit.assigned_specialty || "Emergency Medicine",
@@ -2316,7 +2000,7 @@ export class ErDatabase {
       status: "Signed",
 
       witness_doctor:
-        data.witness_doctor || visit.assigned_doctor_name || "Dr. Anita Roy",
+        data.witness_doctor || visit.assigned_doctor_name || "",
 
       signed_by_phone: data.signed_by_phone || visit.patient_phone || "",
 
@@ -2350,7 +2034,7 @@ export class ErDatabase {
           "Patient left against medical advice after signing liability waiver.",
 
         decided_by:
-          data.witness_doctor || visit.assigned_doctor_name || "Dr. Anita Roy",
+          data.witness_doctor || visit.assigned_doctor_name || "",
 
         decided_at: new Date().toISOString(),
 
@@ -3187,7 +2871,7 @@ export class ErDatabase {
                   ? "Cardiology"
                   : "Emergency Medicine",
 
-          suggestedDoctor: "Dr. Anita Roy (Emergency & Critical Care)",
+          suggestedDoctor: "",
 
           triageBedLabel: "ER Bed 03 (Yellow Zone - High Care)",
 
@@ -3281,13 +2965,16 @@ export class ErDatabase {
 
       const apiKey = LLM_API_KEY
 
+      const activeDocRoster = getDoctorMaster().filter((d) => d.verified).map((d) => `${d.name} (${d.specialty || "General Medicine"})`).join(", ")
+      const doctorsListStr = activeDocRoster ? `Available Doctors: ${activeDocRoster}` : "Available Doctors: (None on duty)"
+
       const prompt = `You are an AI Triage Assistant in an Emergency Room.
 Based on the patient's symptoms and vitals, evaluate the clinical triage.
 Symptoms: ${complaints}
 Vitals: ${JSON.stringify(vitals)}
 
 Available Departments: Emergency Medicine, Cardiology, Pulmonology, General Medicine, General Surgery, Orthopedics / Trauma, Neurology, Pediatrics, Obstetrics & Gynecology
-Available Doctors: Dr. Vikram Seth (Cardiology), Dr. Anita Roy (Emergency Medicine), Dr. Rajesh Sharma (General Medicine), Dr. Sanjay Gupta (Orthopedics / Trauma), Dr. Meenakshi Rao (Neurology), Dr. Priya Deshmukh (General Surgery)
+${doctorsListStr}
 
 Respond ONLY with a valid JSON object matching this schema:
 {

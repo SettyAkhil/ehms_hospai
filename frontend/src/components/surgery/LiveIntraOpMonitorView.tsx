@@ -78,7 +78,7 @@ export default function LiveIntraOpMonitorView({
         allergiesChecked: true,
         difficultAirwayRisk: false,
         bloodLossRiskOver500ml: false,
-        signedByNurse: "RN Murphy",
+        signedByNurse: "Scrub Nurse (OT)",
         completedAt: "10:55 AM",
       },
       timeOut: {
@@ -98,7 +98,7 @@ export default function LiveIntraOpMonitorView({
         specimenLabeledAloud: true,
         equipmentProblemsNoted: false,
         postOpRecoveryConcernsDiscussed: true,
-        signedByScrubNurse: "RN Murphy",
+        signedByScrubNurse: "Scrub Nurse (OT)",
         completedAt: "11:40 AM",
       },
     },

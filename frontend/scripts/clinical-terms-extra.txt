@@ -1,0 +1,27 @@
+# Clinical words and abbreviations the hospital types that a general dictionary does not carry, or carries only in American spelling.
+# One or more words per line; # starts a comment. They are protected from correction, and common ones are correction targets.
+# British spellings (Indian clinical writing uses them)
+haemoglobin haematology haematuria haemorrhage haemorrhagic haematoma haemolysis haemolytic haemodialysis haemodynamic haemophilia haemoptysis
+anaemia anaemic anaesthesia anaesthetic anaesthetist paediatric paediatrics paediatrician orthopaedic orthopaedics gynaecology gynaecologist gynaecological
+oedema oedematous diarrhoea dyspnoea dysphagia dysuria oesophagus oesophageal oesophagitis leukaemia septicaemia ischaemia ischaemic hyperglycaemia hypoglycaemia
+hyperkalaemia hypokalaemia hyponatraemia hypernatraemia hypercalcaemia hypocalcaemia uraemia uraemic bacteraemia viraemia foetus foetal foetal oestrogen
+tumour tumours labour programme litre litres centre centimetre millilitre paracetamol
+# abbreviations and shorthand
+bd bid tds tid qid qds od hs sos prn stat nocte mane iv im sc po pr sl inh nebulised nebulization ecg ekg eeg emg echo usg ultrasound ct mri xray cxr
+bp hr rr spo2 temp afebrile febrile htn dm t2dm t1dm cad ihd copd ckd aki uti urti lrti tb hiv aids hbsag hcv gerd ibs ards dka hhs mi acs stemi nstemi
+cvs cns rs pa gi gu icu nicu picu hdu ot opd ipd er ed lft rft kft cbc esr crp hba1c fbs ppbs rbs tsh ft3 ft4 inr ptt aptt ldh cpk ck mb
+gcs avpu news mews sofa apache bmi bsa egfr crcl ivf ivig lmwh dvt pe vte tpn ng ryles foley catheter cannula
+# common clinical terms
+hypertension hypotension tachycardia bradycardia tachypnoea arrhythmia palpitations syncope angina myocardial infarction cardiomyopathy
+pneumonia bronchitis bronchiolitis asthma bronchospasm wheeze wheezing cough expectoration haemoptysis pleural effusion pneumothorax
+gastroenteritis dyspepsia gastritis hepatitis cirrhosis jaundice ascites pancreatitis cholecystitis appendicitis constipation vomiting nausea
+nephropathy nephritis nephrotic proteinuria albuminuria haematuria oliguria anuria pyelonephritis cystitis urethritis
+diabetes diabetic neuropathy retinopathy ketoacidosis thyroid hypothyroidism hyperthyroidism hypothyroid hyperthyroid
+epilepsy seizure convulsion migraine vertigo giddiness hemiparesis hemiplegia paraesthesia neuralgia meningitis encephalitis
+dermatitis eczema psoriasis urticaria scabies cellulitis abscess carbuncle
+sepsis septic bacteremia febrile pyrexia malaise myalgia arthralgia arthritis spondylitis osteoporosis fracture dislocation sprain
+antibiotic antibiotics antipyretic analgesic antiemetic antacid antihistamine antihypertensive anticoagulant antiplatelet diuretic bronchodilator
+nebulisation physiotherapy counselling prognosis diagnosis differential investigations prescription follow-up discharge admission
+allergy allergies allergic anaphylaxis angioedema contraindicated contraindication
+tablet tablets capsule capsules syrup suspension injection infusion ointment cream lotion drops inhaler sachet suppository
+once twice thrice daily weekly monthly morning evening night bedtime empty stomach

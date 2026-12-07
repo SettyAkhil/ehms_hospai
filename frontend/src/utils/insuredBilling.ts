@@ -32,6 +32,18 @@ export function approvalOf(c: ComprehensiveClaimRecord): Approval {
   return { kind: "none", label: "No approval yet", amount: 0, detail: "Eligibility or pre-authorisation is still being completed." }
 }
 
+export function isPolicyPendingVerification(c: ComprehensiveClaimRecord, b?: ClaimRecord): boolean {
+  const ins = c.policy?.insurerName || b?.insuranceProvider || ""
+  const pol = c.policy?.policyNumber || b?.policyNumber || ""
+  const pendingPolicy = !ins || /pending/i.test(ins) || !pol || /pending/i.test(pol)
+  const unverified =
+    c.status === "ELIGIBILITY_PENDING" &&
+    !c.eligibility &&
+    !(c.approvedPreAuthAmount > 0) &&
+    !(c.approvedClaimAmount && c.approvedClaimAmount > 0)
+  return pendingPolicy || unverified
+}
+
 export interface BillView {
   total: number
   insurerShare: number
@@ -43,6 +55,8 @@ export interface BillView {
   running: boolean
   /** The bill has been split between insurer and patient (handed to insurance at the counter). */
   billed: boolean
+  /** True when policy assignment / KYC / eligibility has not been verified yet. */
+  pendingVerification: boolean
   canCollect: boolean
   why: string
   /** Before the bill is split, what the policy says the patient will owe (null when the policy gives nothing to go on). */
@@ -56,20 +70,24 @@ export interface BillView {
 export function billView(c: ComprehensiveClaimRecord, b: ClaimRecord): BillView {
   const total = Math.max(0, b.totalAmount || 0)
   const paid = Math.max(0, b.amountPaid || 0)
-  const due = Math.max(0, (b.patientPortion || 0) - paid)
   const running = !!b.runningAdmissionId
   const billed = !!b.tpa?.billedAt
+  const pendingVerification = isPolicyPendingVerification(c, b)
   const terms: CoverTerms = { approved: c.approvedPreAuthAmount, balance: c.policy.balanceAvailable, sumInsured: c.policy.sumInsured, copayPct: c.policy.copayPercentage }
   const lim = coverLimit(terms)
-  const expected = !billed && hasPolicyTerms(terms) && total > 0 ? total - policyShare(total, total, terms) : null
-  const insurerShare = Math.max(0, b.insurancePortion || 0)
-  const beyondCover = lim.cap !== null ? Math.max(0, (billed ? insurerShare : total) - lim.cap) : 0
+  const expected = !billed && !pendingVerification && hasPolicyTerms(terms) && total > 0 ? total - policyShare(total, total, terms) : null
+  // Never represent an unverified / Pending KYC policy as approved insurer coverage.
+  const insurerShare = pendingVerification ? 0 : Math.max(0, b.insurancePortion || 0)
+  const patientShare = pendingVerification ? Math.max(0, total) : Math.max(0, b.patientPortion || 0)
+  const due = Math.max(0, patientShare - paid)
+  const beyondCover = !pendingVerification && lim.cap !== null ? Math.max(0, (billed ? insurerShare : total) - lim.cap) : 0
   let why = ""
   if (b.status === "Voided") why = "This bill was voided."
   else if (running) why = "The patient is still admitted. The final bill is raised at discharge and the patient's share is collected then."
   else if (!billed) why = "The final bill has not been handed to insurance yet, so the patient's share is not fixed. Use Bill to insurance at the IP counter first."
+  else if (pendingVerification) why = "Policy KYC and eligibility verification are pending at the Insurance desk. Insurer coverage cannot be allocated yet."
   else if (due <= 0) why = paid > 0 ? "The patient has paid their share in full." : "The patient owes nothing on this bill."
-  return { total, insurerShare, patientShare: Math.max(0, b.patientPortion || 0), paid, due, running, billed, canCollect: !running && billed && due > 0 && b.status !== "Voided", why, expectedPatientShare: expected, beyondCover, limitBasis: lim.basis, limit: lim.cap }
+  return { total, insurerShare, patientShare, paid, due, running, billed, pendingVerification, canCollect: !running && billed && !pendingVerification && due > 0 && b.status !== "Voided", why, expectedPatientShare: expected, beyondCover, limitBasis: lim.basis, limit: lim.cap }
 }
 
 export type BillingTab = "collect" | "waiting" | "admitted" | "cleared" | "all"

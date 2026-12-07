@@ -1077,8 +1077,12 @@ export class LabOrderDatabase {
       const tests = order.tests.map((t) => {
         const matches = t.id ? t.id === testId : t.name === testId
         if (!matches) return t
-        const paramValues = Object.values(data.results)
-        const primaryResult = paramValues[0]?.value || ""
+        const paramValues = Object.values(data.results).filter((r) => String(r?.value ?? "").trim() !== "")
+        const primaryResult =
+          paramValues[0]?.value ||
+          (data.tableData && data.tableData.length > 0
+            ? `Culture & Sensitivity (${data.tableData.length} antimicrobials tested)`
+            : data.clinicalComments?.trim() || "")
         const primaryUnit = paramValues[0]?.unit || ""
         const hasCritical = paramValues.some((r) => r.flag === "Critical")
         const hasHigh = paramValues.some((r) => r.flag === "H")
@@ -1149,7 +1153,7 @@ export class LabOrderDatabase {
   static importAllResults(
     orderId: string,
     actor: string,
-    verifierName: string = "Dr. Rajesh Gupta, MD (Path)"
+    verifierName: string = "Verified Pathologist"
   ): LabOrder | undefined {
     return this.mutate(orderId, (order) => {
       // Payment enforcement: Cannot import or enter results on unpaid orders
@@ -1225,7 +1229,7 @@ export class LabOrderDatabase {
   static completeOrder(
     orderId: string,
     actor: string,
-    verifierName: string = "Dr. Rajesh Gupta, MD (Path)"
+    verifierName: string = "Verified Pathologist"
   ): LabOrder | undefined {
     const done = this.mutate(orderId, (order) => {
       // Payment enforcement: Bill must be paid before an order can be completed

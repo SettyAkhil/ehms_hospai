@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import DictationInput from "../voice/DictationInput"
 import DictationTextarea from "../voice/DictationTextarea"
-import InpatientRounds from "./InpatientRounds"
+import InpatientRounds, { ErAssignedVisitItem, matchesDoctorVisit } from "./InpatientRounds"
+import { apiFetch } from "../../lib/api"
 import { useIpCare } from "../ip/useIpCare"
 import { IpCare } from "../../services/ipCare"
 import { getOrderableTests } from "../DoctorWorkflow"
@@ -207,6 +208,7 @@ export default function DoctorPortal({
   onBackToOverview,
   onSwitchDoctor,
   initialView,
+  roleTitle,
 }: {
   doctor: DoctorAccount
   onOpenErVisit?: (visitId: number) => void
@@ -215,6 +217,7 @@ export default function DoctorPortal({
   onSwitchDoctor?: (doctorId: string) => void
   /** Open straight on the admitted patients (a notification about an admission lands here). */
   initialView?: "ip"
+  roleTitle?: string
 }) {
   const [doctor, setDoctor] = useState<DoctorAccount>(initialDoctor)
   useEffect(() => {
@@ -230,7 +233,25 @@ export default function DoctorPortal({
   }, [initialView])
   // Admitted patients this doctor is the concern doctor of (also reconciles new admissions with the bed board).
   const ipRev = useIpCare().rev
-  const ipCount = useMemo(() => IpCare.casesOfDoctor(doctor).length, [doctor, ipRev])
+  const [erAssignedCount, setErAssignedCount] = useState(0)
+  const ipCases = useMemo(() => IpCare.casesOfDoctor(doctor), [doctor, ipRev])
+  useEffect(() => {
+    let cancelled = false
+    apiFetch<{ visits?: ErAssignedVisitItem[] }>("/api/er/visits?active_only=true")
+      .then((res) => {
+        if (cancelled) return
+        const list = Array.isArray(res?.visits) ? res.visits : []
+        const count = list.filter(
+          (v) => matchesDoctorVisit(v.assigned_doctor_name, doctor.name) && !ipCases.some((c) => c.erVisitId === v.id)
+        ).length
+        setErAssignedCount(count)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [doctor.id, doctor.name, ipRev, revision, ipCases])
+  const ipCount = ipCases.length + erAssignedCount
   const [tab, setTab] = useState<PortalTab>("patient")
   const [selectedEncounterId, setSelectedEncounterId] = useState<string | null>(
     null,
@@ -1209,6 +1230,7 @@ function rescueShortFormMedications(
       {!isSuperAdmin && <DoctorAvailabilityBar />}
       <PortalHeader
         doctor={doctor}
+        roleTitle={roleTitle}
         isSuperAdmin={isSuperAdmin}
         unreadCount={unreadCount}
         waitingCount={notifications.filter((n) => n.status !== "Under Consultation").length}
@@ -1257,7 +1279,7 @@ function rescueShortFormMedications(
 
         <div className="flex-1 flex flex-col min-w-0">
           {view === "ip" ? (
-            <InpatientRounds doctor={doctor} readOnly={isSuperAdmin} now={now} />
+            <InpatientRounds doctor={doctor} readOnly={isSuperAdmin} now={now} onOpenErVisit={onOpenErVisit} />
           ) : view === "live" ? (
             <LiveBoard
               doctor={doctor}
@@ -1725,6 +1747,7 @@ const doctorInitials = (name: string) =>
 
 function PortalHeader({
   doctor,
+  roleTitle,
   isSuperAdmin = false,
   unreadCount,
   waitingCount,
@@ -1739,6 +1762,7 @@ function PortalHeader({
   onSwitchDoctor,
 }: {
   doctor: DoctorAccount
+  roleTitle?: string
   isSuperAdmin?: boolean
   unreadCount: number
   waitingCount: number
@@ -1771,11 +1795,11 @@ function PortalHeader({
             <h1 className="text-[15.5px] font-bold text-[#0F172A] leading-tight truncate">{doctor.name}</h1>
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] text-[10.5px] font-bold bg-[#EEF2FF] text-[#4338CA] border border-[#C7D2FE]">
               <span className="w-1.5 h-1.5 rounded-full bg-[#4F46E5]" />
-              Individual Doctor Workspace
+              {roleTitle ? `Individual ${roleTitle} Workspace` : "Individual Doctor Workspace"}
             </span>
           </div>
           <p className="text-[12px] text-[#64748B] truncate mt-0.5">
-            {doctor.specialty} · {doctor.room} · {doctor.qualification}
+            {doctor.specialty} · {doctor.room} · {roleTitle && (!doctor.qualification || doctor.qualification === "Consultant Physician") ? roleTitle : doctor.qualification}
           </p>
         </div>
       </div>

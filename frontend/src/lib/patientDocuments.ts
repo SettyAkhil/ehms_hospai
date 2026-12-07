@@ -466,9 +466,12 @@ export interface BuildJourneyDocumentInput {
   investigations?: string[]
   billing?: {
     total?: number
+    billed?: number
+    paid?: number
+    due?: number
     status?: string
   }
-  steps: JourneyStep[]
+  steps: Array<JourneyStep & { status?: string }>
 }
 
 export function journeyMessageVars(enc: {
@@ -617,29 +620,32 @@ export async function buildJourneyDocument(
   }
 
   // 6. Care Milestones Chronology
+  const hasStepStatus = input.steps.some((s) => Boolean(s.status))
   sections.push({
     heading: "Care Milestones & Progress Timeline",
     table: {
-      head: ["#", "Care Stage / Milestone", "Timestamp", "Details & Department"],
-      body: input.steps.map((s, i) => [
-        String(i + 1),
-        s.label,
-        s.at ? when(s.at) : "Recorded",
-        s.detail || "-",
-      ]),
+      head: hasStepStatus
+        ? ["#", "Care Stage / Milestone", "Timestamp", "Details & Department", "Status"]
+        : ["#", "Care Stage / Milestone", "Timestamp", "Details & Department"],
+      body: input.steps.map((s, i) =>
+        hasStepStatus
+          ? [String(i + 1), s.label, s.at && s.at !== "—" ? when(s.at) : "—", s.detail || "-", s.status || "Pending"]
+          : [String(i + 1), s.label, s.at && s.at !== "—" ? when(s.at) : "—", s.detail || "-"],
+      ),
     },
     empty: "No milestone steps recorded for this visit yet.",
   })
 
   // 7. Billing Settlement Summary (if available)
-  if (input.billing && (input.billing.total !== undefined || input.billing.status)) {
+  if (input.billing && (input.billing.billed !== undefined || input.billing.total !== undefined || input.billing.status)) {
+    const billedVal = input.billing.billed ?? input.billing.total ?? 0
     sections.push({
       heading: "Financial Clearance & Billing Settlement",
       rows: [
-        ...(input.billing.total !== undefined
-          ? ([["Total Bill Amount", rs(input.billing.total)]] as [string, string][])
-          : []),
-        ...(input.billing.status ? ([["Payment Status", input.billing.status]] as [string, string][]) : []),
+        ["Total Billed Amount", rs(billedVal)],
+        ...(input.billing.paid !== undefined ? ([["Paid Amount", rs(input.billing.paid)]] as [string, string][]) : []),
+        ...(input.billing.due !== undefined ? ([["Balance Due", rs(input.billing.due)]] as [string, string][]) : []),
+        ...(input.billing.status ? ([["Settlement Status", input.billing.status]] as [string, string][]) : []),
       ],
     })
   }

@@ -131,7 +131,7 @@ export default function ClaimEmailTrackerView({
   const [adjNote, setAdjNote] = useState("")
 
   const mails: MailRecord[] = useMemo(() => {
-    return c.mails || []
+    return E.deduplicateMails(c.mails || [])
   }, [c.mails])
 
   const activeMail = useMemo(() => {
@@ -194,8 +194,9 @@ export default function ClaimEmailTrackerView({
         by: "TPA Webhook API Listener",
       }
 
+      let rec: MailRecord | undefined
       try {
-        E.recordInsurerEmail(c.id, {
+        rec = E.recordInsurerEmail(c.id, {
           purpose: "Pre-Auth",
           from: newMail.from,
           subject: newMail.subject,
@@ -204,7 +205,7 @@ export default function ClaimEmailTrackerView({
         })
       } catch {}
 
-      setSelectedMailId(newMail.id)
+      setSelectedMailId(rec?.id || newMail.id)
       setIsRefreshing(false)
       notify(`New Inbound Email from ${tpaName}: Approved for ₹${approvedAmt.toLocaleString("en-IN")}`, "success")
     }, 800)

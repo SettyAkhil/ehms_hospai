@@ -1,0 +1,11 @@
+scenario,status,evidence_in_library,what_is_needed
+NSAID with eGFR below 60,drafted,SRC_223 p8 (ICMR Nephrology),20 NSAID drafts (aspirin excluded) await clinician approval; threshold 60 is the reviewer's to confirm
+Doxycycline in pregnancy,drafted,SRC_025 p44 (MoHFW STG Medicine),1 draft awaits clinician approval; also stated in SRC_065 p54 and SRC_075 p17
+Warfarin with aspirin,candidate exists,"interaction_label_candidates.csv (product label, draft)",Label text only mentions blood thinners generally; needs a guideline or BNF-type source for severity
+NSAID in pregnancy,no usable source,SRC_034 p31 says NSAIDs can be given in the second trimester only,Needs a trimester-aware rule (engine supports pregnancy yes/no only) and an Indian obstetric source
+Aspirin in children (Reye syndrome),insufficient,SRC_227 p20 (chickenpox context only),Needs a general paediatric source and an age-based rule type in the engine
+Tramadol with SSRI (serotonin syndrome),no source in library,none,Obtain an Indian or WHO source; then submit an interaction
+Clarithromycin with atorvastatin or simvastatin,no source in library,none,Obtain an Indian or WHO source; then submit an interaction
+Two NSAIDs together (class duplicate),no source in library,none,Needs a source and a class-duplicate check type in the engine
+Benzodiazepine in the elderly,no source in library,none,Obtain a geriatric prescribing source (for example the Beers criteria or an Indian geriatric guideline)
+Paracetamol maximum dose in liver disease,no source in library,dose_limits.csv has an unsourced draft,Obtain a hepatology or formulary source (a search of the indexed library found no passage on paracetamol dosing in liver disease)

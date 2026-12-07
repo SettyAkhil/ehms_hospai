@@ -32,6 +32,7 @@ import { patientPageUrl } from "./patientRecord/patientRecord"
 const PatientRecordPage = React.lazy(() => import("./patientRecord/PatientRecordPage"))
 import JourneyReportPrintModal from "./opcard/JourneyReportPrintModal"
 import { printJourneyDocument } from "../utils/journeyPrint"
+import { computeOpJourneyStatus } from "../utils/opJourneyStatus"
 
 interface PatientJourneyModalProps {
   encounter: DBOPEncounter | null
@@ -147,52 +148,22 @@ export default function PatientJourneyModal({
       duration: typeof rx === "string" ? "" : (rx as any).duration || "",
     })),
     investigations: liveEncounter.investigations,
-    billing: {
-      total: liveEncounter.billing?.total,
-      status: liveEncounter.billing?.status,
-    },
-    steps: [
-      {
-        label: "Arrival & OPD Check-In",
-        at: liveEncounter.date || liveEncounter.timestamps?.arrival || liveEncounter.registrationTime,
-        detail: `Token #${liveEncounter.queueToken || liveEncounter.opNumber} · ${liveEncounter.isNew ? "New Outpatient" : "Returning Patient"}`,
-      },
-      {
-        label: "OP Registration & UMR Verification",
-        at: liveEncounter.timestamps?.registration || liveEncounter.registrationTime,
-        detail: `Permanent UMR ${liveEncounter.umr} confirmed. Official OP Pass active.`,
-      },
-      {
-        label: "Triage & Specialty Doctor Allocation",
-        at: liveEncounter.timestamps?.doctorAssigned,
-        detail: liveEncounter.assignedDoctor
-          ? `Allocated to ${liveEncounter.assignedDoctor} (${liveEncounter.dept || "General"})`
-          : "Specialist allocation in progress",
-      },
-      {
-        label: "Nursing Assessment & Vitals",
-        at: liveEncounter.timestamps?.vitalsRecorded,
-        detail: hasRecordedVitals(liveEncounter.vitals)
-          ? `BP: ${liveEncounter.vitals?.bp || "--"}, Pulse: ${liveEncounter.vitals?.pulse || "--"} bpm, SpO2: ${liveEncounter.vitals?.spo2 || "--"}%`
-          : "Vitals not recorded yet",
-      },
-      {
-        label: "Consultation & Clinical Assessment",
-        at: liveEncounter.timestamps?.consultationEnd,
-        detail: liveEncounter.timestamps?.consultationEnd
-          ? liveEncounter.diagnosis
-            ? `Diagnosis: ${liveEncounter.diagnosis}${liveEncounter.icd10 ? ` (${liveEncounter.icd10})` : ""}`
-            : "Consultation completed"
-          : "Consultation not done yet",
-      },
-      {
-        label: "Discharge, Pharmacy & Handoff",
-        at: liveEncounter.timestamps?.pharmacyDispensed || liveEncounter.timestamps?.billingCompleted,
-        detail: liveEncounter.billing?.status
-          ? `Payment Status: ${liveEncounter.billing.status} · Total: ₹${liveEncounter.billing.total || 0}`
-          : "Not completed yet",
-      },
-    ].filter((s) => Boolean(s.at)),
+    billing: (() => {
+      const j = computeOpJourneyStatus(liveEncounter)
+      return {
+        total: j.billedAmount,
+        billed: j.billedAmount,
+        paid: j.paidAmount,
+        due: j.dueAmount,
+        status: j.billingSettlementStatus,
+      }
+    })(),
+    steps: computeOpJourneyStatus(liveEncounter).milestones.map((m) => ({
+      label: m.title,
+      at: m.time !== "—" ? m.time : undefined,
+      detail: m.detail,
+      status: m.status,
+    })),
   }
 
   const handleSendWhatsApp = async () => {
@@ -987,19 +958,14 @@ export default function PatientJourneyModal({
                 </div>
                 <div className="bg-white border border-[#CBD5E1] rounded-none p-4 shadow-2xs space-y-2">
                   {(() => {
-                    const claims = BillingDatabase.getClaims()
-                    const claim = claims.find(
-                      (c) =>
-                        c.id === `CLM-${liveEncounter.id}` ||
-                        (c.encounterId && c.encounterId.toLowerCase() === liveEncounter.id.toLowerCase()) ||
-                        (c.patientId && c.patientId.toUpperCase() === liveEncounter.umr.toUpperCase())
-                    )
-                    const isPaid = (claim && (claim.status === "Paid" || claim.balanceDue <= 0)) || liveEncounter.billing?.status === "Paid"
-                    const receiptNo = claim?.payments?.[0]?.receiptNo || (isPaid ? "RCPT-2026-SETTLED" : undefined)
+                    const journey = computeOpJourneyStatus(liveEncounter)
+                    const claim = journey.claim
+                    const isPaid = journey.billingSettlementStatus === "Settled"
+                    const receiptNo = claim?.payments?.[0]?.receiptNo
                     const items = claim?.items || []
-                    const regFee = opRegistrationFee(liveEncounter)
-                    const consultFee = opConsultationFee(liveEncounter)
-                    const grandTotal = claim?.totalAmount || liveEncounter.billing?.total || (regFee + consultFee)
+                    const regFee = journey.registrationFee
+                    const consultFee = journey.consultationFee
+                    const grandTotal = journey.billedAmount > 0 ? journey.billedAmount : regFee + consultFee
 
                     return (
                       <>

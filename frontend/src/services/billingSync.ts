@@ -242,6 +242,7 @@ function isoOf(t: string | null | undefined): string {
 }
 
 const CATEGORIES: InvoiceItem["category"][] = [
+  "Registration",
   "Consultation",
   "Room / Bed Charges",
   "Nursing",
@@ -279,6 +280,7 @@ function toClaim(inv: ServerInvoice, p: ServerPatient, payments: ServerPayment[]
   return {
     id: `SRV-${inv.id}`,
     invoiceNo: inv.invoice_no,
+    encounterId: inv.encounter_id != null ? String(inv.encounter_id) : undefined,
     patientId: inv.patient_id,
     patientName: name || inv.patient_id,
     mrn: inv.patient_id,
@@ -536,6 +538,95 @@ export async function postServerPayment(
       return { ok: false, error: body?.error || `server answered ${res.status}` }
     }
     return { ok: true }
+  } catch {
+    return { ok: false, error: "server unreachable" }
+  } finally {
+    await syncServerBilling()
+  }
+}
+
+/**
+ * Persist an OP visit's Registration & Consultation Fee payment to the backend
+ * billing tables (`invoices`, `invoice_items`, `invoice_payments`).
+ * Idempotent on both invoice creation and payment recording so retries or
+ * page refreshes never create duplicate invoices, items, or payments.
+ */
+export async function syncOpVisitPaymentToServer(params: {
+  invoiceNo: string
+  patientId: string
+  encounterId?: number
+  doctorName?: string
+  subtotal: number
+  discount: number
+  totalAmount: number
+  amountPaid: number
+  paymentMethod: PaymentRecord["paymentMethod"]
+  receiptNo: string
+  idempotencyKey: string
+  items: Array<{
+    description: string
+    category: string
+    cpt_code?: string
+    quantity: number
+    unit_price: number
+    total: number
+  }>
+}): Promise<{ ok: boolean; invoiceId?: number; error?: string }> {
+  if (!(params.amountPaid > 0)) {
+    return { ok: false, error: "payment amount must be positive" }
+  }
+  try {
+    const invRes = await fetch(`${API_BASE}/api/billing/invoices`, {
+      method: "POST",
+      credentials: "include",
+      headers: withAuthHeaders({ "Content-Type": "application/json" }, "POST"),
+      body: JSON.stringify({
+        invoice_no: params.invoiceNo,
+        patient_id: params.patientId,
+        module: "OP",
+        doctor_name: params.doctorName || "OP Desk",
+        subtotal: params.subtotal,
+        discount: params.discount,
+        total_amount: params.totalAmount,
+        paid_amount: 0,
+        payment_status: "due",
+        encounter_id: params.encounterId ?? null,
+      }),
+    })
+    if (!invRes.ok) {
+      const body = await invRes.json().catch(() => ({}))
+      return { ok: false, error: body?.error || `invoice creation failed (${invRes.status})` }
+    }
+    const invBody = (await invRes.json()) as { invoice_id?: number }
+    const invoiceId = invBody?.invoice_id
+    if (!invoiceId) return { ok: false, error: "missing invoice_id from server" }
+
+    if (params.items.length > 0) {
+      await fetch(`${API_BASE}/api/billing/invoices/${invoiceId}/items`, {
+        method: "POST",
+        credentials: "include",
+        headers: withAuthHeaders({ "Content-Type": "application/json" }, "POST"),
+        body: JSON.stringify({ idempotent: true, items: params.items }),
+      })
+    }
+
+    const payRes = await fetch(`${API_BASE}/api/billing/invoices/${invoiceId}/payments`, {
+      method: "POST",
+      credentials: "include",
+      headers: withAuthHeaders({ "Content-Type": "application/json" }, "POST"),
+      body: JSON.stringify({
+        amount: params.amountPaid,
+        payment_mode: MODE[params.paymentMethod] ?? "cash",
+        gateway_ref: params.receiptNo || null,
+        allocation_scope: "general",
+        idempotency_key: params.idempotencyKey,
+      }),
+    })
+    if (!payRes.ok) {
+      const body = await payRes.json().catch(() => ({}))
+      return { ok: false, invoiceId, error: body?.error || `payment failed (${payRes.status})` }
+    }
+    return { ok: true, invoiceId }
   } catch {
     return { ok: false, error: "server unreachable" }
   } finally {

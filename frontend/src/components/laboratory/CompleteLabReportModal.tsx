@@ -77,12 +77,20 @@ export default function CompleteLabReportModal({
 
         const frameDoc = iframe.contentWindow?.document || iframe.contentDocument
         if (frameDoc) {
+          const headLinksAndStyles = Array.from(
+            document.querySelectorAll('link[rel="stylesheet"], style')
+          )
+            .map((el) => el.outerHTML)
+            .join("\n")
+
           frameDoc.open()
           frameDoc.write(`
             <!DOCTYPE html>
             <html>
               <head>
+                <base href="${window.location.origin}/" />
                 <title>Laboratory Report - ${order.patientName} (${order.umr})</title>
+                ${headLinksAndStyles}
                 <style>
                   @page {
                     size: A4 portrait;
@@ -98,17 +106,24 @@ export default function CompleteLabReportModal({
                     color: #000000 !important;
                     margin: 0 !important;
                     padding: 0 !important;
+                    height: auto !important;
+                    overflow: visible !important;
                     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
                   }
                   .no-print {
                     display: none !important;
                   }
                   #printable-lab-report {
+                    position: static !important;
                     width: 100% !important;
+                    max-width: 100% !important;
                     margin: 0 !important;
                     padding: 0 !important;
+                    overflow: visible !important;
                     background: #ffffff !important;
                     color: #000000 !important;
+                    box-shadow: none !important;
+                    border: none !important;
                   }
                 </style>
               </head>
@@ -119,13 +134,20 @@ export default function CompleteLabReportModal({
           `)
           frameDoc.close()
 
-          setTimeout(() => {
-            iframe.contentWindow?.focus()
-            iframe.contentWindow?.print()
+          let printed = false
+          const triggerPrint = () => {
+            if (printed) return
+            printed = true
             setTimeout(() => {
-              iframe.remove()
-            }, 2000)
-          }, 250)
+              iframe.contentWindow?.focus()
+              iframe.contentWindow?.print()
+              setTimeout(() => {
+                iframe.remove()
+              }, 2000)
+            }, 150)
+          }
+          iframe.onload = triggerPrint
+          setTimeout(triggerPrint, 600)
           return
         }
       } catch (err) {
@@ -487,7 +509,10 @@ export default function CompleteLabReportModal({
             {/* 3. Investigation Results Section */}
             <div className="mt-3 space-y-4">
               {displayedTests.map((test) => {
-                const hasResults = test.results && Object.keys(test.results).length > 0
+                const hasResults = Boolean(
+                  test.results &&
+                  Object.values(test.results).some((r: any) => String(r?.value ?? "").trim() !== ""),
+                )
                 const isCbc =
                   test.name.toLowerCase().includes("cbc") ||
                   test.name.toLowerCase().includes("hemogram") ||
@@ -570,12 +595,15 @@ export default function CompleteLabReportModal({
                           )
                         })}
                       </div>
-                    ) : (
-                      /* Single result string for non-panel tests (e.g. Imaging / Qualitative) */
+                    ) : (test.result || (test.tableData && test.tableData.length > 0) || !test.clinicalComments) ? (
+                      /* Single result string for non-panel tests (e.g. Imaging / Qualitative / Culture) */
                       <div className="text-[11.5px] text-black py-1">
                         <span>Result : </span>
                         <strong className="font-semibold">
-                          {test.result || "Awaiting result entry"}
+                          {test.result ||
+                            (test.tableData && test.tableData.length > 0
+                              ? "Culture & Susceptibility Profile Reported"
+                              : "Awaiting result entry")}
                         </strong>
                         {test.referenceRange && (
                           <span className="ml-4">
@@ -583,7 +611,7 @@ export default function CompleteLabReportModal({
                           </span>
                         )}
                       </div>
-                    )}
+                    ) : null}
 
                     {/* AST Antibiotic Susceptibility Table if present */}
                     {test.tableData && test.tableData.length > 0 && (

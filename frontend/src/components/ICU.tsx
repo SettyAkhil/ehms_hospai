@@ -1599,7 +1599,7 @@ export default function ICU({
   const syncedAgo = bedsSyncedAt ? Math.max(0, Math.round((now - bedsSyncedAt) / 1000)) : null
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 bg-[#F5F7FB]">
+    <div className="flex-1 flex flex-col bg-[#F5F7FB]">
       {/* Medication order modal */}
       {pt?.name && (
         <PharmacyOrderModal
@@ -1941,7 +1941,7 @@ export default function ICU({
           </div>
         </div>
       ) : view === "flowsheet" && pt.name ? (
-        <div className="flex-1 flex flex-col min-h-0">
+        <div className="flex-1 flex flex-col">
           <div className="bg-[#0F172A] text-white px-6 py-2 flex items-center justify-between text-xs flex-shrink-0 border-b border-slate-800">
             <div className="flex items-center gap-3">
               <button

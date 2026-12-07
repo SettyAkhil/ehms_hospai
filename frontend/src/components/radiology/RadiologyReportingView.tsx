@@ -2319,7 +2319,7 @@ const templateContentCache = new Map<string, any>()
                     </div>
 
                     {activeStudy.normalizedReportStatus !== "Finalized" && (
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1.5 border-t border-blue-200/70">
+                      <div className={`grid grid-cols-2 ${currentTemplate ? "sm:grid-cols-3" : "sm:grid-cols-2"} gap-1.5 pt-1.5 border-t border-blue-200/70`}>
                         {currentTemplate && (
                           <button
                             type="button"
@@ -2337,15 +2337,6 @@ const templateContentCache = new Map<string, any>()
                           className="px-2 py-1 bg-white border border-[#BFDBFE] hover:bg-blue-50 text-[#1B4FD8] rounded font-semibold text-[11px] cursor-pointer shadow-2xs transition-colors flex items-center justify-center min-w-0"
                         >
                           <span className="truncate">{showTemplateSelector ? "Close" : "Change"}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setShowImporterModal(true)}
-                          className="px-2 py-1 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded font-semibold text-[11px] cursor-pointer shadow-2xs flex items-center justify-center gap-1 transition-colors min-w-0"
-                          title="Upload or import template file"
-                        >
-                          <UploadCloud className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                          <span className="truncate">Upload</span>
                         </button>
                         <button
                           type="button"
