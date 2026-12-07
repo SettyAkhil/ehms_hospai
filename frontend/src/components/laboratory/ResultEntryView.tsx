@@ -116,9 +116,22 @@ export default function ResultEntryView({ initialOrder, initialTest, onComplete 
     setTimeout(() => setToastMessage(null), 3000)
   }
 
+  const isNumericParam = (paramDef?: any): boolean =>
+    paramDef?.inputType === "numeric" ||
+    (paramDef?.inputType !== "text" &&
+      paramDef?.inputType !== "grade" &&
+      paramDef?.inputType !== "time" &&
+      paramDef?.inputType !== "table" &&
+      paramDef?.referenceRange?.low !== undefined &&
+      paramDef?.referenceRange?.high !== undefined)
+
   const handleValueChange = (paramName: string, val: string, paramDef?: any) => {
     if (!isOrderPaid) {
       showToast("Editing restricted: Patient bill must be paid at billing desk first.")
+      return
+    }
+
+    if (isNumericParam(paramDef) && val !== "" && !/^\d*\.?\d*$/.test(val)) {
       return
     }
 
@@ -439,7 +452,9 @@ export default function ResultEntryView({ initialOrder, initialTest, onComplete 
                               </select>
                             ) : (
                               <input
-                                type={param.inputType === "numeric" ? "text" : "text"}
+                                type="text"
+                                inputMode={isNumericParam(param) ? "decimal" : "text"}
+                                pattern={isNumericParam(param) ? "[0-9]*\\.?[0-9]*" : undefined}
                                 value={curr.value}
                                 disabled={!isOrderPaid}
                                 placeholder={!isOrderPaid ? "Payment required..." : "Enter value..."}

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { toast } from "react-hot-toast";
 import { Btn, TabBar, StatusBadge } from "./shared";
 import { SurgeryDatabase, SurgicalCase, SurgeryStatus } from "../services/surgeryDb";
+import { getDoctorMaster } from "../services/doctorMaster";
 import { OtPackageLink } from "./insurance/integrations";
 
 // Subcomponents
@@ -551,45 +552,46 @@ export default function Surgery({ onOpenPatientRecord }: SurgeryProps = {}) {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 text-xs">
-              {[
-                { name: "Dr. Adams", specialty: "Orthopedic & Trauma", count: 42, onCall: true, room: "OR 3" },
-                { name: "Dr. Rodriguez", specialty: "Cardiothoracic Surgery", count: 38, onCall: true, room: "OR 1" },
-                { name: "Dr. Chen", specialty: "General & Laparoscopic", count: 56, onCall: false, room: "OR 2" },
-                { name: "Dr. Gupta", specialty: "Neurosurgery", count: 29, onCall: false, room: "OR 4" },
-                { name: "Dr. Williams", specialty: "Urology & Renal Transplant", count: 35, onCall: false, room: "OR 2" },
-                { name: "Dr. Shah", specialty: "ENT & Head-Neck Surgery", count: 48, onCall: false, room: "OR 3" },
-              ].map((s, i) => (
-                <div
-                  key={i}
-                  className="border border-[#DDE2EC] rounded-xl p-4 bg-[#F8FAFC] flex flex-col justify-between shadow-2xs hover:bg-white hover:border-blue-300 transition-all"
-                >
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-full bg-[#1E3A6E] text-white font-bold text-xs flex items-center justify-center shadow-xs ring-2 ring-blue-100">
-                      {s.name.split(" ")[1][0]}
-                    </div>
-                    <div>
-                      <div className="font-bold text-slate-900 text-sm flex items-center gap-1.5">
-                        {s.name}
-                        {s.onCall && (
-                          <span className="text-[9px] bg-red-100 text-red-700 px-1.5 py-0.2 rounded-full font-bold">
-                            ON CALL
-                          </span>
-                        )}
+            {/* Dynamic faculty roster */}
+            {(() => {
+              const faculty = getDoctorMaster().filter((d) => d && d.name);
+              if (faculty.length === 0) {
+                return (
+                  <div className="p-8 text-center bg-[#F8FAFC] border border-dashed border-slate-200 rounded-xl text-slate-500 text-xs">
+                    No surgical faculty registered yet. Configure clinical specialists in System Administration &amp; Governance.
+                  </div>
+                );
+              }
+              return (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 text-xs">
+                  {faculty.map((s, i) => (
+                    <div
+                      key={s.id || i}
+                      className="border border-[#DDE2EC] rounded-xl p-4 bg-[#F8FAFC] flex flex-col justify-between shadow-2xs hover:bg-white hover:border-blue-300 transition-all"
+                    >
+                      <div className="flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-full bg-[#1E3A6E] text-white font-bold text-xs flex items-center justify-center shadow-xs ring-2 ring-blue-100">
+                          {(s.name || "").replace(/^Dr\.?\s*/i, "").charAt(0) || "D"}
+                        </div>
+                        <div>
+                          <div className="font-bold text-slate-900 text-sm flex items-center gap-1.5">
+                            {s.name}
+                          </div>
+                          <div className="text-slate-500 text-[11px]">{s.specialty || "Surgical Sciences"}</div>
+                        </div>
                       </div>
-                      <div className="text-slate-500 text-[11px]">{s.specialty}</div>
-                    </div>
-                  </div>
 
-                  <div className="mt-3 pt-3 border-t border-slate-200/70 flex items-center justify-between text-[11px]">
-                    <span className="text-slate-600 font-medium">Primary Suite: <strong className="text-slate-800">{s.room}</strong></span>
-                    <span className="font-mono font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
-                      {s.count} procedures
-                    </span>
-                  </div>
+                      <div className="mt-3 pt-3 border-t border-slate-200/70 flex items-center justify-between text-[11px]">
+                        <span className="text-slate-600 font-medium">Primary Suite: <strong className="text-slate-800">{s.room || "OR Suite"}</strong></span>
+                        <span className="font-mono font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                          Active Faculty
+                        </span>
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
+              );
+            })()}
           </div>
         )}
       </div>

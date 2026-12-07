@@ -92,6 +92,8 @@ export interface DBOPEncounter {
 
   room: string
 
+  registryType?: "OP" | "IP"
+
   assessment?: string
 
   diagnosis: string
@@ -266,6 +268,8 @@ export interface DBCallEvent {
   token: string
   dept: string
   room: string
+
+  registryType?: "OP" | "IP"
   eventType: "Call Doctor" | "Call Nurse"
   timestamp: string
 }
@@ -1494,7 +1498,6 @@ class HospitalDatabase {
   ): DBOPEncounter | undefined {
     const existing = this.getEncounters().find((e) => e.id === id)
     if (!existing) return undefined
-    if (isHeldForPayment(existing)) return existing // consultation fee not paid yet
     const now = new Date().toLocaleTimeString([], {
       hour: "2-digit",
       minute: "2-digit",

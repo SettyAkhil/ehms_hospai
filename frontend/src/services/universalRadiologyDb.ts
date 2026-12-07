@@ -419,7 +419,7 @@ export class UniversalRadiologyDb {
             umr: s.umr,
             description: `Examination completed over 24 hours ago but diagnostic report remains pending transcription/authorization.`,
             timestamp: s.ordered || new Date().toISOString(),
-            assignedOwner: s.radiologist || "Dr. Rajesh Sharma (HOD)",
+            assignedOwner: s.radiologist || "Consultant Radiologist",
             status: "Open"
           })
         }
@@ -438,26 +438,11 @@ export class UniversalRadiologyDb {
         const activeStudies = RadiologyWorkflowDb.getStudies()
 
         const isMockEvent = (ev: RadiologyAuditEvent): boolean => {
-          const p = (ev.patientName || "").toLowerCase()
-          const d = (ev.details || "").toLowerCase()
-          const act = (ev.action || "").toLowerCase()
-          if (
-            p.includes("rahul sharma") ||
-            p.includes("patricia okonkwo") ||
-            p.includes("thomas reed") ||
-            p.includes("priya sharma") ||
-            p.includes("john smith") ||
-            p.includes("mary jones") ||
-            d.includes("rahul sharma") ||
-            d.includes("patricia okonkwo") ||
-            d.includes("umr10030") ||
-            d.includes("umr100149")
-          ) {
+          if (!ev || !ev.id) return true
+          const id = String(ev.id || "").toLowerCase()
+          const actor = String(ev.actor || "").toLowerCase()
+          if (id.includes("demo") || id.includes("mock") || actor.includes("demo")) {
             return true
-          }
-          if (ev.studyId && (act.includes("scan") || act.includes("procedure") || act.includes("examination") || act.includes("reporting"))) {
-            const exists = activeStudies.some((s) => s.id && s.id.toLowerCase() === ev.studyId!.toLowerCase())
-            if (!exists) return true
           }
           return false
         }

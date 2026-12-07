@@ -27,6 +27,7 @@ type Doc = Record<string, any> & { id?: string; _version?: number }
 const lastServer = new Map<string, Map<string, string>>() // collection -> id -> JSON snapshot
 let lastEtag: string | null = null
 const queue = new Map<string, Doc[]>() // key -> latest array waiting to be pushed
+const storages = new Map<string, (items: Doc[]) => void>() // key -> persist updated _version back to localStorage
 let timer: ReturnType<typeof setTimeout> | null = null
 let pushing = false
 let applyingRemote = false
@@ -44,6 +45,20 @@ export const InsuranceSync = {
   subscribe(cb: () => void) {
     stateListeners.add(cb)
     return () => stateListeners.delete(cb)
+  },
+
+  registerStorage(key: string, write: (items: Doc[]) => void) {
+    storages.set(key, write)
+  },
+
+  /** Immediately flush any queued local changes to PostgreSQL. */
+  async flushNow(): Promise<boolean> {
+    if (timer) {
+      clearTimeout(timer)
+      timer = null
+    }
+    await flush()
+    return state.status !== "offline" && state.status !== "conflict"
   },
 
   /** Called by the engine after each local save of a synced collection. */
@@ -126,8 +141,13 @@ async function flush() {
   try {
     for (const [key, items] of Array.from(queue.entries())) {
       const collection = INSURANCE_COLLECTION_OF_KEY[key]
-      const snap = lastServer.get(collection) ?? new Map<string, string>()
+      let snap = lastServer.get(collection)
+      if (!snap) {
+        snap = new Map<string, string>()
+        lastServer.set(collection, snap)
+      }
       const ids = new Set<string>()
+      let versionUpdated = false
       for (const doc of items) {
         if (!doc?.id) continue
         const id = String(doc.id)
@@ -139,7 +159,10 @@ async function flush() {
             body: JSON.stringify(doc),
           })
           snap.set(id, JSON.stringify(stripVersion(saved)))
-          doc._version = saved._version
+          if (saved._version !== undefined && doc._version !== saved._version) {
+            doc._version = saved._version
+            versionUpdated = true
+          }
         } catch (e: any) {
           if (e?.status === 409) {
             // Someone else saved this record first. Their copy is authoritative; the next pull applies it.
@@ -165,7 +188,17 @@ async function flush() {
           }
         }
       }
-      lastServer.set(collection, snap)
+      if (versionUpdated) {
+        const write = storages.get(key)
+        if (write) {
+          applyingRemote = true
+          try {
+            write(items)
+          } finally {
+            applyingRemote = false
+          }
+        }
+      }
       queue.delete(key)
     }
     if (state.status !== "conflict") state = { status: "live", lastError: null, lastSyncedAt: Date.now() }

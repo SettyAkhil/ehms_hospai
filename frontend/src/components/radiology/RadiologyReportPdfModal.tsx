@@ -113,7 +113,12 @@ export default function RadiologyReportPdfModal({
 
   const handlePrint = () => {
     RadiologyWorkflowDb.logPrintOrDownload(study.id, "PRINT", study.radiologist || "Technician")
-    printRadiologyDocument(study as RadiologyStudyRecord, undefined, reconstructedDoc, patientContext)
+    printRadiologyDocument(
+      study as RadiologyStudyRecord,
+      undefined,
+      viewFormat === "template" ? reconstructedDoc : undefined,
+      patientContext
+    )
   }
 
   const handleDownloadPdf = async () => {
@@ -629,7 +634,7 @@ export default function RadiologyReportPdfModal({
 
         doc.setFontSize(8.5)
         doc.setTextColor(2, 6, 23)
-        doc.text(pdfSafe(study.radiologist || "Dr. K. S. Murthy, MD (Radiodiagnosis)"), right, y + 7.6, { align: "right" })
+        doc.text(pdfSafe(study.radiologist || "Consultant Radiologist"), right, y + 7.6, { align: "right" })
 
         doc.setFont("helvetica", "normal")
         doc.setFontSize(6.8)
@@ -812,214 +817,175 @@ export default function RadiologyReportPdfModal({
           ) : (
             <div
               ref={reportRef}
-              className="w-full max-w-[760px] bg-white rounded-xl shadow-lg border border-slate-200 p-8 sm:p-10 text-slate-900 font-sans print:shadow-none print:border-none print:p-0 print:m-0"
+              style={{ fontFamily: '"Times New Roman", Times, Georgia, serif' }}
+              className="w-full max-w-[760px] bg-white rounded-xl shadow-lg border border-slate-200 p-8 sm:p-10 text-black print:shadow-none print:border-none print:p-0 print:m-0"
             >
-            {/* Hospital Letterhead */}
-            <div className="flex justify-between items-start border-b-2 border-[#1E3A8A] pb-4 mb-5">
-              <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-lg bg-gradient-to-br from-[#1E3A8A] to-[#1B4FD8] text-white flex items-center justify-center font-black text-xl shadow-md">
-                  ✚
-                </div>
-                <div>
-                  <h1 className="text-xl font-black tracking-tight text-slate-900 uppercase">
-                    Enterprise Hospital Management System
-                  </h1>
-                  <h2 className="text-xs font-bold text-[#1B4FD8] uppercase tracking-wider mt-0.5">
-                    Department of Radiodiagnosis &amp; Clinical Imaging
-                  </h2>
-                  <p className="text-[10.5px] text-slate-500 mt-0.5 font-medium">
-                    NABH &amp; NABL Accredited Tertiary Care Facility • PACS / DICOM Integrated • 24x7 Helpline
-                  </p>
-                </div>
+              {/* Hospital Letterhead */}
+              <div className="text-center pb-2 border-b-[1.5px] border-black">
+                <h1 className="text-[24px] font-bold tracking-wide text-black uppercase leading-tight">
+                  IMPERIAL HOSPITALS
+                </h1>
+                <p className="text-[11.5px] font-bold text-black uppercase leading-snug mt-0.5">
+                  # 27-14-13/A, OPP. GANESH CANTEEN STREET,
+                  <br />
+                  BESIDE BHASYAM SCHOOL, BHIMAVARAM-534202
+                </p>
               </div>
-              <div className="text-right">
-                <span className="font-mono text-xs font-extrabold px-3 py-1 bg-slate-100 rounded border border-slate-300 text-slate-900 block shadow-2xs">
-                  ACCESSION: {study.accessionNo || "RAD-ACC-8801"}
-                </span>
-                <span className="text-[10px] text-slate-500 mt-1 block">
-                  Report ID: {study.id}
-                </span>
-              </div>
-            </div>
 
-            {/* Patient Demographics Table */}
-            <div className="bg-slate-50 border border-slate-300 rounded-lg p-4 mb-5 shadow-2xs">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-y-3 gap-x-4 text-xs">
-                <div>
-                  <span className="text-slate-500 text-[10.5px] font-bold uppercase tracking-wider block">Patient Name</span>
-                  <strong className="text-slate-950 text-sm font-extrabold">{study.patient}</strong>
-                </div>
-                <div>
-                  <span className="text-slate-500 text-[10.5px] font-bold uppercase tracking-wider block">Age / Gender</span>
-                  <strong className="text-slate-900">
-                    {(study as any).age || matchedEncounter?.age || matchedPatient?.age || 42} yrs / {(study as any).gender || (study as any).sex || matchedEncounter?.sex || "Male"}
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-slate-500 text-[10.5px] font-bold uppercase tracking-wider block">Permanent UMR</span>
-                  <strong className="font-mono text-slate-900">{study.umr || `PAT-${study.mrn}`}</strong>
-                </div>
-                <div>
-                  <span className="text-slate-500 text-[10.5px] font-bold uppercase tracking-wider block">OP / IP / ER No</span>
-                  <strong className="font-mono text-slate-900">
-                    {(study as any).opNumber || (study as any).ipNumber || matchedEncounter?.opNumber || study.encounterId || "OP-1002"}
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-slate-500 text-[10.5px] font-bold uppercase tracking-wider block">Referring Consultant</span>
-                  <strong className="text-slate-900">{study.provider}</strong>
-                </div>
-                <div>
-                  <span className="text-slate-500 text-[10.5px] font-bold uppercase tracking-wider block">Exam Date</span>
-                  <strong className="text-slate-900">{(study as any).orderDate || study.ordered || new Date().toISOString().split("T")[0]}</strong>
-                </div>
-                <div>
-                  <span className="text-slate-500 text-[10.5px] font-bold uppercase tracking-wider block">Modality / Suite</span>
-                  <strong className="text-[#1B4FD8] font-bold">{study.modality} ({study.room || "Suite 1"})</strong>
-                </div>
-                <div>
-                  <span className="text-slate-500 text-[10.5px] font-bold uppercase tracking-wider block">Billing Status</span>
-                  <span
-                    className={`inline-block px-2 py-0.5 rounded text-[11px] font-extrabold ${
-                      isPaid ? "text-emerald-800 bg-emerald-100 border border-emerald-300" : "text-amber-800 bg-amber-100 border border-amber-300"
-                    }`}
-                  >
-                    {isPaid ? `PAID (${study.paidReceiptNo || "RCPT-5501"})` : "PENDING"}
-                  </span>
+              {/* Department Title */}
+              <div className="text-center py-2">
+                <h2 className="text-[16px] font-bold tracking-wide text-black uppercase">
+                  DEPARTMENT OF RADIOLOGY
+                </h2>
+              </div>
+
+              {/* Patient & Study Details Box */}
+              <div className="border border-black px-3 py-2 text-[12.5px] leading-snug">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1">
+                  <div className="space-y-1">
+                    <div className="grid grid-cols-[110px_10px_1fr]">
+                      <span>Name</span>
+                      <span>:</span>
+                      <span className="font-semibold uppercase">{study.patient}</span>
+                    </div>
+                    <div className="grid grid-cols-[110px_10px_1fr]">
+                      <span>Bill Date</span>
+                      <span>:</span>
+                      <span>{(study as any).orderDate || study.ordered || new Date().toLocaleDateString("en-IN")}</span>
+                    </div>
+                    <div className="grid grid-cols-[110px_10px_1fr]">
+                      <span>Ref. By</span>
+                      <span>:</span>
+                      <span className="uppercase">{study.provider || "—"}</span>
+                    </div>
+                    <div className="grid grid-cols-[110px_10px_1fr]">
+                      <span>Study ID</span>
+                      <span>:</span>
+                      <span>{study.accessionNo || study.id}</span>
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="grid grid-cols-[135px_10px_1fr]">
+                      <span>Age / Sex</span>
+                      <span>:</span>
+                      <span>
+                        {(study as any).age || matchedEncounter?.age || matchedPatient?.age || "—"} Y(s) /{" "}
+                        {(study as any).gender || (study as any).sex || matchedEncounter?.sex || matchedPatient?.gender || "—"}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-[135px_10px_1fr]">
+                      <span>UMR No.</span>
+                      <span>:</span>
+                      <span>{study.umr || `PAT-${study.mrn}`}</span>
+                    </div>
+                    <div className="grid grid-cols-[135px_10px_1fr]">
+                      <span>Report Date</span>
+                      <span>:</span>
+                      <span>{study.signedAt || study.finalizedAt || study.ordered || new Date().toLocaleDateString("en-IN")}</span>
+                    </div>
+                    <div className="grid grid-cols-[135px_10px_1fr]">
+                      <span>Sample collected Dt</span>
+                      <span>:</span>
+                      <span>{(study as any).scannedAt || (study as any).completedAt || study.ordered || "—"}</span>
+                    </div>
+                  </div>
                 </div>
               </div>
-            </div>
 
-            {/* Examination Title */}
-            <div className="bg-indigo-50/80 border-l-4 border-[#1B4FD8] px-4 py-3 rounded-r-lg mb-5 flex items-center justify-between shadow-2xs border border-indigo-100">
-              <div>
-                <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#1B4FD8] block">
-                  EXAMINATION PERFORMED
-                </span>
-                <h3 className="text-[15px] font-black text-indigo-950">
+              {/* Study Title Banner */}
+              <div className="mt-3 mb-4 border border-black bg-slate-100 py-1.5 px-3 text-center">
+                <h3 className="text-[15px] font-bold text-black uppercase tracking-wide">
                   {study.study}
                 </h3>
               </div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold px-2 py-0.5 bg-white text-[#1B4FD8] border border-indigo-200 rounded">
-                  {study.modality} SCAN
-                </span>
-                <span className="text-xs font-bold text-slate-600">
-                  Tariff: ₹{(study.price ?? 0).toLocaleString("en-IN")}
-                </span>
-              </div>
-            </div>
 
-            {/* Clinical Section */}
-            <div className="space-y-5 text-xs">
-              {/* Indication */}
-              <div>
-                <h4 className="font-extrabold text-slate-900 uppercase tracking-wider text-[11px] mb-1.5">
-                  Clinical Indication &amp; History:
-                </h4>
-                <p className="text-slate-800 bg-slate-50/80 p-3 rounded-md border border-slate-200 text-[12px] leading-relaxed">
-                  {study.indication || "Diagnostic evaluation requested by treating physician."}
-                </p>
-              </div>
-
-              {/* Technique */}
-              <div>
-                <h4 className="font-extrabold text-slate-900 uppercase tracking-wider text-[11px] mb-1.5">
-                  Examination Technique &amp; Protocol:
-                </h4>
-                <p className="text-slate-800 bg-slate-50/80 p-3 rounded-md border border-slate-200 text-[12px] leading-relaxed">
-                  {study.technique || "Standard multiplanar digital diagnostic imaging scan per department protocol."}
-                </p>
-              </div>
-
-              {/* Findings */}
-              <div>
-                <h4 className="font-extrabold text-slate-900 uppercase tracking-wider text-[11px] mb-1.5">
-                  Diagnostic Findings:
-                </h4>
-                <div className="bg-white p-4 rounded-lg border border-slate-300 space-y-2.5 leading-relaxed text-[12.5px] shadow-2xs">
-                  {effectiveFindings.length > 0 ? (
-                    effectiveFindings.map((finding, idx) => (
-                      <p key={idx} className="text-slate-800 flex items-start gap-2">
-                        <span className="text-[#1B4FD8] font-bold mt-0.5">•</span>
-                        <span>{finding}</span>
-                      </p>
-                    ))
-                  ) : (
-                    <p className="text-slate-500 italic">
-                      Scan acquisition completed cleanly. No acute macroscopic abnormality identified.
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              {/* Impression / Conclusion */}
-              <div>
-                <div className="bg-purple-50/70 border-l-4 border-purple-600 p-4 rounded-r-lg border-t border-r border-b border-purple-200 space-y-2 shadow-2xs">
-                  <h4 className="font-black text-purple-900 uppercase tracking-wider text-[11.5px]">
-                    Diagnostic Impression &amp; Conclusion:
-                  </h4>
-                  {effectiveImpression.length > 0 ? (
-                    effectiveImpression.map((imp, idx) => (
-                      <p key={idx} className="font-bold text-purple-950 text-[12.5px] leading-snug">
-                        {imp.startsWith(`${idx + 1}.`) ? imp : `${idx + 1}. ${imp}`}
-                      </p>
-                    ))
-                  ) : (
-                    <p className="font-bold text-purple-950 text-[12.5px]">
-                      1. Diagnostic radiology examination completed without complication. Correlate with clinical findings.
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              {/* Technician Operational Notes */}
-              <div>
-                <h4 className="font-extrabold text-slate-700 uppercase tracking-wider text-[10.5px] mb-1">
-                  Technician Acquisition Remarks &amp; Protocol Notes:
-                </h4>
-                <p className="text-slate-600 bg-slate-50 p-2.5 rounded border border-slate-200 text-[11px] leading-normal">
-                  {study.operationalNotes || study.technicianNotes || (study as any).operatorNotes || "Diagnostic imaging scan performed per department protocol. Images verified and transmitted to PACS."}
-                  <span className="block text-[10px] text-slate-400 mt-1">• Standard ALARA radiation safety guidelines strictly maintained during acquisition.</span>
-                </p>
-              </div>
-
-              {/* Sign-off Section */}
-              <div className="pt-6 border-t-2 border-slate-200 mt-8 grid grid-cols-2 gap-8">
+              {/* Clinical Indication & Technique */}
+              <div className="space-y-3 text-[13.5px] leading-relaxed">
                 <div>
-                  <div className="w-32 h-[1px] bg-slate-400 mb-2"></div>
-                  <span className="text-[10px] text-slate-500 uppercase font-bold block">
-                    Acquisition Technologist:
-                  </span>
-                  <div className="font-extrabold text-slate-900 mt-0.5 text-xs">
-                    {study.technician || "Staff Radiology Technician"}
-                  </div>
-                  <div className="text-[10.5px] font-mono text-slate-500">
-                    Signature Ref: TECH-SIG-{study.mrn || "8801"}
+                  <h4 className="font-bold underline text-black text-[14px]">
+                    Clinical Indication:
+                  </h4>
+                  <p className="mt-1 text-black whitespace-pre-wrap">
+                    {study.indication || "Diagnostic evaluation requested by treating physician."}
+                  </p>
+                </div>
+
+                <div>
+                  <h4 className="font-bold underline text-black text-[14px]">
+                    Technique:
+                  </h4>
+                  <p className="mt-1 text-black whitespace-pre-wrap">
+                    {study.technique || "Standard multiplanar digital diagnostic imaging scan per department protocol."}
+                  </p>
+                </div>
+
+                {/* FINDINGS */}
+                <div className="pt-1">
+                  <h4 className="font-bold uppercase text-black text-[14px] border-b-[1.5px] border-black pb-1 mb-2">
+                    FINDINGS
+                  </h4>
+                  <div className="space-y-1.5 text-black min-h-[90px]">
+                    {effectiveFindings.length > 0 ? (
+                      effectiveFindings.map((finding, idx) => (
+                        <p key={idx} className="whitespace-pre-wrap">
+                          {finding}
+                        </p>
+                      ))
+                    ) : (
+                      <p className="italic text-slate-600">
+                        Scan acquisition completed cleanly. No acute macroscopic abnormality identified.
+                      </p>
+                    )}
                   </div>
                 </div>
 
-                <div className="text-right">
-                  <div className="w-32 h-[1px] bg-slate-400 mb-2 ml-auto"></div>
-                  <span className="text-[10px] text-slate-500 uppercase font-bold block">
-                    Consultant Radiologist:
-                  </span>
-                  <div className="font-black text-slate-950 mt-0.5 text-xs">
-                    {study.radiologist || "Dr. K. S. Murthy, MD (Radiodiagnosis)"}
-                  </div>
-                  <div className="text-[10.5px] text-[#1B4FD8] font-semibold">
-                    Reg No: TSMC/2018/8841 • Signed: {study.signedAt || study.finalizedAt || new Date().toLocaleDateString("en-IN")}
+                {/* IMPRESSION */}
+                <div className="pt-2">
+                  <h4 className="font-bold uppercase text-black text-[14px] border-b-[1.5px] border-black pb-1 mb-2">
+                    IMPRESSION
+                  </h4>
+                  <div className="space-y-1 text-black font-semibold min-h-[60px]">
+                    {effectiveImpression.length > 0 ? (
+                      effectiveImpression.map((imp, idx) => (
+                        <p key={idx} className="whitespace-pre-wrap">
+                          {imp}
+                        </p>
+                      ))
+                    ) : (
+                      <p>
+                        Diagnostic radiology examination completed without complication. Correlate with clinical findings.
+                      </p>
+                    )}
                   </div>
                 </div>
-              </div>
 
-              {/* Disclaimer */}
-              <div className="text-[9.5px] text-slate-400 text-center pt-5 border-t border-slate-100">
-                Notice: This clinical radiology examination is an official digital medical document.
-                Kindly interpret in correlation with clinical, physical, and laboratory findings. Report ID: {study.id}
+                {/* End of Report */}
+                <div className="text-center font-bold italic text-[14px] pt-4 pb-3 text-black">
+                  *** End of Report ***
+                </div>
+
+                {/* Radiologist & Signature Lines */}
+                <div className="space-y-4 pt-1 text-[13.5px] text-black">
+                  <div className="flex items-end gap-2">
+                    <span className="font-bold italic w-[95px]">Radiologist:</span>
+                    <span className="inline-block min-w-[220px] border-b border-black pb-0.5 font-semibold">
+                      {study.radiologist || study.finalizedBy || ""}
+                    </span>
+                  </div>
+                  <div className="flex items-end gap-2">
+                    <span className="font-bold italic w-[95px]">Signature:</span>
+                    <span className="inline-block min-w-[220px] border-b border-black pb-0.5">
+                      &nbsp;
+                    </span>
+                  </div>
+                </div>
+
+                {/* Footer Note */}
+                <div className="text-center italic text-[11.5px] text-black pt-6">
+                  Verify all findings with clinical correlation.
+                </div>
               </div>
             </div>
-          </div>
         )}
         </div>
       </div>

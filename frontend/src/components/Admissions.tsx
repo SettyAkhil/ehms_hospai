@@ -360,7 +360,21 @@ export default function Admissions({ setNotice, navigate }: Props) {
                   <div className="bed-info-card-grid">
                     {displayedAdmitted.map((bed) => (
                       <div key={bed.id} className="flex flex-col gap-1.5">
-                        <BedCard bed={bed} readOnly />
+                        <BedCard
+                          bed={bed}
+                          readOnly={!navigate}
+                          onClick={
+                            navigate
+                              ? () => {
+                                  sessionStorage.setItem(
+                                    "hospai_target_bed_id",
+                                    String(bed.id),
+                                  )
+                                  navigate("beds")
+                                }
+                              : undefined
+                          }
+                        />
                         {/* Payment type is chosen per encounter; insurance opens its case. */}
                         <button
                           type="button"

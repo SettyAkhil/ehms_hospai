@@ -622,8 +622,8 @@ export class RoleDatabase {
              !dummyStaffIds.has(String(u.staffId || "").toUpperCase()) &&
              !dummyIds.has(String(u.id || "").toUpperCase()) &&
              !String(u.staffId || "").startsWith("STF-DOC-") &&
-             !String(u.id || "").startsWith("DOC-") &&
-             !String(u.username || "").startsWith("dr.")))
+             !String(u.username || "").toLowerCase().includes("parijatham") &&
+             !String(u.name || "").toLowerCase().includes("parijatham")))
       )
 
       if (!filtered.some((u) => u.username === "admin")) {
@@ -661,6 +661,10 @@ export class RoleDatabase {
           if (Array.isArray(docs)) {
             docs.forEach((d) => {
               if (!d || !d.name) return
+              if (
+                String(d.name || "").toLowerCase().includes("parijatham") ||
+                String(d.username || "").toLowerCase().includes("parijatham")
+              ) return
               const cleanName = (d.name || "")
                 .toLowerCase()
                 .replace(/dr\.?\s*/, "")
@@ -674,7 +678,12 @@ export class RoleDatabase {
                 .toLowerCase()
               const assignedRoleId = d.roleId || "ROLE_DOCTOR"
 
-              const existing = userMap.get(docUsername)
+              const targetStaffId = String(d.staffId || d.id || "").toLowerCase()
+              const existing =
+                userMap.get(docUsername) ||
+                Array.from(userMap.values()).find(
+                  (u) => u.staffId && u.staffId.toLowerCase() === targetStaffId,
+                )
               if (!existing) {
                 userMap.set(docUsername, {
                   id: `U_${d.id}`,
@@ -737,18 +746,53 @@ export class RoleDatabase {
     const user: AppUser = { ...input, password: "" }
     const current = this.getUsers()
 
-    const idx = current.findIndex(
-      (u) =>
-        u.id === user.id ||
-        u.username.toLowerCase() === user.username.toLowerCase(),
-    )
+    // Match by stable account ID, stable staff ID, or username
+    const idx = current.findIndex((u) => {
+      if (user.id && u.id === user.id) return true
+      if (
+        user.staffId &&
+        u.staffId &&
+        u.staffId.trim().toLowerCase() === user.staffId.trim().toLowerCase()
+      )
+        return true
+      if (
+        user.username &&
+        u.username &&
+        u.username.trim().toLowerCase() === user.username.trim().toLowerCase()
+      )
+        return true
+      return false
+    })
 
     let updated: AppUser[]
 
     if (idx >= 0) {
-      updated = [...current]
-
-      updated[idx] = { ...updated[idx], ...user }
+      const existing = current[idx]
+      const canonicalId = existing.id || user.id
+      const canonicalStaffId = user.staffId || existing.staffId
+      const mergedUser: AppUser = {
+        ...existing,
+        ...user,
+        id: canonicalId,
+        staffId: canonicalStaffId,
+      }
+      // Deduplicate any records sharing the same staff ID or account ID
+      updated = current.filter(
+        (u, i) =>
+          i === idx ||
+          !(
+            (canonicalStaffId &&
+              u.staffId &&
+              u.staffId.trim().toLowerCase() === canonicalStaffId.trim().toLowerCase()) ||
+            (canonicalId && u.id === canonicalId)
+          ),
+      )
+      const targetIdx = updated.findIndex((u) => u.id === canonicalId)
+      if (targetIdx >= 0) {
+        updated[targetIdx] = mergedUser
+      } else {
+        updated.push(mergedUser)
+      }
     } else {
       updated = [...current, user]
     }
@@ -1073,16 +1117,14 @@ export function getGrantedActionsForModule(
     allowedModules.includes(`${moduleName}.create`) ||
     allowedModules.includes(`${moduleName}.write`)
   if (hasCreate) {
-    actions.push("create")
+    actions.push("create", "write")
   }
 
   const hasEdit =
     allowedModules.includes(`${moduleName}:edit`) ||
-    allowedModules.includes(`${moduleName}:write`) ||
-    allowedModules.includes(`${moduleName}.edit`) ||
-    allowedModules.includes(`${moduleName}.write`)
+    allowedModules.includes(`${moduleName}.edit`)
   if (hasEdit) {
-    actions.push("edit", "write")
+    actions.push("edit")
   }
 
   const hasDelete =

@@ -691,7 +691,7 @@ export default function InsuranceCommandDashboard({
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation()
-                                notify(`Executing action: ${r.nextAction}`, "success")
+                                onNavigate("claims", r.id)
                               }}
                               className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 text-[11px] font-bold rounded-xl border border-purple-200 transition-colors cursor-pointer"
                             >
@@ -709,7 +709,8 @@ export default function InsuranceCommandDashboard({
                           <td className="py-3 px-3 text-center" onClick={(e) => e.stopPropagation()}>
                             <button
                               type="button"
-                              onClick={() => notify(`Options menu for ${r.id}`, "success")}
+                              onClick={() => onNavigate("claims", r.id)}
+                              title={`Open claim ${r.id}`}
                               className="p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
                             >
                               <MoreVertical size={14} />

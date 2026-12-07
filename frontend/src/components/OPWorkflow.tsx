@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react"
 import { useLiveDoctorAvailability } from "../services/doctorLiveAvailability"
 import { opRegistrationFee, opConsultationFee } from "../services/opFees"
+import { BillingDatabase } from "../services/billingDb"
 import { PriceMaster } from "../services/priceMaster"
 import { Icon } from "./icons"
 import { StatusBadge, Btn, Input } from "./shared"
@@ -3042,6 +3043,7 @@ export default function OPWorkflow({
             }
 
             const handleProcessPayment = () => {
+              if (isPaid || paymentProcessing) return
               setPaymentProcessing(true)
               const nowTime = new Date().toLocaleTimeString([], {
                 hour: "2-digit",
@@ -3086,6 +3088,31 @@ export default function OPWorkflow({
                   })
                 } catch (err) {
                   console.warn("DB billing update:", err)
+                }
+
+                try {
+                  BillingDatabase.recordOpVisitPayment({
+                    encounterId: patient.id,
+                    opNumber: patient.opNumber,
+                    patientId: patient.umr,
+                    patientName: patient.name,
+                    age: patient.age,
+                    gender: patient.sex,
+                    phone: patient.phone,
+                    dept: patient.dept,
+                    assignedDoctor: patient.assignedDoctor,
+                    registrationTime: patient.registrationTime,
+                    registrationFee: regFee,
+                    consultationFee: consultFee,
+                    totalAmount: netTotalPayable,
+                    paymentMethod: (billing.mode as any) || "Cash",
+                    receiptNo: newReceiptNo,
+                    paidAt,
+                    collectedBy: cashierName || "OP Billing Desk",
+                    status: "Paid",
+                  })
+                } catch (err) {
+                  console.warn("BillingDatabase OP payment sync:", err)
                 }
               }
             }

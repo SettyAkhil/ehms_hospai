@@ -46,7 +46,11 @@ services:
       PG_POOL_MAX: "20"
       PUBLIC_BASE_URL: ${PUBLIC_APP_URL:-}
       CELERY_TASK_ALWAYS_EAGER: "true"
-      SEED_DEMO_DOCTORS: ${SEED_DEMO_DOCTORS:-true}
+      SEED_DEMO_DOCTORS: ${SEED_DEMO_DOCTORS:-false}
+      AI_PROVIDER: ${AI_PROVIDER:-vllm}
+      VLLM_BASE_URL: ${VLLM_BASE_URL:-}
+      VLLM_MODEL: ${VLLM_MODEL:-qwen3-vl-8b}
+      VLLM_API_KEY: ${VLLM_API_KEY:-local}
     expose:
       - "8010"
 
@@ -63,6 +67,8 @@ services:
       PUBLIC_APP_URL: ${PUBLIC_APP_URL:-}
       TRUST_PROXY: "true"
       DATA_DIR: /data
+      VLLM_URL: ${VLLM_URL:-}
+      VLLM_API_KEY: ${VLLM_API_KEY:-local}
     volumes:
       - webdata:/data
     ports:

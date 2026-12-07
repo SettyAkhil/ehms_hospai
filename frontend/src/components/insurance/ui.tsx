@@ -345,6 +345,7 @@ export function useCases() {
   useEffect(() => {
     const load = () => setCases(InsuranceEngineService.getClaims())
     load()
+    void InsuranceEngineService.hydrate()
     return InsuranceEngineService.subscribe(load)
   }, [])
   return cases

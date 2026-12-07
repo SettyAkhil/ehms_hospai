@@ -2,6 +2,7 @@ import React, { useState } from "react"
 import { DBOPEncounter } from "../../services/db"
 import { useBranding } from "../branding/DocumentBranding"
 import { generateJourneyReportHtml, printJourneyDocument } from "../../utils/journeyPrint"
+import { computeOpJourneyStatus } from "../../utils/opJourneyStatus"
 import { buildJourneyDocument, downloadPatientDocument, journeyMessageVars, BuildJourneyDocumentInput } from "../../lib/patientDocuments"
 import { sendPatientMessage, whatsAppHandoffUrl, emailHandoffUrl } from "../../services/patientMessaging"
 import { Icon } from "../icons"
@@ -20,6 +21,7 @@ export default function JourneyReportPrintModal({
   const [notice, setNotice] = useState<string | null>(null)
 
   const html = generateJourneyReportHtml(encounter, branding)
+  const journey = computeOpJourneyStatus(encounter)
 
   const journeyInput: BuildJourneyDocumentInput = {
     name: encounter.patientName || "Patient",
@@ -35,10 +37,10 @@ export default function JourneyReportPrintModal({
     dateOfVisit: encounter.date || encounter.registrationTime || encounter.createdAt,
     chiefComplaint: encounter.chiefComplaint,
     symptoms: encounter.symptoms,
-    vitals: encounter.vitals,
-    diagnosis: encounter.diagnosis,
-    icd10: encounter.icd10,
-    advice: encounter.advice,
+    vitals: journey.vitalsRecorded ? encounter.vitals : undefined,
+    diagnosis: journey.consultationCompleted ? encounter.diagnosis : undefined,
+    icd10: journey.consultationCompleted ? encounter.icd10 : undefined,
+    advice: journey.consultationCompleted ? encounter.advice : undefined,
     prescriptions: (encounter.prescription || []).map((rx) => ({
       medicine: typeof rx === "string" ? rx : (rx as any).name || (rx as any).medicine || "",
       dosage: typeof rx === "string" ? "" : (rx as any).dosage || (rx as any).dose || "",
@@ -47,45 +49,18 @@ export default function JourneyReportPrintModal({
     })),
     investigations: encounter.investigations,
     billing: {
-      total: encounter.billing?.total,
-      status: encounter.billing?.status,
+      total: journey.billedAmount,
+      billed: journey.billedAmount,
+      paid: journey.paidAmount,
+      due: journey.dueAmount,
+      status: journey.billingSettlementStatus,
     },
-    steps: [
-      {
-        label: "Arrival & OPD Check-In",
-        at: encounter.date || encounter.timestamps?.arrival || encounter.registrationTime,
-        detail: `Token #${encounter.queueToken || encounter.opNumber} · ${encounter.isNew ? "New Outpatient" : "Returning Patient"}`,
-      },
-      {
-        label: "OP Registration & UMR Verification",
-        at: encounter.timestamps?.registration || encounter.registrationTime,
-        detail: `Permanent UMR ${encounter.umr} confirmed. Official OP Pass active.`,
-      },
-      {
-        label: "Triage & Specialty Doctor Allocation",
-        at: encounter.timestamps?.doctorAssigned,
-        detail: encounter.assignedDoctor
-          ? `Allocated to ${encounter.assignedDoctor} (${encounter.dept || "General"})`
-          : "Specialist allocation in progress",
-      },
-      {
-        label: "Nursing Assessment & Vitals",
-        at: encounter.timestamps?.vitalsRecorded,
-        detail: encounter.vitals?.bp ? `BP: ${encounter.vitals.bp}, Pulse: ${encounter.vitals.pulse || "--"} bpm` : "Vitals not recorded yet",
-      },
-      {
-        label: "Consultation & Clinical Assessment",
-        at: encounter.timestamps?.consultationEnd,
-        detail: encounter.timestamps?.consultationEnd
-          ? (encounter.diagnosis ? `Diagnosis: ${encounter.diagnosis}` : "Consultation completed")
-          : "Consultation not done yet",
-      },
-      {
-        label: "Discharge, Pharmacy & Handoff",
-        at: encounter.timestamps?.pharmacyDispensed || encounter.timestamps?.billingCompleted,
-        detail: encounter.billing?.status ? `Status: ${encounter.billing.status}` : "Not completed yet",
-      },
-    ].filter((s) => Boolean(s.at)),
+    steps: journey.milestones.map((m) => ({
+      label: m.title,
+      at: m.time !== "—" ? m.time : undefined,
+      detail: m.detail,
+      status: m.status,
+    })),
   }
 
   const handlePrint = () => {

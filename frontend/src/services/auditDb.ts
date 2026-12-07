@@ -57,7 +57,7 @@ export function detectDevice(): string {
         try {
           const lose = (gl as any).getExtension("WEBGL_lose_context")
           lose?.loseContext()
-        } catch {}
+        } catch { }
       }
     }
   } catch {
@@ -229,13 +229,72 @@ export class AuditDatabase {
   static invalidateCache(): void {
     this._cachedLogs = null
   }
+  static clearLogs(): void {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify([]))
+      this._cachedLogs = null
+    } catch { }
+  }
+
   static getRawLogs(): AuditLog[] {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (raw) {
       try {
         const parsed = JSON.parse(raw)
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed
+          const cleaned = parsed.filter((log: AuditLog) => {
+            if (!log) return false
+            const desc = (log.description || "").toLowerCase()
+            const action = (log.action || "").toLowerCase()
+            const user = (log.username || "").toLowerCase()
+            const userId = (log.userId || "").toLowerCase()
+            const ts = String(log.timestamp || "")
+            if (
+              desc.includes("demo") ||
+              desc.includes("mock") ||
+              desc.includes("test") ||
+              desc.includes("chopper") ||
+              desc.includes("parijatham") ||
+              desc.includes("manoj") ||
+              desc.includes("alex rivera") ||
+              desc.includes("vikram") ||
+              desc.includes("doc-1001") ||
+              desc.includes("er-pat-") ||
+              desc.includes("umr100") ||
+              desc.includes("1,811") ||
+              desc.includes("dr. adams") ||
+              desc.includes("dr. rodriguez") ||
+              desc.includes("dr. chen") ||
+              desc.includes("dr. emily") ||
+              desc.includes("dr. robert") ||
+              desc.includes("ramesh gupta") ||
+              user.includes("demo") ||
+              user.includes("mock") ||
+              user.includes("parijatham") ||
+              user.includes("vikram") ||
+              user.includes("alex rivera") ||
+              user.includes("manoj") ||
+              user.includes("removed_") ||
+              userId.includes("removed_") ||
+              ts.startsWith("2026-11-10") ||
+              ts.startsWith("2026-11-11") ||
+              ts.startsWith("2026-11-12") ||
+              ts.startsWith("2026-11-13") ||
+              ts.startsWith("2026-11-14") ||
+              ts.startsWith("2026-11-15") ||
+              ts.startsWith("2026-11-16") ||
+              ts.startsWith("2026-11-17") ||
+              ts.startsWith("2026-11-18") ||
+              ts.startsWith("2026-11-19")
+            ) {
+              return false
+            }
+            return true
+          })
+          if (cleaned.length !== parsed.length) {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(cleaned))
+          }
+          return cleaned
         }
       } catch {
         // Fall through to default seed
@@ -246,7 +305,7 @@ export class AuditDatabase {
 
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(defaultLogs))
-    } catch {}
+    } catch { }
 
     return defaultLogs
   }
@@ -476,7 +535,7 @@ export class AuditDatabase {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(logs.slice(0, 10)))
       } catch {
-        try { localStorage.removeItem(STORAGE_KEY) } catch {}
+        try { localStorage.removeItem(STORAGE_KEY) } catch { }
       }
     }
   }

@@ -514,51 +514,7 @@ export class OtGateError extends Error {
 const CACHE_KEY = "hospai_surgery_cases_cache_v1"
 const CHANNEL_NAME = "hospai_surgery_updates"
 
-const DEFAULT_SURGEON_CARDS: SurgeonPreferenceCard[] = [
-  {
-    id: "SPC-101",
-    surgeonName: "Dr. Adams",
-    specialty: "Orthopedics",
-    procedure: "Total Knee Replacement",
-    gloveSize: "7.5 Powder-Free",
-    preferredTrays: [
-      "Major Ortho Instrument Set #3",
-      "Stryker Power Tool Kit",
-      "Knee Trial Implants Set",
-    ],
-    suturePreferences: [
-      "Ethicon Vicryl 2-0",
-      "Monocryl 3-0 Cutting",
-      "Stapler 35 Wide",
-    ],
-    disposables: [
-      "Coban 4 inch",
-      "Aquacel Ag Surgical Dressing",
-      "Suction Tubing x2",
-    ],
-    specialInstructions:
-      "Tourniquet pressure 250mmHg right thigh. Prefers pulsatile lavage prior to cementation.",
-  },
-  {
-    id: "SPC-102",
-    surgeonName: "Dr. Vikram Seth",
-    specialty: "General & Laparoscopy",
-    procedure: "Laparoscopic Cholecystectomy",
-    gloveSize: "8.0 Micro-textured",
-    preferredTrays: [
-      "Karl Storz 4K Laparoscopic Tower Set",
-      "Veress Needle & Trocar Pack (10mm/5mm)",
-    ],
-    suturePreferences: ["Endoloop Vicryl 0", "PDS II 3-0 Subcuticular"],
-    disposables: [
-      "Endo Catch Bag 10mm",
-      "Harmonic Scalpel Shears",
-      "CO2 Insufflation Tubing",
-    ],
-    specialInstructions:
-      "Position patient in reverse Trendelenburg with left tilt. Keep cholangiography set on standby.",
-  },
-]
+const DEFAULT_SURGEON_CARDS: SurgeonPreferenceCard[] = []
 
 export const DEFAULT_SEED_CASES: SurgicalCase[] = []
 
@@ -684,8 +640,31 @@ class SurgeryDbService {
     try {
       const raw = localStorage.getItem(CACHE_KEY)
       if (raw) {
-        this.cases = JSON.parse(raw)
-        this.cases = (this.cases || []).filter(c => c && !String(c.id).startsWith("SURG-10") && !String(c.id).startsWith("SURG-11"))
+        const parsed: SurgicalCase[] = JSON.parse(raw)
+        this.cases = (parsed || []).filter((c) => {
+          if (!c) return false
+          const pName = String(c.patientName || "").toLowerCase()
+          const mrn = String(c.mrn || "").toLowerCase()
+          const proc = String(c.procedureName || "").toLowerCase()
+          const surg = String(c.surgeon || "").toLowerCase()
+          if (
+            pName.includes("chopper") ||
+            pName.includes("demo") ||
+            pName.includes("test") ||
+            mrn.includes("er-pat-108029") ||
+            proc.includes("chopper") ||
+            surg.includes("adams") ||
+            surg.includes("rodriguez") ||
+            String(c.id).startsWith("SURG-10") ||
+            String(c.id).startsWith("SURG-11")
+          ) {
+            return false
+          }
+          return true
+        })
+        if (this.cases.length !== parsed.length) {
+          localStorage.setItem(CACHE_KEY, JSON.stringify(this.cases))
+        }
       } else {
         this.cases = []
       }
@@ -732,16 +711,14 @@ class SurgeryDbService {
   public async refresh(): Promise<SurgicalCase[]> {
     try {
       const res = await apiFetch<{ cases: any[] }>("/api/ot/cases")
-      if (res?.cases && res.cases.length > 0) {
+      if (res && Array.isArray(res.cases)) {
         this.cases = res.cases.map(toSurgicalCase)
-      } else if (!this.cases || this.cases.length === 0) {
-        this.cases = []
+      } else {
+        this.loadFromCache()
       }
       this.saveToCache()
     } catch {
-      if (!this.cases || this.cases.length === 0) {
-        this.cases = []
-      }
+      this.loadFromCache()
     }
     this.notifyListeners()
     return this.getCases()

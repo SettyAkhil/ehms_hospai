@@ -50,7 +50,7 @@ export default function WardPostOpCareView({
   const [orders, setOrders] = useState(
     "Continue oral Ultracet 1 tab BD. Remove drain tomorrow if output < 25 mL. Discharge planned POD 3.",
   )
-  const [author, setAuthor] = useState(`Dr. ${selectedCase?.surgeon || "Adams"} (Attending Surgeon)`)
+  const [author, setAuthor] = useState(selectedCase?.surgeon ? `Dr. ${selectedCase.surgeon} (Attending Surgeon)` : "Attending Surgeon")
 
   React.useEffect(() => {
     if (selectedCase?.wardTransfer) {
@@ -61,7 +61,7 @@ export default function WardPostOpCareView({
       if (selectedCase.wardTransfer.dietStatus) setDietStatus(selectedCase.wardTransfer.dietStatus)
       if (selectedCase.wardTransfer.mobilizationStatus) setMobilizationStatus(selectedCase.wardTransfer.mobilizationStatus)
       if (selectedCase.wardTransfer.painScoreVas !== undefined) setPainScoreVas(selectedCase.wardTransfer.painScoreVas)
-      setAuthor(`Dr. ${selectedCase.surgeon || "Adams"} (Attending Surgeon)`)
+      setAuthor(selectedCase.surgeon ? `Dr. ${selectedCase.surgeon} (Attending Surgeon)` : "Attending Surgeon")
     }
   }, [selectedCase?.id])
 

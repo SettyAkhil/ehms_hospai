@@ -756,3 +756,8 @@ def admin_employees_list():
     employees = db_list_admin_employees(current_hospital_id())
     return jsonify({"success": True, "employees": employees})
 
+
+# --- 15. Permission Requests & Approval Workflow ---
+from modules.admin.permission_requests import register_permission_request_routes  # noqa: E402
+register_permission_request_routes(admin_bp)
+

@@ -90,7 +90,7 @@ export function resolvePatientClinicalRecord(
     raw.assignedDoctor ||
     raw.doctorName ||
     raw.consultingDoctor ||
-    "Dr. S. Rao"
+    "Consulting Physician"
   const rawStatus =
     raw.status || raw.statusCategory || raw.reportStatus || "Completed"
   const rawDateTime =

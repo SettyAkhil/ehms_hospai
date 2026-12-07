@@ -637,7 +637,7 @@ export default function InvoicePrintModal({
                         Patient Name
                       </td>
                       <td colSpan={3} className="py-0.5 font-bold uppercase text-black">
-                        : {effectiveBill.patientName || "Mr . G KUMAR"}
+                        : {effectiveBill.patientName || "-"}
                       </td>
                     </tr>
                     <tr>
@@ -645,7 +645,7 @@ export default function InvoicePrintModal({
                         Doctor Name
                       </td>
                       <td className="py-0.5 pr-5 font-bold text-black whitespace-nowrap">
-                        : {effectiveBill.doctorName || "Dr. CHAITANYA BANDARU"}
+                        : {effectiveBill.doctorName || "-"}
                       </td>
                       <td className="py-0.5 pr-2 font-bold whitespace-nowrap text-gray-900">
                         D.L.No.

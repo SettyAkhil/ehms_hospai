@@ -10499,8 +10499,18 @@ export function VisitDetailPanel({
           ),
       );
 
-      // If bill is already dispatched with no new unbilled charges, inform user without redirecting
+      // If bill is already dispatched with no new unbilled charges, sync any updated patient identity and inform user
       if (activeClaim && (erClearance.status as string) === "due" && (!erClearance.unbilledAmount || erClearance.unbilledAmount === 0)) {
+        if (displayName && activeClaim.patientName !== displayName) {
+          activeClaim = BillingDatabase.updateClaim(activeClaim.id, {
+            patientName: displayName,
+            patientId: pidKey || activeClaim.patientId,
+            mrn: (pidKey || detail.patient_id || activeClaim.mrn || "").replace("UMR", "").replace("P-", "") || activeClaim.mrn,
+            age: Number(curAge) || activeClaim.age,
+            gender: (curGender as any) || activeClaim.gender,
+            phone: curPhone || activeClaim.phone,
+          });
+        }
         setNotice({
           type: "info",
           message: `Bill already sent to Emergency Billing (Invoice ${activeClaim.invoiceNo}: ₹${(activeClaim.balanceDue || activeClaim.patientPortion).toLocaleString("en-IN")}).`,
@@ -10518,6 +10528,12 @@ export function VisitDetailPanel({
       if (activeClaim) {
         activeClaim = BillingDatabase.updateClaim(activeClaim.id, {
           erSentToBilling: true,
+          patientName: displayName,
+          patientId: pidKey || activeClaim.patientId,
+          mrn: (pidKey || detail.patient_id || activeClaim.mrn || "").replace("UMR", "").replace("P-", "") || activeClaim.mrn,
+          age: Number(curAge) || activeClaim.age,
+          gender: (curGender as any) || activeClaim.gender,
+          phone: curPhone || activeClaim.phone,
           items: billItems,
           department: "Emergency",
           encounterId: encKey || activeClaim.encounterId,
@@ -10835,6 +10851,33 @@ export function VisitDetailPanel({
         console.warn("Could not update patient in ErDatabase:", dbErr)
       }
 
+      // Sync updated patient name & demographics to any existing Emergency Billing claim
+      try {
+        const encKeys = new Set(
+          [curVisitNo, detail.visit_no, detail.id ? `ER-${detail.id}` : "", detail.id ? String(detail.id) : ""]
+            .filter(Boolean)
+            .map((s) => String(s).toLowerCase()),
+        )
+        const matchingClaims = BillingDatabase.getClaims().filter(
+          (c) =>
+            c.status !== "Voided" &&
+            (encKeys.has((c.encounterId || "").toLowerCase()) ||
+              (c.invoiceNo && encKeys.has(c.invoiceNo.replace(/^INV-/i, "").toLowerCase()))),
+        )
+        matchingClaims.forEach((c) => {
+          BillingDatabase.updateClaim(c.id, {
+            patientName: payload.name,
+            patientId: detail.patient_id || c.patientId,
+            mrn: (detail.patient_id || c.mrn || "").replace("UMR", "").replace("P-", "") || c.mrn,
+            age: payload.age ?? c.age,
+            gender: (payload.gender as any) || c.gender,
+            phone: payload.phone || c.phone,
+          })
+        })
+      } catch (billSyncErr) {
+        console.warn("Could not sync patient identity to BillingDatabase:", billSyncErr)
+      }
+
       // Update in-memory detail object for immediate UI responsiveness
       if (detail.patient) {
         Object.assign(detail.patient, payload)
@@ -10938,7 +10981,10 @@ export function VisitDetailPanel({
           respiratory_rate: Number(quickVitals.rr) || null,
           temperature: Number(quickVitals.temp) || null,
           blood_glucose: Number(quickVitals.glucose) || null,
-          pain_score: Number(quickVitals.pain) || null,
+          pain_score:
+            quickVitals.pain !== "" && quickVitals.pain != null
+              ? Number(quickVitals.pain)
+              : null,
           gcs: Number(quickVitals.gcs) || null,
         }),
       })
@@ -13337,54 +13383,17 @@ export function VisitDetailPanel({
               </button>
             </div>
           </div>
-          <TreatmentList treatments={detail.treatments} />
-          <AddTreatmentForm
-            visitId={detail.id}
-            aiPrefill={null}
-            setNotice={setNotice}
-            onAdded={onRefresh}
-          />
         </div>
       )}
 
-      {/* Notes Tab */}
-      {activeTab === "notes" && (
+      {/* Bed & Charges Tab */}
+      {activeTab === "charges" && (
         <div className="bg-white border border-[#E2E8F0] rounded-xl p-6 shadow-2xs space-y-6">
           <div className="flex items-center justify-between border-b border-[#F1F5F9] pb-3">
             <h3 className="font-bold text-gray-900 text-base flex items-center gap-2">
-              <FiFileText className="text-[#1B4FD8]" /> Clinical & Physician
-              Notes
+              <span>💳</span> ER Bed &amp; Clinical Charges
             </h3>
-            <button
-              onClick={() => setShowAddNoteModal(true)}
-              className="px-3.5 py-1.5 bg-[#1B4FD8] hover:bg-[#1E40AF] text-white rounded text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer shadow-xs"
-            >
-              <span>➕</span> Add Clinical Note
-            </button>
-          </div>
-          <NotesList notes={detail.clinical_notes} />
-          <AddNoteForm
-            visitId={detail.id}
-            setNotice={setNotice}
-            onAdded={onRefresh}
-          />
-        </div>
-      )}
-
-      {/* Disposition Tab */}
-      {activeTab === "disposition" && (
-        <div className="bg-white border border-[#E2E8F0] rounded-xl p-6 shadow-2xs space-y-6">
-          <div className="border-b border-[#F1F5F9] pb-3 flex items-center justify-between flex-wrap gap-2">
-            <h3 className="font-bold text-gray-900 text-base flex items-center gap-2">
-              <FiFlag className="text-[#1B4FD8]" /> Disposition & Bed Transfer
-              Management
-            </h3>
-            {erClearance.isCleared ? (
-              <span className="px-3 py-1 bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-full text-xs font-bold flex items-center gap-1.5">
-                <span>✅</span> Central Billing: Cleared (
-                {erClearance.receiptNo || "Paid"})
-              </span>
-            ) : (
+            {!erClearance.isCleared && (
               <span className="px-3 py-1 bg-amber-100 text-amber-900 border border-amber-300 rounded-full text-xs font-bold flex items-center gap-1.5">
                 <span>🔒</span> Central Billing: Due ₹
                 {erClearance.balanceDue.toLocaleString("en-IN")}
@@ -14409,8 +14418,20 @@ export function VisitDetailPanel({
               </button>
               <button
                 onClick={handleSaveVitals}
-                disabled={actionSaving || !quickInvestigation.name.trim()}
-                className="px-5 py-2 bg-[#1B4FD8] hover:bg-[#1E40AF] text-white rounded text-[12.5px] font-semibold cursor-pointer"
+                disabled={
+                  actionSaving ||
+                  !(
+                    quickVitals.hr ||
+                    quickVitals.spo2 ||
+                    quickVitals.bpSys ||
+                    quickVitals.bpDia ||
+                    quickVitals.rr ||
+                    quickVitals.temp ||
+                    quickVitals.glucose ||
+                    quickVitals.pain !== ""
+                  )
+                }
+                className="px-5 py-2 bg-[#1B4FD8] hover:bg-[#1E40AF] text-white rounded text-[12.5px] font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {actionSaving ? "Saving..." : "Save Vitals"}
               </button>
@@ -16338,6 +16359,25 @@ function MergeUnknownPatient({
         body: JSON.stringify({ patient_id: selectedPatient.patient_id }),
       })
 
+      try {
+        const mergedName = [selectedPatient.name, selectedPatient.last_name].filter(Boolean).join(" ").trim()
+        const encKeys = new Set([String(visitId).toLowerCase(), `er-${visitId}`])
+        BillingDatabase.getClaims()
+          .filter(
+            (c) =>
+              c.status !== "Voided" &&
+              (encKeys.has((c.encounterId || "").toLowerCase()) ||
+                (c.department === "Emergency" && /unidentified/i.test(c.patientName || "") && (c.encounterId || "").includes(String(visitId)))),
+          )
+          .forEach((c) => {
+            BillingDatabase.updateClaim(c.id, {
+              patientName: mergedName || c.patientName,
+              patientId: selectedPatient.patient_id || c.patientId,
+              mrn: (selectedPatient.patient_id || "").replace("UMR", "").replace("P-", "") || c.mrn,
+            })
+          })
+      } catch {}
+
       setNotice({
         type: "success",
         message: "Visit merged into the confirmed patient record.",
@@ -17898,27 +17938,33 @@ function DoctorAssignForm({
           </div>
         </div>
 
-        {selectedDoctor && (
-          <div className="mt-3 bg-white border border-blue-200 rounded p-3 flex items-center justify-between gap-3">
-            <div>
-              <div className="text-[13px] font-bold text-gray-900">
-                {selectedDoctor.doctor_name}
+        {selectedDoctor && (() => {
+          const isDoctorActive =
+            ["active", "available", "on_duty", "on_call"].includes(
+              (selectedDoctor.status || "").toLowerCase(),
+            ) || Boolean((selectedDoctor as any).available)
+          return (
+            <div className="mt-3 bg-white border border-blue-200 rounded p-3 flex items-center justify-between gap-3">
+              <div>
+                <div className="text-[13px] font-bold text-gray-900">
+                  {selectedDoctor.doctor_name}
+                </div>
+                <div className="text-[11.5px] text-[#64748B]">
+                  {selectedDoctor.department}
+                </div>
               </div>
-              <div className="text-[11.5px] text-[#64748B]">
-                {selectedDoctor.department}
-              </div>
+              <span
+                className={`text-[11px] font-bold px-2.5 py-1 rounded whitespace-nowrap ${
+                  isDoctorActive
+                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                    : "bg-gray-100 text-gray-600 border border-gray-200"
+                }`}
+              >
+                {isDoctorActive ? "On Staff" : "Inactive"}
+              </span>
             </div>
-            <span
-              className={`text-[11px] font-bold px-2.5 py-1 rounded whitespace-nowrap ${
-                selectedDoctor.status === "active"
-                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                  : "bg-gray-100 text-gray-600 border border-gray-200"
-              }`}
-            >
-              {selectedDoctor.status === "active" ? "On Staff" : "Inactive"}
-            </span>
-          </div>
-        )}
+          )
+        })()}
       </div>
 
       {(specialty || doctorName) && (

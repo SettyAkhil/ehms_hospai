@@ -5,14 +5,43 @@ desks editing one claim cannot silently overwrite each other) and every write ap
 insurance_audit_logs. Submitted claims are never edited silently: each change is a new
 version with who/when/what recorded.
 """
+import base64
+from functools import wraps
+import io
 import json
+import mimetypes
+import os
 
-from flask import Blueprint, g, jsonify, request
+from flask import Blueprint, g, jsonify, request, send_file
 
 from shared.audit import log_audit_event
 from shared.hospital import current_hospital_id
-from shared.session_auth import require_permissions
+from shared.session_auth import require_session, resolve_user_permissions
 from utils.database import get_connection
+
+
+def require_any_permission(*allowed_permissions):
+    """Allow access if the authenticated user holds at least one of the listed permissions."""
+    def decorator(view):
+        @wraps(view)
+        @require_session
+        def wrapper(*args, **kwargs):
+            user_permissions = resolve_user_permissions(g.current_user)
+            if not any(p in user_permissions for p in allowed_permissions):
+                return (
+                    jsonify(
+                        {
+                            "error": "Forbidden",
+                            "required_any_permission": list(allowed_permissions),
+                        }
+                    ),
+                    403,
+                )
+            return view(*args, **kwargs)
+
+        return wrapper
+
+    return decorator
 
 insurance_bp = Blueprint("insurance", __name__)
 
@@ -62,22 +91,46 @@ def ensure_tables():
         )
         cur.execute("CREATE INDEX IF NOT EXISTS ix_ins_rec_lookup ON insurance_records (hospital_id, collection, deleted_at)")
         cur.execute("CREATE INDEX IF NOT EXISTS ix_ins_rec_patient ON insurance_records (hospital_id, patient_id)")
+        conn.commit()
+        try:
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS insurance_sync_audit (
+                    id BIGSERIAL PRIMARY KEY,
+                    hospital_id INTEGER NOT NULL,
+                    collection TEXT NOT NULL,
+                    rec_id TEXT NOT NULL,
+                    version INTEGER,
+                    action TEXT NOT NULL,
+                    actor TEXT,
+                    detail JSONB,
+                    at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            cur.execute("CREATE INDEX IF NOT EXISTS ix_ins_sync_audit_rec ON insurance_sync_audit (hospital_id, collection, rec_id)")
+            conn.commit()
+        except Exception:
+            pass
         cur.execute(
             """
-            CREATE TABLE IF NOT EXISTS insurance_audit_logs (
+            CREATE TABLE IF NOT EXISTS insurance_claim_files (
                 id BIGSERIAL PRIMARY KEY,
                 hospital_id INTEGER NOT NULL,
-                collection TEXT NOT NULL,
-                rec_id TEXT NOT NULL,
-                version INTEGER,
-                action TEXT NOT NULL,
-                actor TEXT,
-                detail JSONB,
-                at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                case_id TEXT NOT NULL,
+                doc_id TEXT NOT NULL,
+                file_name TEXT NOT NULL,
+                mime_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+                file_size INTEGER NOT NULL DEFAULT 0,
+                file_data BYTEA NOT NULL,
+                uploaded_by TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE (hospital_id, case_id, doc_id)
             )
             """
         )
-        cur.execute("CREATE INDEX IF NOT EXISTS ix_ins_audit_rec ON insurance_audit_logs (hospital_id, collection, rec_id)")
+        cur.execute("CREATE INDEX IF NOT EXISTS ix_ins_claim_files_case ON insurance_claim_files (hospital_id, case_id)")
         conn.commit()
     _ready = True
 
@@ -98,7 +151,7 @@ def _row(r):
 
 
 @insurance_bp.get("/api/insurance/snapshot")
-@require_permissions("billing.read")
+@require_any_permission("billing.read", "billing.claims.write", "patients.insurance.write")
 def ins_snapshot():
     """Everything the desk needs in ONE request. The client sends the etag it last received;
     if nothing was created, changed or deleted since, the reply is a few bytes (unchanged)."""
@@ -132,7 +185,7 @@ def ins_snapshot():
 
 
 @insurance_bp.get("/api/insurance/<collection>")
-@require_permissions("billing.read")
+@require_any_permission("billing.read", "billing.claims.write", "patients.insurance.write")
 def ins_list(collection):
     if not _known(collection):
         return jsonify({"error": "unknown collection"}), 404
@@ -154,7 +207,7 @@ def ins_list(collection):
 
 
 @insurance_bp.get("/api/insurance/<collection>/<rec_id>")
-@require_permissions("billing.read")
+@require_any_permission("billing.read", "billing.claims.write", "patients.insurance.write")
 def ins_get(collection, rec_id):
     if not _known(collection):
         return jsonify({"error": "unknown collection"}), 404
@@ -172,7 +225,7 @@ def ins_get(collection, rec_id):
 
 
 @insurance_bp.put("/api/insurance/<collection>/<rec_id>")
-@require_permissions("billing.claims.write")
+@require_any_permission("billing.claims.write", "patients.insurance.write")
 def ins_put(collection, rec_id):
     """Create or update. The caller sends the version it last saw as _version; if the
     stored record has moved on, the answer is 409 with the current copy (no silent overwrite)."""
@@ -231,7 +284,7 @@ def ins_put(collection, rec_id):
 
 
 @insurance_bp.delete("/api/insurance/<collection>/<rec_id>")
-@require_permissions("billing.claims.write")
+@require_any_permission("billing.claims.write", "patients.insurance.write")
 def ins_delete(collection, rec_id):
     """Soft delete. Cases are never deleted (they close); only master data can be removed."""
     if not _known(collection):
@@ -258,7 +311,7 @@ def ins_delete(collection, rec_id):
 
 
 @insurance_bp.get("/api/insurance/audit/<collection>/<rec_id>")
-@require_permissions("billing.read")
+@require_any_permission("billing.read", "billing.claims.write", "patients.insurance.write")
 def ins_audit(collection, rec_id):
     if not _known(collection):
         return jsonify({"error": "unknown collection"}), 404
@@ -273,6 +326,125 @@ def ins_audit(collection, rec_id):
     for r in rows:
         r["at"] = r["at"].isoformat() if r.get("at") else None
     return jsonify({"audit": rows})
+
+
+ALLOWED_DOC_EXTS = {".pdf", ".png", ".jpg", ".jpeg"}
+MAX_CLAIM_DOC_BYTES = 20 * 1024 * 1024
+
+
+def _infer_doc_mime(filename, provided_mime=None):
+    ext = os.path.splitext(str(filename or ""))[1].lower()
+    if ext == ".pdf":
+        return "application/pdf"
+    if ext == ".png":
+        return "image/png"
+    if ext in (".jpg", ".jpeg"):
+        return "image/jpeg"
+    if provided_mime and provided_mime != "application/octet-stream":
+        return provided_mime
+    guessed, _ = mimetypes.guess_type(str(filename or ""))
+    return guessed or "application/octet-stream"
+
+
+@insurance_bp.post("/api/insurance/cases/<case_id>/documents/<doc_id>/file")
+@require_any_permission("billing.claims.write", "patients.insurance.write")
+def ins_doc_file_upload(case_id, doc_id):
+    ensure_tables()
+    hospital_id = current_hospital_id()
+    file_name = ""
+    file_bytes = b""
+    provided_mime = None
+
+    if "file" in request.files:
+        f = request.files["file"]
+        file_name = (f.filename or "document").strip()
+        provided_mime = f.mimetype
+        file_bytes = f.read()
+    else:
+        payload = request.get_json(silent=True) or {}
+        file_name = str(payload.get("fileName") or "").strip()
+        provided_mime = payload.get("mimeType")
+        b64 = str(payload.get("contentBase64") or "").strip()
+        if b64:
+            if "," in b64 and b64.startswith("data:"):
+                b64 = b64.split(",", 1)[1]
+            try:
+                file_bytes = base64.b64decode(b64)
+            except Exception:
+                return jsonify({"error": "Invalid base64 file content"}), 400
+
+    if not file_name or not file_bytes:
+        return jsonify({"error": "File and fileName are required"}), 400
+    if len(file_bytes) > MAX_CLAIM_DOC_BYTES:
+        return jsonify({"error": "File exceeds 20 MB limit"}), 400
+
+    ext = os.path.splitext(file_name)[1].lower()
+    if ext and ext not in ALLOWED_DOC_EXTS:
+        return jsonify({"error": "Only PDF, PNG, JPG, and JPEG files are supported"}), 400
+
+    mime_type = _infer_doc_mime(file_name, provided_mime)
+    with get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            """
+            INSERT INTO insurance_claim_files
+                (hospital_id, case_id, doc_id, file_name, mime_type, file_size, file_data, uploaded_by, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT (hospital_id, case_id, doc_id) DO UPDATE SET
+                file_name = EXCLUDED.file_name,
+                mime_type = EXCLUDED.mime_type,
+                file_size = EXCLUDED.file_size,
+                file_data = EXCLUDED.file_data,
+                uploaded_by = EXCLUDED.uploaded_by,
+                updated_at = CURRENT_TIMESTAMP
+            """,
+            (hospital_id, case_id, doc_id, file_name, mime_type, len(file_bytes), file_bytes, _actor()),
+        )
+        conn.commit()
+    log_audit_event("upload", "insurance_claim_file", f"{case_id}/{doc_id}", {"file_name": file_name, "size": len(file_bytes)})
+    return jsonify({
+        "ok": True,
+        "fileName": file_name,
+        "mimeType": mime_type,
+        "fileSize": len(file_bytes),
+        "fileUrl": f"/api/insurance/cases/{case_id}/documents/{doc_id}/file",
+    }), 201
+
+
+@insurance_bp.get("/api/insurance/cases/<case_id>/documents/<doc_id>/file")
+@require_any_permission("billing.read", "billing.claims.write", "patients.insurance.write")
+def ins_doc_file_get(case_id, doc_id):
+    ensure_tables()
+    hospital_id = current_hospital_id()
+    fallback_name = (request.args.get("fileName") or "").strip()
+    download = request.args.get("download") == "1"
+
+    with get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT file_name, mime_type, file_data FROM insurance_claim_files WHERE hospital_id = ? AND case_id = ? AND doc_id = ?",
+            (hospital_id, case_id, doc_id),
+        )
+        row = cur.fetchone()
+        if not row and fallback_name:
+            cur.execute(
+                "SELECT file_name, mime_type, file_data FROM insurance_claim_files WHERE hospital_id = ? AND case_id = ? AND LOWER(file_name) = LOWER(?) ORDER BY updated_at DESC LIMIT 1",
+                (hospital_id, case_id, fallback_name),
+            )
+            row = cur.fetchone()
+
+    if not row:
+        return jsonify({"error": "Stored file not found for this document"}), 404
+
+    file_name = row["file_name"] if isinstance(row, dict) else row[0]
+    mime_type = row["mime_type"] if isinstance(row, dict) else row[1]
+    file_data = row["file_data"] if isinstance(row, dict) else row[2]
+    return send_file(
+        io.BytesIO(bytes(file_data)),
+        mimetype=mime_type or _infer_doc_mime(file_name),
+        as_attachment=download,
+        download_name=file_name,
+    )
 
 
 from modules.insurance.mail import register_mail_routes  # noqa: E402

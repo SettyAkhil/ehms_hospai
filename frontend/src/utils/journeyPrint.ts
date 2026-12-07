@@ -1,5 +1,6 @@
-import { DBOPEncounter, hasRecordedVitals } from "../services/db"
+import { DBOPEncounter } from "../services/db"
 import type { Branding } from "../lib/branding"
+import { computeOpJourneyStatus } from "./opJourneyStatus"
 
 function escapeHtml(str: string | undefined | null): string {
   if (!str) return ""
@@ -58,67 +59,24 @@ export function generateJourneyReportHtml(
       `).join("")
     : `<tr><td colspan="4" style="text-align: center; color: #94A3B8; padding: 6px;">No diagnostic tests ordered during this consultation.</td></tr>`
 
-  const ts = encounter.timestamps || ({} as NonNullable<typeof encounter.timestamps>)
-  const BILLED = ["Billing Completed", "OP Completed"]
-  const CONSULTED = ["Consultation Completed", "Post-Consultation", "Awaiting Billing", "Awaiting Investigation", "Billing Completed", "OP Completed"]
-  const consultDone = Boolean(ts.consultationEnd) || CONSULTED.includes(encounter.status as string)
-  const vitalsDone = Boolean(ts.vitalsRecorded) || hasRecordedVitals(encounter.vitals)
-  const paymentStatus = encounter.billing?.status
-  const billingDone = Boolean(ts.billingCompleted) || BILLED.includes(encounter.status as string) || paymentStatus === "Paid"
-  // Every row reflects what actually happened: a step with no record is shown as Pending,
-  // never as completed with invented details and times.
-  const steps = [
-    {
-      num: 1,
-      title: "Arrival & OPD Check-In",
-      time: ts.arrival || encounter.registrationTime || "—",
-      detail: `Token #${encounter.queueToken || encounter.opNumber} registered at the front desk.`,
-      status: "Completed",
-    },
-    {
-      num: 2,
-      title: "OP Registration & Permanent UMR",
-      time: ts.registration || encounter.registrationTime || "—",
-      detail: `UMR ${encounter.umr} linked to this visit.`,
-      status: "Completed",
-    },
-    {
-      num: 3,
-      title: "Clinical Triage & Specialist Allocation",
-      time: ts.doctorAssigned || "—",
-      detail: encounter.assignedDoctor
-        ? `Allocated to Dr. ${encounter.assignedDoctor}${encounter.dept ? ` (${encounter.dept}${encounter.room ? `, ${encounter.room}` : ""})` : ""}.`
-        : "No doctor assigned yet.",
-      status: encounter.assignedDoctor ? "Completed" : "Pending",
-    },
-    {
-      num: 4,
-      title: "Nursing Assessment & Baseline Vitals",
-      time: ts.vitalsRecorded || "—",
-      detail: hasRecordedVitals(encounter.vitals)
-        ? `BP: ${bp}, Pulse: ${pulse}, Temp: ${temp}, SpO2: ${spo2}.`
-        : "Vitals not recorded yet.",
-      status: vitalsDone ? "Completed" : "Pending",
-    },
-    {
-      num: 5,
-      title: "Specialist Physician Consultation & EMR",
-      time: ts.consultationEnd || "—",
-      detail: consultDone
-        ? (encounter.diagnosis ? `Diagnosis: ${encounter.diagnosis}${encounter.icd10 ? ` [ICD-10: ${encounter.icd10}]` : ""}.` : "Consultation completed.")
-        : "Consultation not done yet.",
-      status: consultDone ? "Completed" : "Pending",
-    },
-    {
-      num: 6,
-      title: "Pharmacy, Diagnostics & Financial Clearance",
-      time: ts.pharmacyDispensed || ts.billingCompleted || "—",
-      detail: paymentStatus
-        ? `Payment status: ${paymentStatus}${encounter.billing?.total != null ? ` (Total: ₹${encounter.billing.total})` : ""}.`
-        : "Billing not completed yet.",
-      status: billingDone ? "Completed" : "Pending",
-    },
-  ]
+  const journey = computeOpJourneyStatus(encounter)
+  const steps = journey.milestones
+
+  const badgeHtml = (status: string) => {
+    if (status === "Completed" || status === "Paid" || status === "Settled") {
+      return `<span class="badge-done">✓ ${escapeHtml(status)}</span>`
+    }
+    if (status === "Failed") {
+      return `<span style="color:#DC2626;font-weight:700;">✗ Failed</span>`
+    }
+    if (status === "Not Required") {
+      return `<span style="color:#64748B;font-weight:600;">Not Required</span>`
+    }
+    if (status === "In Progress" || status === "Ordered" || status === "Partially Paid") {
+      return `<span style="color:#1D4ED8;font-weight:700;">${escapeHtml(status)}</span>`
+    }
+    return `<span style="color:#B45309;font-weight:700;">${escapeHtml(status)}</span>`
+  }
 
   const stepsHtml = steps.map((s) => `
     <tr>
@@ -126,13 +84,15 @@ export function generateJourneyReportHtml(
       <td style="font-weight: 700; color: #0F172A;">${escapeHtml(s.title)}</td>
       <td style="font-family: monospace; font-size: 8pt; color: #475569;">${escapeHtml(s.time)}</td>
       <td style="font-size: 8.5pt; color: #334155;">${escapeHtml(s.detail)}</td>
-      <td style="text-align: center;">${s.status === "Completed" ? `<span class="badge-done">✓ Completed</span>` : `<span style="color:#B45309;font-weight:700;">${s.status}</span>`}</td>
+      <td style="text-align: center;">${badgeHtml(s.status)}</td>
     </tr>
   `).join("")
 
-  const billingTotal = encounter.billing?.total || 0
-  const consultFee = encounter.billing?.consultationFee || billingTotal || 0
-  const isPaid = encounter.billing?.status === "Paid"
+  const billingTotal = journey.billedAmount
+  const paidAmount = journey.paidAmount
+  const dueAmount = journey.dueAmount
+  const settlementStatus = journey.billingSettlementStatus
+  const consultFee = journey.consultationFee
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -492,7 +452,7 @@ export function generateJourneyReportHtml(
         </td>
         <td>
           <span class="lbl">Billing Clearance</span>
-          <span class="val" style="color: ${isPaid ? '#15803D' : '#B45309'};">${isPaid ? '✓ Paid & Settled' : 'Payment Due'}</span>
+          <span class="val" style="color: ${settlementStatus === 'Settled' ? '#15803D' : settlementStatus === 'Partially Paid' ? '#1D4ED8' : '#B45309'};">${settlementStatus === 'Settled' ? '✓ Settled' : escapeHtml(settlementStatus)}</span>
         </td>
       </tr>
     </table>
@@ -619,16 +579,24 @@ export function generateJourneyReportHtml(
       <div style="flex: 1; border: 1px solid #CBD5E1; background: #F8FAFC; padding: 6px 8px; border-radius: 2px;">
         <div style="font-size: 7.5pt; font-weight: 700; color: #475569; text-transform: uppercase; margin-bottom: 2px;">Financial Settlement Summary</div>
         <div style="display: flex; justify-content: space-between; font-size: 8pt; padding: 1px 0;">
-          <span>Consultation Charges:</span>
+          <span>Consultation Fee:</span>
           <strong>₹${consultFee}</strong>
         </div>
         <div style="display: flex; justify-content: space-between; font-size: 8pt; padding: 1px 0;">
           <span>Total Billed Amount:</span>
-          <strong>₹${billingTotal || consultFee}</strong>
+          <strong>₹${billingTotal}</strong>
         </div>
-        <div style="display: flex; justify-content: space-between; font-size: 8pt; padding: 1px 0; color: #15803D; font-weight: bold;">
+        <div style="display: flex; justify-content: space-between; font-size: 8pt; padding: 1px 0;">
+          <span>Paid Amount:</span>
+          <strong>₹${paidAmount}</strong>
+        </div>
+        <div style="display: flex; justify-content: space-between; font-size: 8pt; padding: 1px 0;">
+          <span>Balance Due:</span>
+          <strong>₹${dueAmount}</strong>
+        </div>
+        <div style="display: flex; justify-content: space-between; font-size: 8pt; padding: 1px 0; color: ${settlementStatus === 'Settled' ? '#15803D' : settlementStatus === 'Partially Paid' ? '#1D4ED8' : '#B45309'}; font-weight: bold;">
           <span>Settlement Status:</span>
-          <span>${isPaid ? '✓ Full Payment Settled' : 'Payment Due'}</span>
+          <span>${settlementStatus === 'Settled' ? '✓ Settled' : escapeHtml(settlementStatus)}</span>
         </div>
       </div>
       <div style="flex: 1; border: 1px solid #CBD5E1; background: #F8FAFC; padding: 6px 8px; border-radius: 2px;">

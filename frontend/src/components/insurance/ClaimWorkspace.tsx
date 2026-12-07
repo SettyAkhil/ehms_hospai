@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef } from "react"
+import { useState, useMemo, useRef, useEffect } from "react"
 import { printCaseSummary } from "../../utils/insurancePrint"
 import {
   ArrowLeft,
@@ -23,6 +23,15 @@ import {
   Building,
   DollarSign,
   FileCheck,
+  Pill,
+  Receipt,
+  PlusCircle,
+  ShieldAlert,
+  Stethoscope,
+  Activity,
+  Eye,
+  Download,
+  RefreshCw,
 } from "lucide-react"
 import type { ComprehensiveClaimRecord } from "../../types/insurance"
 import { DESK_STEPS, stepEvidence, stepOf } from "./deskGuide"
@@ -33,10 +42,19 @@ import { AuditTable, BillLines, Consumption, Readiness } from "./widgets"
 import ClaimPharmacyBillsView from "./ClaimPharmacyBillsView"
 import FixedPackageBillSection from "./FixedPackageBillSection"
 import SendToInsurerFlow from "./SendToInsurerFlow"
-import { InsuranceEngineService as E } from "../../services/insuranceDb"
+import { InsuranceEngineService as E, classifyDocument } from "../../services/insuranceDb"
 import ClaimPatientJourneyView from "./ClaimPatientJourneyView"
 import ClaimEmailTrackerView from "./ClaimEmailTrackerView"
 import PatientProfileModal from "./PatientProfileModal"
+import ClaimDocumentPreviewModal from "./ClaimDocumentPreviewModal"
+import {
+  buildSourceDocumentPdfBlob,
+  fetchClaimDocumentPreview,
+  uploadClaimDocumentFile,
+} from "../../utils/claimDocumentPreview"
+import { fetchBillingSourceSnapshot, fetchHospAiDischargeSummarySource } from "../../utils/insuranceSourceDocs"
+import { API_BASE } from "../../lib/constants"
+import { getHospitalCode } from "../../lib/api"
 
 const TABS = ["Current Step", "Bills & Pharmacy", "Fixed Package Bill", "Patient Journey", "Emails", "Documents", "Details", "History"] as const
 type Tab = (typeof TABS)[number]
@@ -75,26 +93,344 @@ export default function ClaimWorkspace({
 
   const policyNum = c.policy.policyNumber || "—"
 
-  const hospitalBill = c.totalHospitalBill || 0
-  const claimAmount = c.finalClaimAmount || c.preAuth?.requestedAmount || 0
-  const nonPayable = c.nonPayableAmount || 0
-  const patientShare = c.patientShareAmount || 0
+  const [sourceBill, setSourceBill] = useState<any>(undefined)
+
+  // Live aggregated expenses from hospital services and dispensed pharmacy
+  const ledger = useMemo(() => E.getPatientTreatmentExpenses(c, sourceBill), [c, sourceBill])
+  const hospitalBill = ledger.totalBilledAmount > 0 ? ledger.totalBilledAmount : c.totalHospitalBill || 0
+  const approvedPreAuth = ledger.approvedPreAuthAmount || c.approvedPreAuthAmount || c.preAuth?.approvedAmount || 0
+  const claimAmount = ledger.totalBilledAmount > 0 ? ledger.insuranceShare : c.finalClaimAmount || c.preAuth?.requestedAmount || 0
+  const nonPayable = ledger.totalBilledAmount > 0 ? ledger.nonPayableAmount : c.nonPayableAmount || 0
+  const patientShare = ledger.totalBilledAmount > 0 ? ledger.patientShare : c.patientShareAmount || 0
 
   // ── Dynamic pre-submission checklist & document counts ──────────────────────
-  const APPROVED_ONWARDS = ["PREAUTH_APPROVED", "TREATMENT_IN_PROGRESS", "DISCHARGE_INITIATED", "FINAL_BILL_READY", "CLAIM_SUBMITTED", "CLAIM_QUERY_RAISED", "APPROVED", "PARTIALLY_APPROVED", "SETTLEMENT_PENDING", "CLOSED"]
+  const APPROVED_ONWARDS = [
+    "PREAUTH_APPROVED",
+    "TREATMENT_IN_PROGRESS",
+    "DISCHARGE_INITIATED",
+    "FINAL_BILL_READY",
+    "CLAIM_SUBMITTED",
+    "CLAIM_QUERY_RAISED",
+    "APPROVED",
+    "PARTIALLY_APPROVED",
+    "SETTLEMENT_PENDING",
+    "CLOSED",
+  ]
   const docsTotal = c.documents.length
   const uploadedCount = c.documents.filter((d) => d.isUploaded).length
-  const verifiedCount = c.documents.filter((d) => d.status === "Verified").length
+  const verifiedCount = c.documents.filter((d) => d.isUploaded && d.status === "Verified").length
   const toUploadCount = c.documents.filter((d) => !d.isUploaded).length
+
+  const finalBillDoc =
+    c.documents.find((d) => d.documentType === "Final Bill" || d.documentType === "Final bill") ??
+    c.documents.find((d) => classifyDocument(d.documentType).key === "final-bill")
+  const itemisedBillDoc = c.documents.find((d) => d.documentType === "Final Itemised Bill")
+  const isFinalBillGenerated = !!(finalBillDoc?.isUploaded || itemisedBillDoc?.isUploaded || c.invoiceNo)
+  const isFinalBillDocVerified = !!(
+    finalBillDoc &&
+    finalBillDoc.isUploaded &&
+    finalBillDoc.status === "Verified" &&
+    (!itemisedBillDoc || (itemisedBillDoc.isUploaded && itemisedBillDoc.status === "Verified"))
+  )
+  const isFinalBillReverify = !!(finalBillDoc?.needsReverification || itemisedBillDoc?.needsReverification)
+  const finalBillDone = isFinalBillDocVerified
+
+  const dischargeDoc = c.documents.find((d) => classifyDocument(d.documentType).key === "discharge-summary")
+  const isDischargeDocVerified = !!(dischargeDoc && dischargeDoc.isUploaded && dischargeDoc.status === "Verified")
+
+  const treatmentDone =
+    !!c.treatmentCompletedAt ||
+    [
+      "DISCHARGE_INITIATED",
+      "FINAL_BILL_READY",
+      "CLAIM_SUBMITTED",
+      "CLAIM_QUERY_RAISED",
+      "APPROVED",
+      "PARTIALLY_APPROVED",
+      "SETTLEMENT_PENDING",
+      "PAYMENT_RECEIVED",
+      "RECONCILED",
+      "CLOSED",
+    ].includes(c.status)
   const preAuthDone = !!c.preAuth?.approvalCode || APPROVED_ONWARDS.includes(c.status)
-  const finalBillDone = hospitalBill > 0 || !!c.invoiceNo
   const docsDone = mand.length > 0 && verified === mand.length
   const clearanceDone = APPROVED_ONWARDS.includes(c.status)
+
+  const allDischargeGatesPassed =
+    preAuthDone &&
+    treatmentDone &&
+    finalBillDone &&
+    isDischargeDocVerified &&
+    docsDone &&
+    claimAmount > 0 &&
+    Boolean(c.invoiceNo)
+
+  const [emrJourney, setEmrJourney] = useState<{ admissions?: any[]; bed_allocations?: any[] } | null>(null)
+  const clinicalCtx = useMemo(() => E.resolveAdmissionClinicalContext(c, emrJourney), [c, emrJourney])
+
+  const dischargeRequiredDocs = useMemo(() => {
+    const checkSlot = (label: string, matcher: (d: typeof c.documents[number]) => boolean) => {
+      const matches = c.documents.filter(matcher)
+      if (!matches.length) return { label, state: "Missing" as const, detail: "Not attached" }
+      if (matches.some((d) => d.needsReverification)) return { label, state: "Re-Verify" as const, detail: "Source updated — verify manually" }
+      if (matches.every((d) => d.isUploaded && d.status === "Verified")) return { label, state: "Verified" as const, detail: "Manually verified" }
+      if (matches.some((d) => d.isUploaded)) return { label, state: "Attached" as const, detail: "Attached — awaiting manual verification" }
+      return { label, state: "Missing" as const, detail: "Not uploaded" }
+    }
+    return [
+      checkSlot("Discharge Summary", (d) => classifyDocument(d.documentType).key === "discharge-summary"),
+      checkSlot("Final Itemised Bill", (d) => d.documentType === "Final Itemised Bill" || classifyDocument(d.documentType).key === "final-bill"),
+      checkSlot("Reports & Pharmacy Bills", (d) => ["pharmacy", "investigations"].includes(classifyDocument(d.documentType).key)),
+      checkSlot("Pre-auth Approval Letter", (d) => classifyDocument(d.documentType).key === "preauth-approval"),
+    ]
+  }, [c.documents])
+
+  const [treatmentNotes, setTreatmentNotes] = useState("")
+  const [completingTreatment, setCompletingTreatment] = useState(false)
+  const [generatingBill, setGeneratingBill] = useState(false)
+  const [downloadingItemised, setDownloadingItemised] = useState(false)
+  const [compilingSummary, setCompilingSummary] = useState(false)
+  const [syncingSources, setSyncingSources] = useState(false)
+
+  const triggerBlobDownload = (blob: Blob, fileName: string) => {
+    if (!(blob instanceof Blob) || blob.size === 0) {
+      throw new Error(`Invalid or empty PDF document for "${fileName}".`)
+    }
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement("a")
+    a.href = url
+    a.download = fileName
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
+  const syncSourceDocuments = async (silent = false) => {
+    setSyncingSources(true)
+    try {
+      const updates: Array<{
+        docId: string
+        contentHash: string
+        sourceModule?: "HospAI Clinical Summaries" | "Billing"
+        sourceRecordId?: string
+        invoiceNo?: string
+      }> = []
+
+      if (dischargeDoc) {
+        const hospSrc = await fetchHospAiDischargeSummarySource(c)
+        updates.push({
+          docId: dischargeDoc.id,
+          contentHash: hospSrc.contentHash,
+          sourceModule: "HospAI Clinical Summaries",
+          sourceRecordId: hospSrc.sourceRecordId,
+        })
+      }
+
+      let fetchedBill: any = undefined
+      if (finalBillDoc || itemisedBillDoc) {
+        try {
+          const billSnap = await fetchBillingSourceSnapshot(c)
+          fetchedBill = billSnap.bill
+          setSourceBill(billSnap.bill)
+          if (finalBillDoc) {
+            updates.push({
+              docId: finalBillDoc.id,
+              contentHash: billSnap.finalBillHash,
+              sourceModule: "Billing",
+              sourceRecordId: billSnap.sourceRecordId,
+              invoiceNo: billSnap.invoiceNo || undefined,
+            })
+          }
+          if (itemisedBillDoc) {
+            updates.push({
+              docId: itemisedBillDoc.id,
+              contentHash: billSnap.itemisedBillHash,
+              sourceModule: "Billing",
+              sourceRecordId: billSnap.sourceRecordId,
+              invoiceNo: billSnap.invoiceNo || undefined,
+            })
+          }
+        } catch { }
+      }
+
+      if (updates.length > 0) {
+        E.syncSourceDocumentHashes(c.id, updates)
+      }
+      E.recalculateClaimFinancials(c.id, fetchedBill)
+      if (!silent) notify("Source clinical and billing records refreshed.", "success")
+    } catch (err) {
+      if (!silent) notify(err instanceof Error ? err.message : "Failed to refresh source records", "error")
+    } finally {
+      setSyncingSources(false)
+    }
+  }
+
+  useEffect(() => {
+    void syncSourceDocuments(true)
+    const pk = c.patientId || c.mrn
+    if (pk && typeof fetch === "function") {
+      fetch(`${API_BASE}/api/patients/${encodeURIComponent(pk)}/journey`, {
+        credentials: "include",
+        headers: { "X-Hospital-Code": getHospitalCode() },
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data && (Array.isArray(data.admissions) || Array.isArray(data.bed_allocations))) {
+            setEmrJourney(data)
+          }
+        })
+        .catch(() => {})
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [c.id])
+
+  const onCompleteTreatment = () => {
+    setCompletingTreatment(true)
+    try {
+      E.completeTreatment(c.id, { notes: treatmentNotes.trim() || undefined })
+      notify("Treatment marked completed. Progressed to Discharge & Final Bill.", "success")
+      setTreatmentNotes("")
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Failed to complete treatment", "error")
+    } finally {
+      setCompletingTreatment(false)
+    }
+  }
+
+  const onSyncAttachDownloadSingleBill = async (kind: "Final Bill" | "Final Itemised Bill") => {
+    const setBusy = kind === "Final Bill" ? setGeneratingBill : setDownloadingItemised
+    setBusy(true)
+    try {
+      const snap = await fetchBillingSourceSnapshot(c)
+      const fileName =
+        kind === "Final Bill" ? `${snap.invoiceNo}-final-bill.pdf` : `${snap.invoiceNo}-itemised-bill.pdf`
+      const existingDoc = kind === "Final Bill" ? finalBillDoc : itemisedBillDoc
+      const contentHash = kind === "Final Bill" ? snap.finalBillHash : snap.itemisedBillHash
+
+      const blob = await buildSourceDocumentPdfBlob(c, {
+        id: existingDoc?.id || (kind === "Final Bill" ? "final-bill" : "final-itemised-bill"),
+        category: "Billing",
+        documentType: kind,
+        label: kind,
+        isMandatory: true,
+        isUploaded: true,
+        status: "Uploaded",
+        version: 0,
+        invoiceNo: snap.invoiceNo,
+        fileName,
+      })
+
+      const updated = E.syncSingleBillingDocument(c.id, {
+        kind,
+        invoiceNo: snap.invoiceNo,
+        contentHash,
+        sourceRecordId: snap.sourceRecordId,
+        fileName,
+      })
+
+      const targetDoc =
+        kind === "Final Bill"
+          ? updated.documents.find((d) => d.documentType === "Final Bill")
+          : updated.documents.find((d) => d.documentType === "Final Itemised Bill")
+      if (!targetDoc) {
+        throw new Error(`${kind} document slot could not be updated on this claim.`)
+      }
+
+      await uploadClaimDocumentFile(updated.id, targetDoc.id, blob, fileName)
+      triggerBlobDownload(blob, fileName)
+
+      notify(
+        `${kind} (${snap.invoiceNo}) attached and downloaded from Billing. Please preview and verify.`,
+        "success",
+      )
+    } catch (err) {
+      notify(
+        err instanceof Error
+          ? err.message
+          : `${kind} is unavailable in Billing for this patient and admission.`,
+        "error",
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const onCompileDischargeSummary = async () => {
+    setCompilingSummary(true)
+    try {
+      const hospSrc = await fetchHospAiDischargeSummarySource(c)
+      const fileName = `discharge-summary-${c.id}.pdf`
+      const blob = await buildSourceDocumentPdfBlob(c, {
+        id: dischargeDoc?.id || "discharge-summary",
+        category: "Discharge",
+        documentType: "Discharge Summary",
+        label: "Discharge Summary",
+        isMandatory: true,
+        isUploaded: true,
+        status: "Uploaded",
+        version: 0,
+        fileName,
+      })
+
+      const updated = E.compileAndAttachDischargeSummary(c.id, undefined, {
+        contentHash: hospSrc.contentHash,
+        sourceRecordId: hospSrc.sourceRecordId,
+      })
+      const ds = updated.documents.find((d) => classifyDocument(d.documentType).key === "discharge-summary")
+      if (!ds) {
+        throw new Error("Discharge Summary document slot not found on this claim.")
+      }
+
+      await uploadClaimDocumentFile(updated.id, ds.id, blob, ds.fileName || fileName)
+      triggerBlobDownload(blob, ds.fileName || fileName)
+      notify(
+        "Original Discharge Summary attached and downloaded from HospAI Clinical Summaries. Please preview and verify.",
+        "success",
+      )
+    } catch (err) {
+      notify(
+        err instanceof Error
+          ? err.message
+          : "Discharge Summary is unavailable in HospAI Clinical Summaries for this patient and encounter.",
+        "error",
+      )
+    } finally {
+      setCompilingSummary(false)
+    }
+  }
+
   const checklist = [
-    { label: "Pre-auth approved", done: preAuthDone, meta: c.preAuth?.approvalCode ? `Approval No: ${c.preAuth.approvalCode}` : "Pending" },
-    { label: "Final bill ready", done: finalBillDone, meta: c.invoiceNo ? `Invoice: ${c.invoiceNo}` : hospitalBill > 0 ? inr(hospitalBill) : "Pending" },
-    { label: "Documents uploaded & verified", done: docsDone, meta: `${verified} of ${mand.length} verified` },
-    { label: "Insurance clearance", done: clearanceDone, meta: clearanceDone ? "Clear" : "Pending" },
+    {
+      label: "Pre-auth approved",
+      done: preAuthDone,
+      meta: c.preAuth?.approvalCode ? `Auth Code: ${c.preAuth.approvalCode}` : approvedPreAuth > 0 ? inr(approvedPreAuth) : "Pending",
+    },
+    {
+      label: "Treatment completed",
+      done: treatmentDone,
+      meta: c.treatmentCompletedAt ? fmtDate(c.treatmentCompletedAt) : treatmentDone ? "Completed" : "In Progress",
+    },
+    {
+      label: "Final bill ready",
+      done: finalBillDone,
+      meta: c.invoiceNo ? `Invoice: ${c.invoiceNo}` : hospitalBill > 0 ? inr(hospitalBill) : "Pending",
+    },
+    {
+      label: "Discharge summary verified",
+      done: isDischargeDocVerified,
+      meta: isDischargeDocVerified ? "Verified" : "Pending",
+    },
+    {
+      label: "Mandatory documents verified",
+      done: docsDone,
+      meta: `${verified} of ${mand.length} verified`,
+    },
+    {
+      label: "Insurance clearance",
+      done: clearanceDone,
+      meta: clearanceDone ? "Clear" : "Pending",
+    },
   ]
   const checklistDone = checklist.filter((x) => x.done).length
 
@@ -104,13 +440,20 @@ export default function ClaimWorkspace({
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [uploadingDocId, setUploadingDocId] = useState<string | null>(null)
+  const [previewDoc, setPreviewDoc] = useState<typeof c.documents[number] | null>(null)
   const triggerUpload = (docId: string) => { setUploadingDocId(docId); fileInputRef.current?.click() }
   const onFileChosen = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0]
     const docId = uploadingDocId
     e.target.value = ""
     if (!f || !docId) return
-    try { E.uploadDocument(c.id, docId, f.name); notify(`Uploaded ${f.name}`, "success") }
+    try {
+      E.uploadDocument(c.id, docId, f.name)
+      notify(`Uploaded ${f.name}`, "success")
+      void uploadClaimDocumentFile(c.id, docId, f).catch((err) => {
+        notify(err instanceof Error ? err.message : "Failed to save file on server", "error")
+      })
+    }
     catch (err) { notify(err instanceof Error ? err.message : "Upload failed", "error") }
   }
   const verifyDoc = (docId: string) => {
@@ -121,17 +464,68 @@ export default function ClaimWorkspace({
     try { E.verifyAllUploaded(c.id); notify("All uploaded documents verified", "success") }
     catch (err) { notify(err instanceof Error ? err.message : "Could not verify", "error") }
   }
+  const downloadDoc = async (d: typeof c.documents[number]) => {
+    try {
+      const loaded = await fetchClaimDocumentPreview(c, d)
+      triggerBlobDownload(loaded.blob, loaded.fileName)
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Failed to download document", "error")
+    }
+  }
   const renderDocCard = (d: typeof c.documents[number]) => {
-    const dot = d.status === "Verified" ? "bg-emerald-500 border-emerald-500" : d.isUploaded ? "bg-amber-400 border-amber-400" : "border-slate-300"
-    const statusText = d.status === "Verified" ? `Verified${d.fileName ? ` · ${d.fileName}` : ""}` : d.status === "Rejected" ? "Rejected — re-upload" : d.isUploaded ? `Uploaded${d.fileName ? ` · ${d.fileName}` : ""} — verify it` : "Not uploaded"
-    const statusTone = d.status === "Verified" ? "text-emerald-600" : d.isUploaded ? "text-amber-600" : "text-slate-400"
+    const inferredSource =
+      d.sourceModule ||
+      (classifyDocument(d.documentType).key === "discharge-summary"
+        ? "HospAI Clinical Summaries"
+        : d.documentType === "Final Bill" || d.documentType === "Final bill" || d.documentType === "Final Itemised Bill"
+          ? "Billing"
+          : undefined)
+    const dot =
+      d.status === "Verified"
+        ? "bg-emerald-500 border-emerald-500"
+        : d.needsReverification
+          ? "bg-rose-500 border-rose-500"
+          : d.isUploaded
+            ? "bg-amber-400 border-amber-400"
+            : "border-slate-300"
+    const updatedTs = d.verifiedAt || d.generatedAt || d.uploadedAt
+    const statusText =
+      d.status === "Verified"
+        ? `Verified${d.verifiedBy ? ` by ${d.verifiedBy}` : ""}${d.fileName ? ` · ${d.fileName}` : ""}`
+        : d.needsReverification
+          ? `${d.reverificationReason || "Source changed — re-verification required"}${d.fileName ? ` · ${d.fileName}` : ""}`
+          : d.status === "Rejected"
+            ? "Rejected — re-upload"
+            : d.isUploaded
+              ? `Pending verification${d.fileName ? ` · ${d.fileName}` : ""}`
+              : "Not uploaded"
+    const statusTone =
+      d.status === "Verified"
+        ? "text-emerald-600"
+        : d.needsReverification
+          ? "text-rose-600"
+          : d.isUploaded
+            ? "text-amber-600"
+            : "text-slate-400"
     return (
       <div key={d.id} className="p-3.5 rounded-xl border border-slate-200/80 bg-slate-50/50 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className={`w-3.5 h-3.5 rounded-full border-2 shrink-0 ${dot}`} />
           <div className="min-w-0">
-            <div className="text-xs font-bold text-slate-800 truncate">{d.documentType}{d.isMandatory && <span className="text-rose-500"> *</span>}</div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-xs font-bold text-slate-800 truncate">{d.documentType}{d.isMandatory && <span className="text-rose-500"> *</span>}</span>
+              {inferredSource && (
+                <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-200/70 text-slate-600 shrink-0">
+                  {inferredSource}
+                </span>
+              )}
+            </div>
             <div className={`text-[11px] truncate ${statusTone}`}>{statusText}</div>
+            {updatedTs && (
+              <div className="text-[10px] text-slate-400 truncate">
+                Updated {fmtDateTime(updatedTs)}
+              </div>
+            )}
           </div>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
@@ -139,6 +533,16 @@ export default function ClaimWorkspace({
             <button type="button" onClick={() => verifyDoc(d.id)} className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer">
               <Check size={13} /> Verify
             </button>
+          )}
+          {d.isUploaded && (
+            <>
+              <button type="button" onClick={() => setPreviewDoc(d)} className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-blue-50 border border-blue-200 hover:bg-blue-100 text-blue-700 text-xs font-semibold rounded-lg shadow-2xs transition-colors cursor-pointer">
+                <Eye size={13} /> Preview
+              </button>
+              <button type="button" onClick={() => void downloadDoc(d)} title="Download document" className="inline-flex items-center gap-1 px-2 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-lg shadow-2xs transition-colors cursor-pointer">
+                <Download size={13} />
+              </button>
+            </>
           )}
           <button type="button" onClick={() => triggerUpload(d.id)} className="inline-flex items-center gap-1 px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-lg shadow-2xs transition-colors cursor-pointer">
             <Upload size={13} /> {d.isUploaded ? "Replace" : "Upload"}
@@ -395,20 +799,29 @@ export default function ClaimWorkspace({
             <ol className="relative pl-1 space-y-5">
               {DESK_STEPS.map((s, i) => {
                 const behind = i < stageIdx
-                const done = behind && stepEvidence(c, s.id)
-                const missed = behind && !done // later step reached without this one's work on record
-                const current = i === stageIdx
+                const done = (behind || (s.id === "settlement" && (closed || c.status === "RECONCILED"))) && stepEvidence(c, s.id)
+                const isRejectedStep =
+                  !done &&
+                  ((s.id === "eligibility" && (c.status === "NOT_ELIGIBLE" || c.status === "PREAUTH_REJECTED" || c.eligibility?.status === "Not Eligible")) ||
+                    (s.id === "preauth" && c.status === "PREAUTH_REJECTED"))
+                const inProcessEligibility =
+                  !done &&
+                  !isRejectedStep &&
+                  s.id === "eligibility" &&
+                  ["ELIGIBILITY_PENDING", "PREAUTH_DRAFT", "PREAUTH_SUBMITTED", "PREAUTH_UNDER_REVIEW", "PREAUTH_QUERY"].includes(c.status)
+                const missed = behind && !done && !isRejectedStep && !inProcessEligibility // later step reached without this one's work on record
+                const current = !done && (i === stageIdx || inProcessEligibility)
                 const last = i === DESK_STEPS.length - 1
                 return (
                   <li key={s.id} className="relative flex items-start gap-3">
-                    {!last && <span className={`absolute left-[11px] top-6 bottom-[-20px] w-0.5 ${done ? "bg-emerald-400" : missed ? "bg-amber-300" : "bg-slate-200"}`} />}
-                    <div className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0 z-10 ${done ? "bg-emerald-500 text-white" : missed ? "bg-amber-400 text-white" : current ? "bg-blue-600 text-white ring-4 ring-blue-100" : "border border-slate-300 text-slate-400 bg-white"}`}>
-                      {done ? <Check size={13} /> : missed ? "!" : i + 1}
+                    {!last && <span className={`absolute left-[11px] top-6 bottom-[-20px] w-0.5 ${done ? "bg-emerald-400" : isRejectedStep ? "bg-rose-300" : missed ? "bg-amber-300" : "bg-slate-200"}`} />}
+                    <div className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0 z-10 ${done ? "bg-emerald-500 text-white" : isRejectedStep ? "bg-rose-500 text-white" : missed ? "bg-amber-400 text-white" : current ? "bg-blue-600 text-white ring-4 ring-blue-100" : "border border-slate-300 text-slate-400 bg-white"}`}>
+                      {done ? <Check size={13} /> : isRejectedStep ? "✕" : missed ? "!" : i + 1}
                     </div>
                     <div>
-                      <div className={`text-xs ${current ? "font-bold text-blue-900" : done ? "font-bold text-slate-900" : missed ? "font-bold text-amber-800" : "font-medium text-slate-500"}`}>{s.title}</div>
-                      <div className={`text-[11px] ${current ? "text-blue-600 font-semibold" : missed ? "text-amber-700 font-semibold" : "text-slate-400"}`}>
-                        {done ? "Completed" : missed ? "Not completed" : current ? "In progress" : "Pending"}
+                      <div className={`text-xs ${isRejectedStep ? "font-bold text-rose-800" : current ? "font-bold text-blue-900" : done ? "font-bold text-slate-900" : missed ? "font-bold text-amber-800" : "font-medium text-slate-500"}`}>{s.title}</div>
+                      <div className={`text-[11px] ${isRejectedStep ? "text-rose-600 font-semibold" : current ? "text-blue-600 font-semibold" : missed ? "text-amber-700 font-semibold" : "text-slate-400"}`}>
+                        {done ? "Completed" : isRejectedStep ? "Rejected" : inProcessEligibility ? "In process" : missed ? "Not completed" : current ? "In progress" : "Pending"}
                       </div>
                     </div>
                   </li>
@@ -450,28 +863,367 @@ export default function ClaimWorkspace({
             {/* TAB CONTENT */}
             {tab === "Current Step" && (
               <div className="space-y-5">
-                {/* ── Active Step Banner (Discharge & Final Bill) ── */}
+                {/* ── Active Step Banner ── */}
                 <div className="bg-gradient-to-r from-blue-50/90 via-indigo-50/50 to-blue-50/30 border border-blue-100/90 rounded-2xl p-5 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4">
                   <div className="flex items-center gap-3.5">
-                    <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-sm">
-                      <Send size={18} className="-rotate-12" />
+                    <div className={`w-10 h-10 rounded-xl ${closed ? "bg-emerald-600" : "bg-blue-600"} text-white flex items-center justify-center shrink-0 shadow-sm`}>
+                      {closed ? <CheckCircle2 size={18} /> : <Send size={18} className="-rotate-12" />}
                     </div>
                     <div>
-                      <h3 className="text-base font-bold text-slate-900">{stage.title}</h3>
-                      <p className="text-xs text-slate-500 mt-0.5">{stage.meaning}</p>
+                      <h3 className="text-base font-bold text-slate-900">{closed ? "Settlement Completed" : stage.title}</h3>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        {closed
+                          ? "Payment has been received, reconciled, and this insurance claim is closed."
+                          : stage.meaning}
+                      </p>
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={onOpenEmailHub}
-                    className="inline-flex items-center gap-2 px-4 py-2 bg-white border border-blue-200/80 hover:bg-blue-50/80 text-blue-700 text-xs font-semibold rounded-xl shadow-2xs transition-colors cursor-pointer shrink-0"
-                  >
-                    <Mail size={14} className="text-blue-600" />
-                    <span>View Full Email Hub</span>
-                    <ArrowRight size={13} />
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setTab("Bills & Pharmacy")}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-xl shadow-2xs transition-colors cursor-pointer shrink-0"
+                    >
+                      <Receipt size={14} className="text-blue-600" />
+                      <span>Bills &amp; Pharmacy Ledger</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onOpenEmailHub}
+                      className="inline-flex items-center gap-2 px-3.5 py-2 bg-white border border-blue-200/80 hover:bg-blue-50/80 text-blue-700 text-xs font-semibold rounded-xl shadow-2xs transition-colors cursor-pointer shrink-0"
+                    >
+                      <Mail size={14} className="text-blue-600" />
+                      <span>Email Hub</span>
+                      <ArrowRight size={13} />
+                    </button>
+                  </div>
                 </div>
+
+                {/* ── STAGE SPECIFIC PANEL: TREATMENT / SURGERY ── */}
+                {stage.id === "treatment" && (
+                  <div className="bg-white border border-orange-200/90 rounded-2xl p-5 shadow-2xs space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-orange-100 pb-3">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-8 h-8 rounded-lg bg-orange-100 text-orange-700 flex items-center justify-center font-bold">
+                          <Activity size={18} />
+                        </div>
+                        <div>
+                          <h4 className="text-sm font-bold text-slate-900">
+                            Inpatient Treatment, Surgery &amp; Running Ledger
+                          </h4>
+                          <p className="text-xs text-slate-500">
+                            Dr. {c.attendingDoctor || "Treating Physician"} · {c.department || "Inpatient Ward"} · {c.carePathway || "Clinical Care"}
+                          </p>
+                        </div>
+                      </div>
+
+                      <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-orange-50 text-orange-700 border border-orange-200 w-fit">
+                        Status: {c.status === "TREATMENT_IN_PROGRESS" ? "In Treatment" : "Pre-Auth Approved"}
+                      </span>
+                    </div>
+
+                    {/* Running Expenses Strip */}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Hospital Charges</span>
+                        <div className="text-base font-bold text-slate-900 mt-0.5 tabular-nums">{inr(ledger.hospitalCharges)}</div>
+                        <span className="text-[11px] text-slate-500">{ledger.hospitalItems.length} billing items</span>
+                      </div>
+                      <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Pharmacy Dispensed</span>
+                        <div className="text-base font-bold text-slate-900 mt-0.5 tabular-nums">{inr(ledger.pharmacyCharges)}</div>
+                        <span className="text-[11px] text-slate-500">{ledger.pharmacyItems.length} dispensed items</span>
+                      </div>
+                      <div className="p-3 bg-blue-50/70 rounded-xl border border-blue-100">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-blue-700">Total Running Bill</span>
+                        <div className="text-base font-bold text-blue-950 mt-0.5 tabular-nums">{inr(ledger.totalBilledAmount)}</div>
+                        <span className="text-[11px] text-blue-600">Insurance + Patient</span>
+                      </div>
+                      <div className={`p-3 rounded-xl border ${ledger.isOverLimit ? "bg-rose-50/90 border-rose-200" : "bg-emerald-50/70 border-emerald-100"}`}>
+                        <span className={`text-[11px] font-bold uppercase tracking-wider ${ledger.isOverLimit ? "text-rose-700" : "text-emerald-700"}`}>
+                          {ledger.isOverLimit ? "Over Pre-Auth Limit" : "Remaining Limit"}
+                        </span>
+                        <div className={`text-base font-bold mt-0.5 tabular-nums ${ledger.isOverLimit ? "text-rose-700" : "text-emerald-900"}`}>
+                          {approvedPreAuth > 0 ? (ledger.isOverLimit ? `+${inr(ledger.totalBilledAmount - approvedPreAuth)}` : inr(ledger.remainingLimit)) : "—"}
+                        </div>
+                        <span className={`text-[11px] ${ledger.isOverLimit ? "text-rose-600 font-semibold" : "text-emerald-600"}`}>
+                          Limit: {inr(approvedPreAuth)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Alert if Over Limit */}
+                    {ledger.isOverLimit && (
+                      <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl flex items-center justify-between gap-3 text-xs">
+                        <div className="flex items-center gap-2 text-rose-800">
+                          <AlertCircle size={16} className="text-rose-600 shrink-0" />
+                          <span>Running expenses exceed the approved limit by <strong>{inr(ledger.totalBilledAmount - approvedPreAuth)}</strong>. Request an enhancement before discharge.</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setTab("Bills & Pharmacy")}
+                          className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-lg shrink-0 cursor-pointer transition-colors shadow-2xs"
+                        >
+                          Request Enhancement
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Treatment Completion Form */}
+                    <div className="p-4 bg-slate-50/80 rounded-xl border border-slate-200/80 space-y-3">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-800 mb-1">
+                          Clinical Progress &amp; Procedure Completion Notes
+                        </label>
+                        <input
+                          type="text"
+                          value={treatmentNotes}
+                          onChange={(e) => setTreatmentNotes(e.target.value)}
+                          placeholder="e.g. Surgical procedure completed without complications. Patient stabilized for discharge."
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-orange-500 bg-white text-slate-900"
+                        />
+                      </div>
+
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                        <div className="text-[11.5px] text-slate-500">
+                          {ledger.totalBilledAmount > 0
+                            ? `✓ ${inr(ledger.totalBilledAmount)} in actual charges recorded. Ready to advance.`
+                            : "⚠️ No treatment charges or dispensed medicines on file yet."}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={onCompleteTreatment}
+                          disabled={completingTreatment || ledger.totalBilledAmount <= 0}
+                          className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-orange-600 hover:bg-orange-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold rounded-xl transition-all shadow-sm cursor-pointer shrink-0"
+                        >
+                          <CheckCircle2 size={15} />
+                          <span>{completingTreatment ? "Completing..." : "Mark Treatment Completed & Proceed to Discharge"}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* ── STAGE SPECIFIC PANEL: DISCHARGE & FINAL BILL ── */}
+                {stage.id === "discharge" && (
+                  <div className="bg-white border border-teal-200/90 rounded-2xl p-5 shadow-2xs space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-teal-100 pb-3">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-8 h-8 rounded-lg bg-teal-100 text-teal-700 flex items-center justify-center font-bold">
+                          <CheckCircle2 size={18} />
+                        </div>
+                        <div>
+                          <h4 className="text-sm font-bold text-slate-900">
+                            Discharge &amp; Final Bill Clearance
+                          </h4>
+                          <p className="text-xs text-slate-500">
+                            Consolidate actual hospital and pharmacy expenses, verify discharge summary, and satisfy gates before claim submission.
+                          </p>
+                        </div>
+                      </div>
+
+                      <span className={`text-xs font-semibold px-2.5 py-1 rounded-full border w-fit ${c.status === "FINAL_BILL_READY" ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-teal-50 text-teal-700 border-teal-200"}`}>
+                        {c.status === "FINAL_BILL_READY" ? "Final Bill Ready" : "Discharge Initiated"}
+                      </span>
+                    </div>
+
+                    {/* Consolidated Financials Strip */}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Total Billed</span>
+                        <div className="text-base font-bold text-slate-900 mt-0.5 tabular-nums">{inr(ledger.totalBilledAmount)}</div>
+                        <span className="text-[11px] text-slate-500">Hospital + Pharmacy</span>
+                      </div>
+                      <div className="p-3 bg-emerald-50/70 rounded-xl border border-emerald-100">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">Insurance Share</span>
+                        <div className="text-base font-bold text-emerald-900 mt-0.5 tabular-nums">{inr(ledger.insuranceShare)}</div>
+                        <span className="text-[11px] text-emerald-600">Claim Amount</span>
+                      </div>
+                      <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Patient Share</span>
+                        <div className="text-base font-bold text-slate-900 mt-0.5 tabular-nums">{inr(ledger.patientShare)}</div>
+                        <span className="text-[11px] text-slate-500">Co-Pay / Non-Payable</span>
+                      </div>
+                      <div className="p-3 bg-teal-50/70 rounded-xl border border-teal-100">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-teal-700">Invoice Number</span>
+                        <div className="text-base font-bold text-teal-950 mt-0.5 font-mono truncate">{c.invoiceNo || "Not generated"}</div>
+                        <span className="text-[11px] text-teal-600">
+                          {isFinalBillDocVerified
+                            ? "✓ Verified"
+                            : isFinalBillReverify
+                              ? "Re-verification required"
+                              : isFinalBillGenerated
+                                ? "Generated — awaiting verification"
+                                : "Pending generation"}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Admission & Clinical Source Details (from HospAI / Bed / Billing — never inferred) */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 rounded-xl bg-slate-50/90 border border-slate-200/80">
+                      <div>
+                        <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">Consultant</div>
+                        {clinicalCtx.consultant ? (
+                          <div className="text-xs font-bold text-slate-900 mt-0.5">{clinicalCtx.consultant}</div>
+                        ) : (
+                          <div className="text-xs font-semibold text-amber-700 mt-0.5">Unavailable (missing in source)</div>
+                        )}
+                      </div>
+                      <div>
+                        <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">Admission Date</div>
+                        {clinicalCtx.admissionDate ? (
+                          <div className="text-xs font-bold text-slate-900 mt-0.5">{fmtDate(clinicalCtx.admissionDate)}</div>
+                        ) : (
+                          <div className="text-xs font-semibold text-amber-700 mt-0.5">Unavailable (missing in source)</div>
+                        )}
+                      </div>
+                      <div>
+                        <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">Room Category</div>
+                        {clinicalCtx.roomCategory ? (
+                          <div className="text-xs font-bold text-slate-900 mt-0.5">{clinicalCtx.roomCategory}</div>
+                        ) : (
+                          <div className="text-xs font-semibold text-amber-700 mt-0.5">Unavailable (missing in source)</div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Required Discharge Documents Readiness (Manual Verification Preserved) */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                      {dischargeRequiredDocs.map((rd) => (
+                        <div key={rd.label} className="p-2.5 rounded-xl border border-slate-200/80 bg-white flex flex-col justify-between gap-1">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="text-[11px] font-bold text-slate-800 truncate">{rd.label}</span>
+                            <span
+                              className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full shrink-0 ${
+                                rd.state === "Verified"
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : rd.state === "Attached"
+                                    ? "bg-amber-100 text-amber-800"
+                                    : "bg-rose-100 text-rose-800"
+                              }`}
+                            >
+                              {rd.state}
+                            </span>
+                          </div>
+                          <span className="text-[10.5px] text-slate-500">{rd.detail}</span>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Discharge Actions Grid */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-1">
+                      {/* Action 1: Consolidated Final Bill */}
+                      <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-slate-800">1. Consolidated Final Bill</span>
+                          <span
+                            className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                              isFinalBillDocVerified
+                                ? "bg-emerald-100 text-emerald-800"
+                                : isFinalBillReverify
+                                  ? "bg-rose-100 text-rose-800"
+                                  : "bg-amber-100 text-amber-800"
+                            }`}
+                          >
+                            {isFinalBillDocVerified
+                              ? "Verified"
+                              : isFinalBillReverify
+                                ? "Re-Verify"
+                                : isFinalBillGenerated
+                                  ? "Generated · Unverified"
+                                  : "Pending"}
+                          </span>
+                        </div>
+                        <p className="text-[11.5px] text-slate-500">
+                          Fetch, attach, and download the Final Bill or Final Itemised Bill independently from Billing for this patient and admission.
+                        </p>
+                        <div className="space-y-2">
+                          <button
+                            type="button"
+                            onClick={() => void onSyncAttachDownloadSingleBill("Final Bill")}
+                            disabled={generatingBill}
+                            className="w-full py-2 px-3 bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer flex items-center justify-center gap-1.5 shadow-2xs"
+                          >
+                            <Download size={14} />
+                            <span>{generatingBill ? "Syncing Final Bill..." : "Sync, Attach & Download Final Bill"}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void onSyncAttachDownloadSingleBill("Final Itemised Bill")}
+                            disabled={downloadingItemised}
+                            className="w-full py-2 px-3 bg-slate-800 hover:bg-slate-900 disabled:opacity-50 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer flex items-center justify-center gap-1.5 shadow-2xs"
+                          >
+                            <Download size={14} />
+                            <span>{downloadingItemised ? "Syncing Final Itemised Bill..." : "Sync, Attach & Download Final Itemised Bill"}</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Action 2: Discharge Summary */}
+                      <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-slate-800">2. Discharge Summary</span>
+                          <span
+                            className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                              isDischargeDocVerified
+                                ? "bg-emerald-100 text-emerald-800"
+                                : dischargeDoc?.needsReverification
+                                  ? "bg-rose-100 text-rose-800"
+                                  : "bg-amber-100 text-amber-800"
+                            }`}
+                          >
+                            {isDischargeDocVerified
+                              ? "Verified"
+                              : dischargeDoc?.needsReverification
+                                ? "Re-Verify"
+                                : dischargeDoc?.isUploaded
+                                  ? "Generated · Unverified"
+                                  : "Pending"}
+                          </span>
+                        </div>
+                        <p className="text-[11.5px] text-slate-500">
+                          Retrieves and downloads the complete original clinical summary from HospAI Clinical Summaries for preview and manual verification.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => void onCompileDischargeSummary()}
+                          disabled={compilingSummary}
+                          className="w-full py-2 px-3 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer flex items-center justify-center gap-1.5 shadow-2xs"
+                        >
+                          <Download size={14} />
+                          <span>{compilingSummary ? "Syncing & Downloading..." : "Sync & Download Discharge Summary"}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Progression Gate to Claim Submission */}
+                    <div className="p-4 bg-teal-50/50 rounded-xl border border-teal-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <div className="text-xs font-bold text-slate-800 flex items-center gap-2">
+                          <span>Claim Submission Readiness:</span>
+                          <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${allDischargeGatesPassed ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>
+                            {allDischargeGatesPassed ? "Ready for Submission" : "Gates Incomplete"}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          Requires approved pre-auth, completed treatment, final bill with invoice, verified summary, and all {mand.length} mandatory documents.
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setSendOpen(true)}
+                        disabled={!allDischargeGatesPassed}
+                        className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold rounded-xl transition-all shadow-sm cursor-pointer shrink-0"
+                      >
+                        <Send size={14} />
+                        <span>Proceed to Claim Submission</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* ── 2 Summary Boxes (Grid 2 cols) ── */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -543,8 +1295,17 @@ export default function ClaimWorkspace({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-xs text-slate-400 font-medium">{uploadedCount}/{docsTotal} uploaded • {verifiedCount}/{docsTotal} verified • {toUploadCount} to upload</span>
+                      <button
+                        type="button"
+                        onClick={() => void syncSourceDocuments(false)}
+                        disabled={syncingSources}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-semibold rounded-lg border border-slate-200 transition-colors cursor-pointer"
+                      >
+                        <RefreshCw size={13} className={syncingSources ? "animate-spin" : ""} />
+                        <span>{syncingSources ? "Syncing..." : "Refresh Sources"}</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => verifyAllUploaded()}
@@ -836,6 +1597,13 @@ export default function ClaimWorkspace({
           preAuthApproved: c.approvedPreAuthAmount ? String(c.approvedPreAuthAmount) : "",
           corporateName: (c.policy as any).corporateName || "TECHCORP SOLUTIONS PVT LTD",
         }}
+      />
+
+      <ClaimDocumentPreviewModal
+        isOpen={!!previewDoc}
+        claim={c}
+        document={previewDoc}
+        onClose={() => setPreviewDoc(null)}
       />
 
       {sendOpen && (

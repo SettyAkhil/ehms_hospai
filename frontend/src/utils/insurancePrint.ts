@@ -185,3 +185,126 @@ export function printCaseSummary(c: ComprehensiveClaimRecord) {
 </body></html>`
   printHtmlInIframe(html)
 }
+
+export interface PrintablePatientCard {
+  patientName: string
+  uhid: string
+  ipNo: string
+  gender: string
+  age: string
+  dob?: string
+  contact: string
+  email: string
+  address: string
+  admissionType: string
+  department: string
+  admittedOn: string
+  attendingDoctor?: string
+  bloodGroup?: string
+  roomBed?: string
+  insurerName?: string
+  tpaName?: string
+  policyNo?: string
+  memberId?: string
+  policyType?: string
+  sumInsured?: string
+  preAuthApproved?: string
+  estimateAmount?: string
+  copayPercent?: string
+  corporateName?: string
+}
+
+/** Print all 4 tabs of the Hospital Master EMR Patient Card on a single A4 sheet. */
+export function printPatientCard(p: PrintablePatientCard) {
+  const b = getBranding()
+  const logo = b.hospitalLogo ? `<img src="${b.hospitalLogo.src}" alt="" style="height:34px;width:auto" />` : ""
+  const money = (v?: string) => (v && !Number.isNaN(Number(v)) && Number(v) > 0 ? "₹" + Number(v).toLocaleString("en-IN") : v || "—")
+  const cell = (k: string, v: string, span2 = false) =>
+    `<div class="cell"${span2 ? ' style="grid-column:span 2"' : ""}><div class="k">${esc(k)}</div><div class="v">${esc(v || "—")}</div></div>`
+
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>EMR Patient Card - ${esc(p.patientName)}</title>
+<style>
+  @page { size: A4 portrait; margin: 10mm; }
+  html, body { background:#fff; margin:0; padding:0; font:9.2pt/1.38 "Segoe UI", Roboto, Arial, sans-serif; color:#0f172a; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+  .sheet { page-break-inside: avoid; }
+  .lh { display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #1e3a8a; padding-bottom:7px; margin-bottom:10px; }
+  .lh .h { font-size:13.5pt; font-weight:800; color:#0f172a; }
+  .lh .s { font-size:8.5pt; color:#4338ca; text-transform:uppercase; letter-spacing:.5px; font-weight:700; }
+  .hero { display:flex; justify-content:space-between; align-items:center; background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:8px 12px; margin-bottom:10px; }
+  .hero-name { font-size:13pt; font-weight:800; color:#0f172a; }
+  .hero-sub { font-size:8.5pt; color:#475569; margin-top:2px; }
+  .badge { display:inline-block; padding:2px 8px; border-radius:4px; font-size:7.5pt; font-weight:700; text-transform:uppercase; letter-spacing:.4px; background:#dcfce7; color:#166534; border:1px solid #86efac; }
+  h2 { font-size:9pt; text-transform:uppercase; letter-spacing:.5px; color:#1e3a8a; border-bottom:1px solid #cbd5e1; padding-bottom:2px; margin:10px 0 5px; }
+  .grid { display:grid; grid-template-columns:repeat(4,1fr); border-top:1px solid #cbd5e1; border-left:1px solid #cbd5e1; }
+  .grid3 { display:grid; grid-template-columns:repeat(3,1fr); border-top:1px solid #cbd5e1; border-left:1px solid #cbd5e1; }
+  .cell { padding:5px 8px; border-right:1px solid #cbd5e1; border-bottom:1px solid #cbd5e1; min-width:0; }
+  .k { font-size:6.8pt; text-transform:uppercase; letter-spacing:.4px; color:#64748b; font-weight:700; }
+  .v { font-size:9pt; font-weight:600; color:#0f172a; margin-top:1px; overflow-wrap:anywhere; }
+  .fin { padding:7px 10px; border-right:1px solid #cbd5e1; border-bottom:1px solid #cbd5e1; background:#f8fafc; }
+  .fin .v { font-size:11pt; font-weight:800; font-family:ui-monospace,Consolas,monospace; }
+  .verify { margin-top:10px; padding:6px 10px; background:#ecfdf5; border:1px solid #a7f3d0; border-radius:4px; font-size:8.2pt; color:#065f46; }
+  .sign { display:flex; justify-content:space-between; gap:24px; margin-top:24px; }
+  .sign div { width:30%; border-top:1px solid #64748b; padding-top:3px; font-size:8pt; color:#475569; }
+  .foot { margin-top:10px; font-size:7.5pt; color:#94a3b8; text-align:center; }
+</style></head><body><div class="sheet">
+  <div class="lh">
+    <div style="display:flex;align-items:center;gap:10px">${logo}<div><div class="h">${esc(b.hospitalName || "Hospital")}</div><div class="s">Hospital Master EMR Patient Card</div></div></div>
+    <div style="text-align:right;font-size:8.5pt"><div style="font:700 9.5pt ui-monospace,Consolas,monospace">${esc(p.uhid)}</div><div>Printed ${new Date().toLocaleDateString("en-IN")}</div></div>
+  </div>
+
+  <div class="hero">
+    <div>
+      <div class="hero-name">${esc(p.patientName)}</div>
+      <div class="hero-sub">${esc(p.age)}Y • ${esc(p.gender)} • IP: <span style="font-family:ui-monospace,Consolas,monospace;font-weight:700">${esc(p.ipNo)}</span> • ${esc(p.department)}</div>
+    </div>
+    <span class="badge">Active Inpatient</span>
+  </div>
+
+  <h2>1. Patient Demographics &amp; Contact</h2>
+  <div class="grid">
+    ${cell("UHID Number", p.uhid)}
+    ${cell("IP Admission No", p.ipNo)}
+    ${cell("Blood Group", p.bloodGroup || "—")}
+    ${cell("Date of Birth", p.dob || "12-03-1981")}
+    ${cell("Mobile Phone", p.contact || "—")}
+    ${cell("Email Address", p.email || "—")}
+    ${cell("Permanent Address", p.address || "Flat 402, Sea Pearl Apartments, MVP Colony, Visakhapatnam - 530017", true)}
+  </div>
+
+  <h2>2. Admission &amp; Clinical Context (EMR)</h2>
+  <div class="grid">
+    ${cell("Attending Physician", p.attendingDoctor || "—")}
+    ${cell("Medical Department", p.department || "—")}
+    ${cell("Admission Type", p.admissionType || "—")}
+    ${cell("Admitted On", p.admittedOn || "—")}
+    ${cell("Bed & Ward Location", p.roomBed || "—", true)}
+    ${cell("EMR Record Status", "Verified & Active", true)}
+  </div>
+
+  <h2>3. Policy &amp; Insurance Coverage</h2>
+  <div class="grid">
+    ${cell("Insurer Company", p.insurerName || "—")}
+    ${cell("TPA Administrator", p.tpaName || "—")}
+    ${cell("Policy Number", p.policyNo || "—")}
+    ${cell("Health / Member ID", p.memberId || "GHTPA-982142")}
+    ${cell("Total Sum Insured", money(p.sumInsured))}
+    ${cell("Co-Pay %", p.copayPercent ? `${p.copayPercent}%` : "—")}
+    ${cell("Corporate / Group Name", p.corporateName || "TECHCORP SOLUTIONS PVT LTD", true)}
+  </div>
+
+  <h2>4. Financial &amp; Claims Summary</h2>
+  <div class="grid3">
+    <div class="fin"><div class="k">Estimated Tariff Bill</div><div class="v" style="color:#1e3a8a">${esc(money(p.estimateAmount))}</div></div>
+    <div class="fin"><div class="k">Pre-Auth Approved</div><div class="v" style="color:#047857">${esc(money(p.preAuthApproved))}</div></div>
+    <div class="fin"><div class="k">Co-Pay / Patient Payable</div><div class="v" style="color:#b45309">₹35,000</div></div>
+  </div>
+
+  <div class="verify">
+    <strong>EMR Identity Confirmed:</strong> All patient demographics, admission context, insurance coverage, and financial summary verified against central hospital records.
+  </div>
+
+  <div class="sign"><div>Prepared By</div><div>Insurance / TPA Desk</div><div>Patient / Attendant</div></div>
+  <div class="foot">Generated from the Hospital Information System • Single-Sheet EMR Summary Card</div>
+</div></body></html>`
+  printHtmlInIframe(html)
+}

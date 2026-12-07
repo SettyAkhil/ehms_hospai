@@ -90,7 +90,7 @@ export function renderReconstructedDocToHtml(
   <style>
     @page {
       size: A4 portrait;
-      margin: 12mm 14mm 16mm 14mm;
+      margin: 0;
     }
     *, *::before, *::after {
       box-sizing: border-box;
@@ -103,6 +103,9 @@ export function renderReconstructedDocToHtml(
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
       -webkit-print-color-adjust: exact;
       print-color-adjust: exact;
+    }
+    @media print {
+      body { padding: 12mm 14mm 16mm 14mm; }
     }
     .page { width: 100%; }
     .page + .page { page-break-before: always; }
@@ -294,141 +297,140 @@ export function printRadiologyDocument(
         ? `<ol>${lines.map((l) => `<li>${escapeHtml(l.replace(/^\d+[.)]\s*/, ""))}</li>`).join("")}</ol>`
         : lines.map((l) => `<p>${escapeHtml(l)}</p>`).join("")
 
+  const billDateStr = v((study as any).orderDate || study.ordered || new Date().toLocaleDateString("en-IN"))
+  const collectedDtStr = v((study as any).scannedAt || (study as any).completedAt || study.ordered)
+  const studyIdStr = v(study.accessionNo || study.id)
+  const ageGenderStr = escapeHtml(contextOverride?.ageGender || ageSex || "—")
+
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>Radiology Report - ${accessionNo} - ${patientName}</title>
+  <title>Radiology Report - ${studyIdStr} - ${patientName}</title>
   <style>
-    @page { size: A4 portrait; margin: 12mm 14mm 16mm 14mm; }
+    @page { size: A4 portrait; margin: 0; }
     *, *::before, *::after { box-sizing: border-box; }
     html, body {
-      margin: 0; padding: 0; background: #fff; color: #0f172a;
-      font-family: "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      font-size: 10pt; line-height: 1.5;
+      margin: 0; padding: 0; background: #fff; color: #000;
+      font-family: "Times New Roman", Times, Georgia, serif;
+      font-size: 11pt; line-height: 1.45;
       -webkit-print-color-adjust: exact; print-color-adjust: exact;
     }
-    table.sheet { width: 100%; border-collapse: collapse; }
-    table.sheet > thead { display: table-header-group; }
-    table.sheet > tfoot { display: table-footer-group; }
-    table.sheet td { padding: 0; vertical-align: top; }
-
-    .letterhead { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 8px; border-bottom: 2px solid #1e3a8a; }
-    .lh-left { display: flex; align-items: center; gap: 10px; }
-    .hosp { font-size: 14pt; font-weight: 800; color: #0f172a; line-height: 1.2; }
-    .dept { font-size: 9pt; font-weight: 600; color: #1e3a8a; letter-spacing: .4px; text-transform: uppercase; }
-    .lh-right { text-align: right; font-size: 8.5pt; color: #475569; }
-    .lh-right .acc { font: 700 9.5pt ui-monospace, Consolas, monospace; color: #0f172a; }
-    .badge { display: inline-block; margin-top: 3px; padding: 1px 8px; border: 1px solid #94a3b8; border-radius: 3px; font-size: 7.5pt; font-weight: 700; letter-spacing: .5px; color: ${isFinal ? "#166534" : "#92400e"}; background: ${isFinal ? "#dcfce7" : "#fef3c7"}; }
-
-    .patient { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid #cbd5e1; margin: 8px 0 0; }
-    .cell { padding: 4px 8px; border-right: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0; min-width: 0; }
-    .cell:nth-child(4n) { border-right: 0; }
-    .patient .cell:nth-last-child(-n+4) { border-bottom: 0; }
-    .lbl { font-size: 7pt; text-transform: uppercase; letter-spacing: .4px; color: #64748b; font-weight: 600; }
-    .val { font-size: 9.5pt; font-weight: 600; color: #0f172a; overflow-wrap: anywhere; }
-    .mono { font-family: ui-monospace, Consolas, monospace; font-size: 9pt; }
-
-    .exam { margin-top: 12px; padding: 8px 10px; border-left: 4px solid #1e3a8a; background: #f1f5f9; page-break-inside: avoid; }
-    .exam h2 { margin: 0 0 4px; font-size: 12pt; text-transform: uppercase; color: #0f172a; }
-    .exam dl { margin: 0; display: grid; grid-template-columns: 110px 1fr; gap: 2px 10px; font-size: 9pt; }
-    .exam dt { color: #64748b; font-weight: 600; }
-    .exam dd { margin: 0; }
-
-    h3 { margin: 14px 0 5px; font-size: 10.5pt; text-transform: uppercase; letter-spacing: .6px; color: #1e3a8a; border-bottom: 1px solid #cbd5e1; padding-bottom: 2px; page-break-after: avoid; }
-    .body p { margin: 0 0 5px; text-align: justify; }
-    .body ol { margin: 0; padding-left: 20px; }
-    .body li { margin-bottom: 4px; }
-    .muted { color: #94a3b8; font-style: italic; }
-    .impression { margin-top: 14px; border: 1px solid #1e3a8a; page-break-inside: avoid; }
-    .impression .hd { background: #1e3a8a; color: #fff; padding: 3px 10px; font-size: 9.5pt; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; }
-    .impression .bd { padding: 8px 12px; font-weight: 600; }
-    .impression ol { margin: 0; padding-left: 20px; }
-    .impression li { margin-bottom: 3px; }
-    .tech { margin-top: 10px; font-size: 8.5pt; color: #475569; page-break-inside: avoid; }
-
-    .signs { display: flex; justify-content: space-between; gap: 24px; margin-top: 28px; page-break-inside: avoid; }
-    .sign { width: 46%; }
-    .sign .line { border-top: 1px solid #64748b; margin-bottom: 4px; height: 26px; }
-    .sign .nm { font-weight: 700; font-size: 10pt; }
-    .sign .rl { font-size: 8.5pt; color: #475569; }
-    .sign.r { text-align: right; }
-    .note { margin-top: 14px; font-size: 7.5pt; color: #94a3b8; text-align: center; page-break-inside: avoid; }
-    .foot { font-size: 7.5pt; color: #94a3b8; display: flex; justify-content: space-between; border-top: 1px solid #e2e8f0; padding-top: 3px; }
+    body { padding: 14mm 16mm 16mm 16mm; }
+    .letterhead {
+      text-align: center;
+      padding-bottom: 6px;
+      border-bottom: 1.5px solid #000;
+    }
+    .hosp {
+      font-size: 19pt; font-weight: 700; letter-spacing: 0.4px;
+      text-transform: uppercase; color: #000; line-height: 1.15;
+    }
+    .addr {
+      font-size: 9pt; font-weight: 700; text-transform: uppercase;
+      color: #000; line-height: 1.3; margin-top: 2px;
+    }
+    .dept-title {
+      text-align: center; font-size: 13pt; font-weight: 700;
+      text-transform: uppercase; letter-spacing: 0.3px;
+      padding: 7px 0; color: #000;
+    }
+    .info-box {
+      border: 1px solid #000; padding: 7px 10px; font-size: 10pt;
+    }
+    .info-table { width: 100%; border-collapse: collapse; }
+    .info-table td { padding: 1.5px 4px; vertical-align: top; }
+    .info-lbl { width: 112px; white-space: nowrap; }
+    .info-lbl-r { width: 128px; white-space: nowrap; padding-left: 14px !important; }
+    .info-colon { width: 10px; text-align: center; }
+    .study-banner {
+      margin: 11px 0 14px; border: 1px solid #000;
+      background: #f1f5f9; padding: 5px 10px;
+      text-align: center; font-size: 12pt; font-weight: 700;
+      text-transform: uppercase; color: #000;
+    }
+    .sec-underlined {
+      font-size: 11.5pt; font-weight: 700; text-decoration: underline;
+      margin: 10px 0 3px; color: #000;
+    }
+    .sec-ruled {
+      font-size: 11.5pt; font-weight: 700; text-transform: uppercase;
+      border-bottom: 1.5px solid #000; padding-bottom: 2px;
+      margin: 14px 0 7px; color: #000; page-break-after: avoid;
+    }
+    .sec-body { margin: 0 0 8px; white-space: pre-wrap; color: #000; }
+    .sec-body p { margin: 0 0 4px; }
+    .findings-area { min-height: 90px; }
+    .impression-area { min-height: 55px; font-weight: 600; }
+    .muted { color: #555; font-style: italic; }
+    .end-report {
+      text-align: center; font-weight: 700; font-style: italic;
+      font-size: 11pt; margin: 22px 0 18px; page-break-inside: avoid;
+    }
+    .sig-row {
+      margin: 10px 0; font-size: 11pt; page-break-inside: avoid;
+    }
+    .sig-lbl {
+      display: inline-block; width: 92px; font-weight: 700; font-style: italic;
+    }
+    .sig-line {
+      display: inline-block; min-width: 210px; border-bottom: 1px solid #000;
+      padding-bottom: 1px; font-weight: 600;
+    }
+    .footer-note {
+      margin-top: 26px; text-align: center; font-style: italic;
+      font-size: 9.5pt; color: #000; page-break-inside: avoid;
+    }
   </style>
 </head>
 <body>
-  <table class="sheet">
-    <thead><tr><td>
-      <div class="letterhead">
-        <div class="lh-left">
-          ${logoHtml}
-          <div>
-            <div class="hosp">${hospitalName}</div>
-            <div class="dept">Department of Radiology &amp; Imaging</div>
-          </div>
-        </div>
-        <div class="lh-right">
-          <div class="acc">ACC ${accessionNo}</div>
-          <div>Exam date: ${dateStr}</div>
-          <span class="badge">${statusStr}</span>
-        </div>
-      </div>
-    </td></tr></thead>
+  <div class="letterhead">
+    <div class="hosp">IMPERIAL HOSPITALS</div>
+    <div class="addr"># 27-14-13/A, OPP. GANESH CANTEEN STREET,<br />BESIDE BHASYAM SCHOOL, BHIMAVARAM-534202</div>
+  </div>
+  <div class="dept-title">DEPARTMENT OF RADIOLOGY</div>
 
-    <tfoot><tr><td>
-      <div class="foot"><span>${patientName} &bull; ${umr}</span><span>${studyTitle} &bull; ${accessionNo}</span></div>
-    </td></tr></tfoot>
+  <div class="info-box">
+    <table class="info-table">
+      <tr>
+        <td class="info-lbl">Name</td><td class="info-colon">:</td><td><strong>${patientName}</strong></td>
+        <td class="info-lbl-r">Age / Sex</td><td class="info-colon">:</td><td>${ageGenderStr}</td>
+      </tr>
+      <tr>
+        <td class="info-lbl">Bill Date</td><td class="info-colon">:</td><td>${billDateStr}</td>
+        <td class="info-lbl-r">UMR No.</td><td class="info-colon">:</td><td>${umr}</td>
+      </tr>
+      <tr>
+        <td class="info-lbl">Ref. By</td><td class="info-colon">:</td><td>${referringDoc}</td>
+        <td class="info-lbl-r">Report Date</td><td class="info-colon">:</td><td>${dateStr}</td>
+      </tr>
+      <tr>
+        <td class="info-lbl">Study ID</td><td class="info-colon">:</td><td>${studyIdStr}</td>
+        <td class="info-lbl-r">Sample collected Dt</td><td class="info-colon">:</td><td>${collectedDtStr}</td>
+      </tr>
+    </table>
+  </div>
 
-    <tbody><tr><td>
-      <div class="patient">
-        ${cell("Patient", patientName)}
-        ${cell("Age / Sex", escapeHtml(ageSex || "—"))}
-        ${cell("UMR / MRN", umr, true)}
-        ${cell("Visit No", encounterId, true)}
-        ${cell("Referred by", referringDoc)}
-        ${cell("Department", department)}
-        ${cell("Modality", modality)}
-        ${cell("Suite", suite)}
-      </div>
+  <div class="study-banner">${studyTitle}</div>
 
-      <div class="exam">
-        <h2>${studyTitle}</h2>
-        <dl>
-          <dt>Indication</dt><dd>${indication}</dd>
-          <dt>Technique</dt><dd>${technique}</dd>
-          ${comparison ? `<dt>Comparison</dt><dd>${comparison}</dd>` : ""}
-        </dl>
-      </div>
+  <div class="sec-underlined">Clinical Indication:</div>
+  <div class="sec-body">${indication}</div>
 
-      <h3>Findings</h3>
-      <div class="body">${listHtml(findingLines, false)}</div>
+  <div class="sec-underlined">Technique:</div>
+  <div class="sec-body">${technique}</div>
 
-      <div class="impression">
-        <div class="hd">Impression</div>
-        <div class="bd">${listHtml(impressionLines, impressionLines.length > 1)}</div>
-      </div>
+  <div class="sec-ruled">FINDINGS</div>
+  <div class="sec-body findings-area">${listHtml(findingLines, false)}</div>
 
-      ${techNotes ? `<div class="tech"><strong>Technologist notes:</strong> ${escapeHtml(techNotes)}</div>` : ""}
+  <div class="sec-ruled">IMPRESSION</div>
+  <div class="sec-body impression-area">${listHtml(impressionLines, false)}</div>
 
-      <div class="signs">
-        <div class="sign">
-          <div class="line"></div>
-          <div class="nm">${techName}</div>
-          <div class="rl">Technologist</div>
-        </div>
-        <div class="sign r">
-          <div class="line"></div>
-          <div class="nm">${radName}</div>
-          <div class="rl">Consultant Radiologist${radReg ? ` &bull; Reg. No ${radReg}` : ""}</div>
-        </div>
-      </div>
+  <div class="end-report">*** End of Report ***</div>
 
-      <div class="note">
-        Electronically generated report. Please correlate clinically. Report ID ${escapeHtml(String(study.id ?? ""))}.
-      </div>
-    </td></tr></tbody>
-  </table>
+  <div class="sig-row"><span class="sig-lbl">Radiologist:</span><span class="sig-line">${radName}</span></div>
+  <div class="sig-row"><span class="sig-lbl">Signature:</span><span class="sig-line">&nbsp;</span></div>
+
+  <div class="footer-note">Verify all findings with clinical correlation.</div>
 </body>
 </html>`
 

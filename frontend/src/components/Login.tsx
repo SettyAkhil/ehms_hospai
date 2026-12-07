@@ -202,7 +202,9 @@ export function loginUserFromAuthenticated(
     staffName: isSystemAdmin ? (authenticated.full_name || "System Administrator") : (authenticated.full_name || authenticated.username),
     staffTitle: isSystemAdmin
       ? "System Administrator"
-      : (authenticated.job_role || (isDoctorRole ? "Consultant Physician" : (accessRole || "Hospital Staff"))),
+      : (RoleDatabase.getRoles().find((r) => r.id === role)?.name ||
+          (authenticated.job_role ? authenticated.job_role.replace(/_/g, " ") : "") ||
+          (isDoctorRole ? "Consultant Physician" : (accessRole ? accessRole.replace(/_/g, " ") : "Hospital Staff"))),
     staffDepartment: isSystemAdmin
       ? "Administration"
       : (authenticated.department || (isDoctorRole ? "General Medicine" : "Hospital Operations")),

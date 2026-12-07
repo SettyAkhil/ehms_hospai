@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react"
+import React, { useState, useMemo, useEffect, useRef } from "react"
 import {
   RefreshCw,
   Inbox,
@@ -33,7 +33,7 @@ import {
   CornerUpRight,
 } from "lucide-react"
 import type { MailRecord } from "../../types/insurance"
-import { InsuranceEngineService as E, STATUS_META } from "../../services/insuranceDb"
+import { InsuranceEngineService as E, STATUS_META, normalizeMessageId, areEmailsDuplicate, mergeDuplicateMails } from "../../services/insuranceDb"
 
 // Which insurer decision, if any, is actually pending for a case at this status.
 const PREAUTH_PENDING = ["PREAUTH_SUBMITTED", "PREAUTH_UNDER_REVIEW", "PREAUTH_QUERY"]
@@ -189,7 +189,7 @@ function KpiCard({ icon, label, value, sub, trend, accent }: { icon: React.React
 }
 import { inr, fmtDateTime, type Notify, PageHeader, fieldBase, useNotify, useCases } from "./ui"
 import MailboxSettings from "./MailboxSettings"
-import { InsuranceMail, type MailboxSettings as MailboxState } from "../../services/insuranceMail"
+import { InsuranceMail, type MailboxSettings as MailboxState, type SyncedMailRecord } from "../../services/insuranceMail"
 import InsuranceSopModal from "./InsuranceSopModal"
 
 interface EnrichedMail extends MailRecord {
@@ -234,6 +234,39 @@ export default function InsuranceEmailHubPage({
   const [mailboxState, setMailboxState] = useState<MailboxState | null>(null)
   const [mailboxOpen, setMailboxOpen] = useState(false)
   const [starredKeys, setStarredKeys] = useState<Record<string, boolean>>({})
+  const [serverMails, setServerMails] = useState<SyncedMailRecord[]>([])
+  const [syncError, setSyncError] = useState<string | null>(null)
+  const autoSyncedRef = useRef(false)
+
+  const loadServerMails = async () => {
+    try {
+      const res = await InsuranceMail.messages()
+      if (Array.isArray(res.messages)) {
+        setServerMails(res.messages)
+        E.cleanupAllDuplicateMails(res.messages)
+      }
+    } catch {
+      /* ignore when offline or unconfigured */
+    }
+  }
+
+  useEffect(() => {
+    // Physically clean up any existing duplicate emails across claims in storage
+    E.cleanupAllDuplicateMails()
+    void loadServerMails()
+    InsuranceMail.getSettings()
+      .then((s) => {
+        setMailboxState(s)
+        if (s.configured && !autoSyncedRef.current) {
+          autoSyncedRef.current = true
+          void handleSyncMailbox({ silent: true })
+        }
+      })
+      .catch((err) => {
+        setSyncError(err instanceof Error ? err.message : "Could not check mailbox settings")
+      })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // Decision Modal State for Insurance Dept Officer
   const [decisionModalOpen, setDecisionModalOpen] = useState(false)
@@ -242,22 +275,28 @@ export default function InsuranceEmailHubPage({
   const [approvalCodeInput, setApprovalCodeInput] = useState("")
   const [decisionNoteInput, setDecisionNoteInput] = useState("")
 
-  // Aggregate all emails across all claims in the hospital
+  // Aggregate all emails across all claims in the hospital + synced server mails
   const allMails: EnrichedMail[] = useMemo(() => {
     const list: EnrichedMail[] = []
+    const claimById = new Map(claims.map((c) => [c.id, c]))
+    const auditLog: Array<{
+      source: "c.mails (localStorage)" | "serverMails (PostgreSQL)"
+      id: string
+      messageId?: string
+      claimId: string
+      direction: string
+      from: string
+      subject: string
+      at: string
+      action: "kept" | "merged_duplicate"
+      matchedWithId?: string
+    }> = []
 
+    // 1. Process claim-linked emails from localStorage
     claims.forEach((c) => {
-      const tpaName = c.policy.tpaName || c.policy.insurerName || "Medi Assist TPA"
-      const tpaEmail = `claims@${tpaName.toLowerCase().replace(/[^a-z]/g, "")}.in`
-      const hospEmail = "insurance.desk@hospai-hospital.org"
-
-      // Only correspondence that really happened. It used to invent a pre-auth request and an
-      // approval "received" from the TPA for every case, which made the hub show threads, approvals
-      // and sent claims that nobody ever sent.
-      const caseMails = c.mails || []
-
+      const caseMails = E.deduplicateMails(c.mails || [])
       caseMails.forEach((m) => {
-        list.push({
+        const enriched: EnrichedMail = {
           ...m,
           claimId: c.id,
           patientName: c.patientName,
@@ -265,13 +304,117 @@ export default function InsuranceEmailHubPage({
           tpaName: c.policy.tpaName,
           claimStatus: c.status,
           approvedAmount: c.approvedPreAuthAmount,
+        }
+        const matchIndex = list.findIndex((existing) => areEmailsDuplicate(existing, enriched))
+        if (matchIndex >= 0) {
+          const target = list[matchIndex]
+          auditLog.push({
+            source: "c.mails (localStorage)",
+            id: m.id,
+            messageId: m.messageId,
+            claimId: c.id,
+            direction: m.direction,
+            from: m.from,
+            subject: m.subject,
+            at: m.at,
+            action: "merged_duplicate",
+            matchedWithId: target.id,
+          })
+          mergeDuplicateMails(target, enriched)
+          return
+        }
+        auditLog.push({
+          source: "c.mails (localStorage)",
+          id: m.id,
+          messageId: m.messageId,
+          claimId: c.id,
+          direction: m.direction,
+          from: m.from,
+          subject: m.subject,
+          at: m.at,
+          action: "kept",
         })
+        list.push(enriched)
       })
     })
 
+    // 2. Process serverMails from backend/PostgreSQL
+    serverMails.forEach((sm) => {
+      const c = claimById.get(sm.caseId)
+      const enriched: EnrichedMail = {
+        id: sm.id,
+        messageId: sm.messageId || normalizeMessageId(sm.id) || undefined,
+        direction: sm.direction,
+        purpose: "Pre-Auth",
+        at: sm.at || new Date().toISOString(),
+        from: sm.from || "insurer",
+        to: sm.to || "",
+        cc: sm.cc,
+        subject: sm.subject || "(No subject)",
+        body: sm.body || "",
+        attachments: sm.attachments || [],
+        by: sm.by || "mailbox-sync",
+        claimId: sm.caseId,
+        patientName: c?.patientName || sm.caseId,
+        insurerName: c?.policy?.insurerName || "Insurer / TPA",
+        tpaName: c?.policy?.tpaName,
+        claimStatus: c?.status || "PREAUTH_SUBMITTED",
+        approvedAmount: c?.approvedPreAuthAmount,
+      }
+      const matchIndex = list.findIndex((existing) => areEmailsDuplicate(existing, enriched))
+      if (matchIndex >= 0) {
+        const target = list[matchIndex]
+        auditLog.push({
+          source: "serverMails (PostgreSQL)",
+          id: sm.id,
+          messageId: sm.messageId,
+          claimId: sm.caseId,
+          direction: sm.direction,
+          from: sm.from,
+          subject: sm.subject,
+          at: sm.at,
+          action: "merged_duplicate",
+          matchedWithId: target.id,
+        })
+        mergeDuplicateMails(target, enriched)
+        return
+      }
+      auditLog.push({
+        source: "serverMails (PostgreSQL)",
+        id: sm.id,
+        messageId: sm.messageId,
+        claimId: sm.caseId,
+        direction: sm.direction,
+        from: sm.from,
+        subject: sm.subject,
+        at: sm.at,
+        action: "kept",
+      })
+      list.push(enriched)
+    })
+
+    const totalRaw = auditLog.length
+    const mergedCount = auditLog.filter((a) => a.action === "merged_duplicate").length
+    const keptCount = list.length
+
+    if (typeof window !== "undefined") {
+      (window as any).__insuranceEmailAudit = {
+        totalCandidateEmails: totalRaw,
+        mergedDuplicates: mergedCount,
+        uniqueDisplayedEmails: keptCount,
+        auditLog,
+        timestamp: new Date().toISOString(),
+      }
+      if (mergedCount > 0) {
+        console.groupCollapsed(`[EmailHub Deduplication Audit] Merged ${mergedCount} duplicate(s) -> ${keptCount} genuine unique email(s)`)
+        console.table(auditLog)
+        console.groupEnd()
+      }
+    }
+
     // Sort newest first
     return list.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
-  }, [claims])
+  }, [claims, serverMails])
 
   // Filtered emails list
   const filteredMails = useMemo(() => {
@@ -279,8 +422,15 @@ export default function InsuranceEmailHubPage({
       if (initialClaimId && m.claimId !== initialClaimId) return false
       if (filterType === "in" && m.direction !== "in") return false
       if (filterType === "out" && m.direction !== "out") return false
-      if (filterType === "approvals" && !(m.direction === "in" && (m.subject.toLowerCase().includes("approval") || m.subject.toLowerCase().includes("sanction")))) return false
-      if (filterType === "queries" && !m.subject.toLowerCase().includes("query")) return false
+      if (filterType === "approvals") {
+        const txt = `${m.subject}\n${m.body}`
+        const isApprovalMail = m.direction === "in" && /\b(sanction(?:ed)?|approv(?:ed|al))\b/i.test(txt) && !/\breject(?:ed|ion)?\b/i.test(m.subject)
+        if (!isApprovalMail) return false
+      }
+      if (filterType === "queries") {
+        const txt = `${m.subject}\n${m.body}`
+        if (!(m.direction === "in" && /\b(query|deficienc(?:y|ies))\b/i.test(txt))) return false
+      }
       if (filterType === "settlement" && !m.subject.toLowerCase().includes("settlement")) return false
 
       if (selectedInsurer && m.insurerName !== selectedInsurer && m.tpaName !== selectedInsurer) return false
@@ -334,30 +484,68 @@ export default function InsuranceEmailHubPage({
   }, [filteredMails])
 
   // Pull the insurer's replies from the linked mailbox into their cases (read-only inbox).
-  const handleSyncMailbox = async () => {
+  const handleSyncMailbox = async (opts?: { silent?: boolean }) => {
     setIsRefreshing(true)
+    setSyncError(null)
     try {
       const r = await InsuranceMail.sync(14)
       let added = 0
       for (const m of r.new) {
         const claim = E.getClaimById(m.caseId)
         if (!claim) continue
+        const normMid = normalizeMessageId(m.messageId || m.id)
+        const candidate = {
+          direction: "in" as const,
+          claimId: m.caseId,
+          caseId: m.caseId,
+          subject: m.subject,
+          body: m.body,
+          from: m.from,
+          messageId: normMid || m.id,
+          id: m.id,
+          at: m.at,
+        }
+        const existing = (claim.mails || []).find((cm) => areEmailsDuplicate(cm, candidate))
+        if (existing) {
+          mergeDuplicateMails(existing, {
+            attachments: m.attachments,
+            messageId: normMid || m.id,
+            id: m.id,
+            from: m.from,
+          })
+          continue
+        }
         const purpose = ["CLAIM_SUBMITTED", "CLAIM_QUERY_RAISED", "APPROVED", "PARTIALLY_APPROVED", "REJECTED", "SETTLEMENT_PENDING"].includes(claim.status)
           ? "Claim"
           : ["PREAUTH_SUBMITTED", "PREAUTH_UNDER_REVIEW", "PREAUTH_QUERY", "PREAUTH_REJECTED"].includes(claim.status)
             ? "Pre-Auth"
             : "General"
-        E.recordInsurerEmail(m.caseId, { purpose, from: m.from, subject: m.subject, body: m.body, receivedAt: m.at ?? undefined, attachments: m.attachments })
+        E.recordInsurerEmail(m.caseId, {
+          purpose,
+          from: m.from,
+          subject: m.subject,
+          body: m.body,
+          receivedAt: m.at ?? undefined,
+          attachments: m.attachments,
+          messageId: normMid || m.id,
+          id: m.id,
+        })
         added++
       }
-      notify(
-        added
-          ? `${added} new repl${added === 1 ? "y" : "ies"} added to their cases. Open each one and record the insurer's decision.`
-          : `Mailbox checked (${r.scanned} message${r.scanned === 1 ? "" : "s"} scanned): no new replies for your cases.`,
-        "success",
-      )
+      await loadServerMails()
+      E.cleanupAllDuplicateMails()
+      if (!opts?.silent || added > 0) {
+        notify(
+          added
+            ? `${added} new repl${added === 1 ? "y" : "ies"} added to their cases. Open each one and record the insurer's decision.`
+            : `Mailbox checked (${r.scanned} message${r.scanned === 1 ? "" : "s"} scanned): no new replies for your cases.`,
+          "success",
+        )
+      }
     } catch (e) {
-      notify(e instanceof Error ? e.message : "Could not read the mailbox", "error")
+      const msg = e instanceof Error ? e.message : "Could not read the mailbox"
+      setSyncError(msg)
+      if (!opts?.silent) notify(msg, "error")
     } finally {
       setIsRefreshing(false)
     }
@@ -425,14 +613,26 @@ export default function InsuranceEmailHubPage({
     }
   }
 
-  // Counts for filter pills
+  // Counts for filter pills & KPI cards
   const counts = useMemo(() => {
+    const distinctClaims = new Set(allMails.map((m) => m.claimId)).size
+    const approvals = allMails.filter((m) => {
+      if (m.direction !== "in") return false
+      const txt = `${m.subject}\n${m.body}`
+      return /\b(sanction(?:ed)?|approv(?:ed|al))\b/i.test(txt) && !/\breject(?:ed|ion)?\b/i.test(m.subject)
+    }).length
+    const queries = allMails.filter((m) => {
+      if (m.direction !== "in") return false
+      const txt = `${m.subject}\n${m.body}`
+      return /\b(query|deficienc(?:y|ies))\b/i.test(txt)
+    }).length
     return {
       all: allMails.length,
       in: allMails.filter((m) => m.direction === "in").length,
       out: allMails.filter((m) => m.direction === "out").length,
-      approvals: allMails.filter((m) => m.direction === "in" && (m.subject.toLowerCase().includes("approval") || m.subject.toLowerCase().includes("sanction"))).length,
-      queries: allMails.filter((m) => m.subject.toLowerCase().includes("query")).length,
+      approvals,
+      queries,
+      distinctClaims,
     }
   }, [allMails])
 
@@ -458,14 +658,6 @@ export default function InsuranceEmailHubPage({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setMailboxOpen((v) => !v)}
-              className="px-3.5 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs"
-            >
-              <Mail size={13} />
-              <span>{mailboxOpen ? "Hide mailbox" : "Mailbox"}</span>
-            </button>
-            <button
-              type="button"
               onClick={() => setSopModalOpen(true)}
               className="px-3.5 py-2 bg-indigo-50 border border-indigo-200/90 hover:bg-indigo-100 text-indigo-800 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs"
             >
@@ -487,15 +679,40 @@ export default function InsuranceEmailHubPage({
       </div>
       <InsuranceSopModal isOpen={sopModalOpen} onClose={() => setSopModalOpen(false)} />
       {(mailboxOpen || mailboxState?.configured === false) && (
-        <div className="px-4 pt-3 max-w-[1700px] mx-auto w-full">
-          <MailboxSettings notify={notify} onChanged={setMailboxState} />
+        <div className="px-4 pt-3 max-w-[1700px] mx-auto w-full flex-shrink-0">
+          <div className="max-h-[42vh] overflow-y-auto rounded-2xl border border-slate-200/80 shadow-xs bg-white">
+            {mailboxOpen && (
+              <div className="sticky top-0 z-10 bg-slate-50/95 backdrop-blur-xs border-b border-slate-200 px-4 py-2 flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-700">Mailbox Configuration</span>
+                <button
+                  type="button"
+                  onClick={() => setMailboxOpen(false)}
+                  className="text-xs font-semibold text-slate-600 hover:text-slate-900 px-2 py-0.5 rounded-lg hover:bg-slate-200/70 cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            )}
+            <MailboxSettings notify={notify} onChanged={setMailboxState} />
+          </div>
+        </div>
+      )}
+
+      {syncError && (
+        <div className="px-4 pt-2 max-w-[1700px] mx-auto w-full flex-shrink-0">
+          <div className="px-3.5 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center justify-between gap-2">
+            <span>Mailbox sync error: {syncError}</span>
+            <button type="button" onClick={() => setSyncError(null)} className="font-bold hover:underline cursor-pointer">
+              Dismiss
+            </button>
+          </div>
         </div>
       )}
 
       <div className="p-4 space-y-3.5 max-w-[1700px] mx-auto w-full flex-1 flex flex-col overflow-hidden">
         {/* ── KPI Metric Cards ── */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 flex-shrink-0">
-          <KpiCard accent="slate" icon={<Mail size={20} />} value={allMails.length} label="Total Email Threads" sub={`Across ${claims.length} active claims`} />
+          <KpiCard accent="slate" icon={<Mail size={20} />} value={counts.all} label="Total Email Threads" sub={`Across ${counts.distinctClaims} claim${counts.distinctClaims === 1 ? "" : "s"}`} />
           <KpiCard accent="emerald" icon={<CheckCircle2 size={20} />} value={counts.approvals} label="TPA Approvals Received" sub="Sanctioned & Applied" />
           <KpiCard accent="blue" icon={<Send size={20} />} value={counts.out} label="Outbound Claims Sent" sub="Sent from the hospital mailbox or recorded by the desk" />
           <KpiCard accent="amber" icon={<AlertTriangle size={20} />} value={counts.queries} label="Deficiency Queries" sub="Awaiting hospital responses" />
@@ -565,9 +782,9 @@ export default function InsuranceEmailHubPage({
         </div>
 
         {/* ── TWO-COLUMN EMAIL EXPLORER (EXACT IMAGE 3 UI STYLE MATCH) ── */}
-        <div className="grid grid-cols-1 lg:grid-cols-[340px_minmax(0,1fr)] gap-5 flex-1 min-h-0 bg-[#F0F2F5] p-2 rounded-2xl">
+        <div className="grid grid-cols-1 lg:grid-cols-[340px_minmax(0,1fr)] gap-5 flex-1 min-h-0 bg-[#F0F2F5] p-2 rounded-2xl overflow-hidden">
           {/* Left Column: Messages List (Image 3 Style: Pill Search + Floating White Cards with Right Indicator Pills) */}
-          <div className="flex flex-col overflow-hidden space-y-3">
+          <div className="flex flex-col h-full min-h-0 overflow-hidden space-y-3">
             {/* Search Input Bar (Image 3 style) */}
             <div className="bg-[#E2E8F0]/90 rounded-2xl px-4 py-2.5 flex items-center justify-between shadow-2xs border border-slate-300/60 shrink-0">
               <input
@@ -645,7 +862,7 @@ export default function InsuranceEmailHubPage({
           </div>
 
           {/* Right Column: Full Email View (Clean View Mode) */}
-          <div className="flex flex-col overflow-y-auto space-y-4">
+          <div className="flex flex-col h-full min-h-0 overflow-y-auto space-y-4">
             {activeMail ? (
               /* Main Email Card */
               <div className="bg-white rounded-2xl p-5 sm:p-6 shadow-xs border border-slate-200/80 space-y-4 relative flex-1">
