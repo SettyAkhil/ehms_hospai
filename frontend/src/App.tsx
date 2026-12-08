@@ -48,6 +48,7 @@ const WardNursing = lazy(() => import("./components/nursing/WardNursing"))
 import type { Notice } from "./types"
 
 import { apiFetch } from "./lib/api"
+import { AccessNotificationsApi, type AccessNotification } from "./services/permissionRequests"
 import { setAppSessionAuthenticated } from "./lib/authState"
 
 const Laboratory = lazy(() => import("./components/Laboratory"))
@@ -135,6 +136,7 @@ const QueueManagement = lazy(() => import("./components/QueueManagement"))
 const OPManagement = lazy(() => import("./components/OPManagement"))
 const OPDProcedures = lazy(() => import("./components/OPDProcedures"))
 const DoctorPortal = lazy(() => import("./components/doctor/DoctorPortal"))
+const MyPatients = lazy(() => import("./components/doctor/MyPatients"))
 const DoctorsOverview = lazy(() => import("./components/doctor/DoctorsOverview"))
 
 const DoctorScheduling = lazy(() => import("./components/DoctorScheduling"))
@@ -217,7 +219,7 @@ const insuranceModule = (m: string): string =>
         : m
 
 
-type Module = "dashboard" | "patients" | "appointments" | "emergency" | "emergency_ui" | "clinical" | "inpatient" | "nursing" | "laboratory" | "lab_dashboard" | "lab_orders_collection" | "lab_workbench" | "lab_review_reports" | "lab_admin_config" | "lab_orders" | "lab_sample_collection" | "lab_sample_reception" | "lab_worklists" | "lab_analyzers" | "lab_result_entry" | "lab_pathologist_review" | "lab_critical_alerts" | "lab_reports" | "lab_test_master" | "lab_quality_analytics" | "lab_settings" | "lab_processing" | "lab_critical" | "lab_catalog" | "lab_inventory" | "lab_analytics" | "lab_tat" | "radiology" | "radiology_overview" | "radiology_worklist" | "radiology_scheduling" | "radiology_operations" | "radiology_reporting" | "radiology_finalized" | "radiology_exceptions" | "radiology_analytics" | "radiology_admin" | "radiology_template_upload" | "radiology_templates" | "radiology_xray" | "radiology_ct" | "radiology_usg" | "radiology_mri" | "radiology_reports" | "pharmacy" | "pharmacy_dispensing" | "pharmacy_rx" | "pharmacy_ocr" | "pharmacy_returns" | "pharmacy_supplier_returns" | "pharmacy_medicine" | "pharmacy_category" | "pharmacy_suppliers" | "pharmacy_po" | "pharmacy_grn" | "pharmacy_ledger" | "pharmacy_transfers" | "pharmacy_expiry" | "pharmacy_write_off" | "pharmacy_analytics" | "pharmacy_notifications" | "pharmacy_users" | "pharmacy_audit" | "pharmacy_smartrx" | "pharmacy_settings" | "surgery" | "billing" | "billing_op" | "billing_ip" | "billing_er" | "billing_unified" | "billing_insured" | "billing_revenue" | "icu" | "icu_micu" | "icu_sicu" | "icu_ccu" | "icu_nicu" | "icu_picu" | "icu_ward" | "discharge" | "triage" | "insurance" | "insurance_overview" | "insurance_desk" | "insurance_board" | "insurance_case" | "insurance_discharge" | "insurance_reports" | "insurance_preauth" | "insurance_eligibility" | "insurance_claims" | "insurance_queries" | "insurance_emails" | "insurance_settlement" | "insurance_gaps" | "insurance_reconciliation" | "insurance_masters" | "insurance_tpas" | "insurance_packages" | "insurance_pricing" | "insurance_docrules" | "insurance_patient_policies" | "insurance_guide" | "insurance_plan" | "insurance_mail_setup" | "insurance_setup" | "analytics" | "reports" | "reports_overview" | "reports_patients" | "reports_op" | "reports_er" | "reports_inpatient" | "reports_appointments" | "reports_doctors" | "reports_pharmacy" | "reports_laboratory" | "reports_radiology" | "reports_beds" | "reports_admissions" | "reports_discharges" | "reports_staff" | "admin" | "admin_doctors" | "chart" | "register" | "outpatient" | "queue" | "op_management" | "op_registration" | "op_workflow" | "op_nurse" | "opd_procedures" | "doctor_workflow" | "doctor_portal" | "scheduling" | "admissions" | "readmission" | "lab_billing" | "payments" | "revenue_reports" | "reports_pharmacy_damaged" | "reports_supplier_returns" | "hrms" | "my_hr" | "employees" | "hr_dashboard" | "hr_attendance" | "hr_staffing" | "hr_leave" | "hr_approvals" | "hr_payroll" | "hr_recruitment" | "hr_organization" | "hr_training" | "hr_performance" | "hr_compliance" | "hr_grievances" | "hr_reports" | "hr_announcements" | "hr_muster" | "hr_biometric" | "hr_timetables" | "hr_audit" | "patient_exp" | "patient_messages" | "registry" | "intelligence" | "ocr" | "dpi_ocr" | "symptom_ai" | "clinical_rag" | "clinical_summaries" | "bulk_ai" | "nl_filtering" | "beds" | "patient360" | "patient360_search"
+type Module = "dashboard" | "patients" | "appointments" | "emergency" | "emergency_ui" | "clinical" | "inpatient" | "nursing" | "laboratory" | "lab_dashboard" | "lab_orders_collection" | "lab_workbench" | "lab_review_reports" | "lab_admin_config" | "lab_orders" | "lab_sample_collection" | "lab_sample_reception" | "lab_worklists" | "lab_analyzers" | "lab_result_entry" | "lab_pathologist_review" | "lab_critical_alerts" | "lab_reports" | "lab_test_master" | "lab_quality_analytics" | "lab_settings" | "lab_processing" | "lab_critical" | "lab_catalog" | "lab_inventory" | "lab_analytics" | "lab_tat" | "radiology" | "radiology_overview" | "radiology_worklist" | "radiology_scheduling" | "radiology_operations" | "radiology_reporting" | "radiology_finalized" | "radiology_exceptions" | "radiology_analytics" | "radiology_admin" | "radiology_template_upload" | "radiology_templates" | "radiology_xray" | "radiology_ct" | "radiology_usg" | "radiology_mri" | "radiology_reports" | "pharmacy" | "pharmacy_dispensing" | "pharmacy_rx" | "pharmacy_ocr" | "pharmacy_returns" | "pharmacy_supplier_returns" | "pharmacy_medicine" | "pharmacy_category" | "pharmacy_suppliers" | "pharmacy_po" | "pharmacy_grn" | "pharmacy_ledger" | "pharmacy_transfers" | "pharmacy_expiry" | "pharmacy_write_off" | "pharmacy_analytics" | "pharmacy_notifications" | "pharmacy_users" | "pharmacy_audit" | "pharmacy_smartrx" | "pharmacy_settings" | "surgery" | "billing" | "billing_op" | "billing_ip" | "billing_er" | "billing_unified" | "billing_insured" | "billing_revenue" | "icu" | "icu_micu" | "icu_sicu" | "icu_ccu" | "icu_nicu" | "icu_picu" | "icu_ward" | "discharge" | "triage" | "insurance" | "insurance_overview" | "insurance_desk" | "insurance_board" | "insurance_case" | "insurance_discharge" | "insurance_reports" | "insurance_preauth" | "insurance_eligibility" | "insurance_claims" | "insurance_queries" | "insurance_emails" | "insurance_settlement" | "insurance_gaps" | "insurance_reconciliation" | "insurance_masters" | "insurance_tpas" | "insurance_packages" | "insurance_pricing" | "insurance_docrules" | "insurance_patient_policies" | "insurance_guide" | "insurance_plan" | "insurance_mail_setup" | "insurance_setup" | "analytics" | "reports" | "reports_overview" | "reports_patients" | "reports_op" | "reports_er" | "reports_inpatient" | "reports_appointments" | "reports_doctors" | "reports_pharmacy" | "reports_laboratory" | "reports_radiology" | "reports_beds" | "reports_admissions" | "reports_discharges" | "reports_staff" | "admin" | "admin_doctors" | "chart" | "register" | "outpatient" | "queue" | "op_management" | "op_registration" | "op_workflow" | "op_nurse" | "opd_procedures" | "doctor_workflow" | "doctor_portal" | "consultation" | "scheduling" | "admissions" | "readmission" | "lab_billing" | "payments" | "revenue_reports" | "reports_pharmacy_damaged" | "reports_supplier_returns" | "hrms" | "my_hr" | "employees" | "hr_dashboard" | "hr_attendance" | "hr_staffing" | "hr_leave" | "hr_approvals" | "hr_payroll" | "hr_recruitment" | "hr_organization" | "hr_training" | "hr_performance" | "hr_compliance" | "hr_grievances" | "hr_reports" | "hr_announcements" | "hr_muster" | "hr_biometric" | "hr_timetables" | "hr_audit" | "patient_exp" | "patient_messages" | "registry" | "intelligence" | "ocr" | "dpi_ocr" | "symptom_ai" | "clinical_rag" | "clinical_summaries" | "bulk_ai" | "nl_filtering" | "beds" | "patient360" | "patient360_search"
 
 const HR_MODULE_SECTION_MAP: Record<string, HrSection> = {
   hrms: "dashboard",
@@ -619,6 +621,7 @@ const BREADCRUMB_OVERRIDES: Record<string, string | string[]> = {
   op_workflow: "OP Clinical Journey",
   doctor_workflow: "Doctor Workspace",
   doctor_portal: "Doctor Workspace",
+  consultation: "Consultation",
   admin_doctors: ["Administration", "Doctor Workspace & Master"],
   patient_exp: "Patient Experience",
   patient_messages: ["Reception", "Patient Messages"],
@@ -767,7 +770,11 @@ function NotificationPanel({
   onNavigate,
   onUnreadChange,
   canOpenModule,
+  accessNotes = [],
+  onAccessChanged,
 }: {
+  accessNotes?: AccessNotification[]
+  onAccessChanged?: () => void
   onClose: () => void
   onNavigate: (module: string, sub?: string) => void
   onUnreadChange?: (count: number) => void
@@ -826,7 +833,23 @@ function NotificationPanel({
       noticeId?: string
       /** Already opened by this user (still waiting for the department to process the patient). */
       seen?: boolean
+      /** Server-tracked access-request notice (read state lives in the database). */
+      access?: AccessNotification
     }[] = []
+
+    // Access requests (admins) and their decisions (requesters), newest first.
+    accessNotes.forEach((an) => {
+      list.push({
+        id: `acc-${an.audience}-${an.id}`,
+        access: an,
+        type: an.kind === "REJECTED" ? "warning" : an.kind === "REQUESTED" ? "warning" : "info",
+        icon: an.kind === "APPROVED" ? "✅" : an.kind === "REJECTED" ? "⛔" : "🔑",
+        title: an.title,
+        body: an.message,
+        time: an.createdAt ? agoLabel(an.createdAt) : "",
+        target: an.audience === "ADMIN" ? "admin" : "dashboard",
+      })
+    })
 
     // 0. Patients sent to a department this user can open (shared through the server): everything still
     //    waiting to be processed there, urgent first, until someone presses "Done".
@@ -998,9 +1021,24 @@ function NotificationPanel({
     } catch {}
 
     return list
-  }, [hrNotes, noticeTick, canOpenModule])
+  }, [hrNotes, noticeTick, canOpenModule, accessNotes])
+
+  const markAccessRead = async (notes: AccessNotification[]) => {
+    const admin = notes.filter((n) => n.audience === "ADMIN" && !n.isRead).map((n) => n.id)
+    const mine = notes.filter((n) => n.audience === "USER" && !n.isRead).map((n) => n.id)
+    try {
+      await Promise.all([
+        admin.length ? AccessNotificationsApi.adminMarkRead(admin) : null,
+        mine.length ? AccessNotificationsApi.myMarkRead(mine) : null,
+      ])
+    } catch {
+      /* will retry on next open */
+    }
+    onAccessChanged?.()
+  }
 
   const markAllRead = () => {
+    void markAccessRead(accessNotes)
     const updated: Record<string, boolean> = { ...readState }
     items.forEach((item) => {
       updated[item.id] = true
@@ -1020,6 +1058,8 @@ function NotificationPanel({
 
   const markSingleRead = (id: string, target: string, sub?: string) => {
     if (id.startsWith("xfer-")) void TransferNotices.markSeen(id.slice(5)) // seen for this user on the server
+    const accessItem = accessNotes.find((a) => `acc-${a.audience}-${a.id}` === id)
+    if (accessItem) void markAccessRead([accessItem])
     const updated = { ...readState, [id]: true }
     setReadState(updated)
     try {
@@ -1033,7 +1073,7 @@ function NotificationPanel({
   }
 
   // A department hand-off is "unread" until someone opens it (tracked on the server, per user); the rest use this browser's read list.
-  const isRead = (i: { id: string; noticeId?: string; seen?: boolean }) => (i.noticeId ? Boolean(i.seen) || Boolean(readState[i.id]) : Boolean(readState[i.id]))
+  const isRead = (i: { id: string; noticeId?: string; seen?: boolean; access?: AccessNotification }) => (i.access ? i.access.isRead : i.noticeId ? Boolean(i.seen) || Boolean(readState[i.id]) : Boolean(readState[i.id]))
   const unreadCount = items.filter((i) => !isRead(i)).length
 
   useEffect(() => {
@@ -1363,6 +1403,7 @@ export default function App() {
       if (mod === "opd_procedures") return "OPD Minor Procedures"
       if (mod === "billing" || mod === "billing_op" || mod === "billing_ip" || mod === "billing_unified" || mod === "billing_insured") return "Billing"
       if (mod === "doctor_portal" || mod === "doctor_workflow") return "Doctor Workspace"
+      if (mod === "consultation") return "Consultation"
       if (mod === "emergency") return "Emergency"
       if (mod === "triage") return "Triage"
       if (mod === "inpatient") return resolveNavLabel("inpatient", "Bed Board")
@@ -1564,6 +1605,10 @@ export default function App() {
   const [notifOpen, setNotifOpen] = useState(false)
   const [notifUnreadCount, setNotifUnreadCount] = useState(0)
   const [transferUnseen, setTransferUnseen] = useState(0)
+  const [accessNotes, setAccessNotes] = useState<AccessNotification[]>([])
+  const accessSeenRef = useRef<Set<string>>(new Set())
+  const accessPrimedRef = useRef(false)
+  const accessUnread = accessNotes.filter((n) => !n.isRead).length
   const [messagesOpen, setMessagesOpen] = useState(false)
   const [messagesUnreadCount, setMessagesUnreadCount] = useState(3)
   const [globalApplyLeaveOpen, setGlobalApplyLeaveOpen] = useState(false)
@@ -1598,6 +1643,15 @@ export default function App() {
 
   const [selectedWorkflowEncounterId, setSelectedWorkflowEncounterId] =
     useState<string | undefined>()
+
+  // A visit picked on My Patients, handed to the Doctor Workspace which opens it and consumes this.
+  const [consultationLaunch, setConsultationLaunch] = useState<{ encounterId: string; step: "patient" | "voice" | "sheet" } | null>(null)
+
+  // Doctor Workspace: true opens the full workspace (Live Queue Board, inpatient rounds) by default.
+  const [showFullWorkspace, setShowFullWorkspace] = useState(true)
+  useEffect(() => {
+    if (module !== "doctor_portal" && module !== "consultation") setShowFullWorkspace(true)
+  }, [module])
 
   const [selectedTriageVisitId, setSelectedTriageVisitId] =
     useState<number | null>(null)
@@ -1751,7 +1805,6 @@ export default function App() {
     // Once per sign-in, and only for roles allowed to read the admin doctor list
     // (everyone else got a 403 on every module change).
     if (!loggedIn) return
-    if (!isSuperAdminUser && !userPermissions.includes("admin.use")) return
     syncDoctorMasterFromBackend().catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loggedIn, isSuperAdminUser])
@@ -1784,6 +1837,9 @@ export default function App() {
       setRoleMenuOpen(false)
       setActiveDoctor(null)
       setAdminInspectingDoctor(null)
+      setActiveStaff(getRoleProfile("ROLE_ADMIN", "admin"))
+      setUserRole("ROLE_ADMIN")
+      setUserPermissions([])
       setAppSessionAuthenticated(false)
       setLoggedIn(false)
     }
@@ -1829,25 +1885,24 @@ export default function App() {
     }
     setUserPermissions(effectivePermissions)
 
-    if (doctor) {
-      setActiveStaff({
-        id: doctor.staffId,
-        name: doctor.name,
-        role: userData.role || "ROLE_DOCTOR",
-        title: userData.staffTitle || doctor.qualification || "Consultant Physician",
-        department: `${doctor.specialty} · ${doctor.room}`,
-      })
-    } else if (userData.staffName) {
-      setActiveStaff({
-        id: userData.staffId,
-        name: userData.staffName,
-        role: userData.role,
-        title: userData.staffTitle || "Hospital Staff",
-        department: userData.staffDepartment || "Clinical Operations",
-      })
-    } else {
-      setActiveStaff(getRoleProfile(userData.role, userData.user))
-    }
+    const nextStaff = doctor
+      ? {
+          id: doctor.staffId,
+          name: doctor.name,
+          role: userData.role || "ROLE_DOCTOR",
+          title: userData.staffTitle || doctor.qualification || "Consultant Physician",
+          department: `${doctor.specialty} · ${doctor.room}`,
+        }
+      : userData.staffName
+        ? {
+            id: userData.staffId,
+            name: userData.staffName,
+            role: userData.role,
+            title: userData.staffTitle || "Hospital Staff",
+            department: userData.staffDepartment || "Clinical Operations",
+          }
+        : getRoleProfile(userData.role, userData.user)
+    setActiveStaff(nextStaff)
 
     let defaultModule: Module = "dashboard"
 
@@ -1870,20 +1925,22 @@ export default function App() {
       ROLE_HR_MANAGER: "hrms", ROLE_HR_EXECUTIVE: "hrms", ROLE_COMPLIANCE_OFFICER: "hrms",
     }
     if (isSuperAdminAccount) {
-      defaultModule = "admin"
+      defaultModule = "dashboard"
     } else if (doctor) {
       defaultModule = "doctor_portal"
+      setShowFullWorkspace(true)
     } else if (LANDING[roleIdUpper]) {
       defaultModule = LANDING[roleIdUpper]
     }
 
     // If the default module is not in the granted permissions, fallback to the first allowed module
-    if (!isSuperAdminAccount && !isModuleAccessible(defaultModule, userData.role, userData.permissions, activeStaff)) {
-      defaultModule = getFirstAllowedModule(userData.role, userData.permissions, activeStaff)
+    if (!isSuperAdminAccount && !isModuleAccessible(defaultModule, userData.role, effectivePermissions, nextStaff)) {
+      defaultModule = getFirstAllowedModule(userData.role, effectivePermissions, nextStaff)
     }
 
     setLoggedIn(true)
     setModule(defaultModule)
+    window.dispatchEvent(new Event("hospai_auth_changed"))
 
     // Signed in from a scanned patient card: go straight to that patient.
     try {
@@ -1930,6 +1987,48 @@ export default function App() {
       /* ignore */
     }
   }
+
+  // Access-request notifications: admins hear about new requests; requesters hear the decision.
+  // An approval refreshes this user's session so the new module appears without logging out.
+  const refreshAccessNotes = useCallback(async () => {
+    if (!loggedIn) return
+    const seenIds = accessSeenRef.current
+    const collected: AccessNotification[] = []
+    try {
+      const mine = await AccessNotificationsApi.myList()
+      collected.push(...(mine.notifications || []))
+    } catch {
+      /* not signed in yet */
+    }
+    if (canOpenNoticeModule("admin")) {
+      try {
+        const adm = await AccessNotificationsApi.adminList()
+        collected.push(...(adm.notifications || []))
+      } catch {
+        /* no admin permission */
+      }
+    }
+    const fresh = collected.filter((n) => !n.isRead && !seenIds.has(`${n.audience}-${n.id}`))
+    const primed = accessPrimedRef.current
+    fresh.forEach((n) => seenIds.add(`${n.audience}-${n.id}`))
+    if (primed) {
+      fresh.slice(0, 3).forEach((n) => hotToast(`${n.title}: ${n.message}`, { duration: 6000 }))
+      if (fresh.some((n) => n.audience === "USER" && n.kind === "APPROVED")) void refreshUserPermissions()
+    }
+    accessPrimedRef.current = true
+    setAccessNotes(collected)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loggedIn, canOpenNoticeModule])
+
+  useEffect(() => {
+    if (!loggedIn) return
+    accessPrimedRef.current = false
+    void refreshAccessNotes()
+    const t = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refreshAccessNotes()
+    }, 20_000)
+    return () => window.clearInterval(t)
+  }, [loggedIn, refreshAccessNotes])
 
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
@@ -2503,9 +2602,9 @@ export default function App() {
                   title="Notifications"
                 >
                   <Icon.Bell />
-                  {(notifOpen ? notifUnreadCount : Math.max(notifUnreadCount, transferUnseen)) > 0 && (
+                  {(notifOpen ? notifUnreadCount : Math.max(notifUnreadCount, transferUnseen + accessUnread)) > 0 && (
                     <span className="absolute top-0.5 right-0.5 min-w-[14px] h-3.5 px-0.5 bg-[#DC2626] rounded-full text-[8px] text-white font-bold flex items-center justify-center pointer-events-none">
-                      {(notifOpen ? notifUnreadCount : Math.max(notifUnreadCount, transferUnseen)) > 9 ? "9+" : notifOpen ? notifUnreadCount : Math.max(notifUnreadCount, transferUnseen)}
+                      {(notifOpen ? notifUnreadCount : Math.max(notifUnreadCount, transferUnseen + accessUnread)) > 9 ? "9+" : notifOpen ? notifUnreadCount : Math.max(notifUnreadCount, transferUnseen + accessUnread)}
                     </span>
                   )}
                 </button>
@@ -2516,6 +2615,8 @@ export default function App() {
                       onNavigate={(m, s) => navigate(m, s)}
                       onUnreadChange={(count) => setNotifUnreadCount(count)}
                       canOpenModule={canOpenNoticeModule}
+                      accessNotes={accessNotes}
+                      onAccessChanged={() => void refreshAccessNotes()}
                     />
                   </NotificationErrorBoundary>
                 )}
@@ -3682,32 +3783,90 @@ export default function App() {
                   }
                 />
               )}
+              {module === "consultation" && (adminInspectingDoctor || activeDoctor) && (
+                <DoctorPortal
+                  key={`consultation-${(adminInspectingDoctor || activeDoctor)!.id}`}
+                  doctor={(adminInspectingDoctor || activeDoctor)!}
+                  isSuperAdmin={Boolean(adminInspectingDoctor)}
+                  focused
+                  launch={consultationLaunch}
+                  onLaunchConsumed={() => setConsultationLaunch(null)}
+                  onExit={() => setModule("doctor_portal")}
+                  onOpenErVisit={(visitId) => {
+                    setSelectedTriageVisitId(visitId)
+                    setModule("triage")
+                  }}
+                />
+              )}
               {module === "patient_exp" && <PatientExperience />}
               {module === "patient_messages" && <PatientMessages />}
               {(module === "doctor_workflow" || module === "doctor_portal" || module === "doctors_overview") &&
                 (isDoctorUser && !isSuperAdminUser && !userPermissions.includes("doctors_overview") && activeDoctor ? (
                   // Logged-in doctor only views and accesses their OWN individual workspace:
                   // Strictly scoped to this doctor with no ability to switch to other doctors or view other queues.
-                  <DoctorPortal
-                    key={activeDoctor.id}
-                    doctor={activeDoctor}
-                    roleTitle={activeStaff.title}
-                    isSuperAdmin={false}
-                    initialView={subModule === "ip" ? "ip" : undefined}
-                    onOpenErVisit={(visitId) => {
-                      setSelectedTriageVisitId(visitId)
-                      setModule("triage")
-                    }}
-                  />
+                  // Lands on the patient dashboard (all their patients + history); Start Consultation opens the consultation page.
+                  subModule !== "ip" && !showFullWorkspace ? (
+                    <MyPatients
+                      doctor={activeDoctor}
+                      onStart={(launch) => {
+                        setConsultationLaunch(launch)
+                        setModule("consultation")
+                      }}
+                      onOpenFullWorkspace={() => setShowFullWorkspace(true)}
+                    />
+                  ) : (
+                    <DoctorPortal
+                      key={activeDoctor.id}
+                      doctor={activeDoctor}
+                      roleTitle={activeStaff.title}
+                      isSuperAdmin={false}
+                      initialView={subModule === "ip" ? "ip" : undefined}
+                      launch={consultationLaunch ?? (selectedWorkflowEncounterId ? { encounterId: selectedWorkflowEncounterId, step: "patient" } : null)}
+                      onLaunchConsumed={() => {
+                        setConsultationLaunch(null)
+                        setSelectedWorkflowEncounterId(undefined)
+                      }}
+                      onOpenErVisit={(visitId) => {
+                        setSelectedTriageVisitId(visitId)
+                        setModule("triage")
+                      }}
+                    />
+                  )
                 ) : (isSuperAdminUser || userPermissions.includes("doctors_overview") || userPermissions.includes("admin")) ? (
                   // Admin / authorized oversight manager views the complete hospital clinical overview (the screen shown in user's screenshot).
                   // Clicking [Open Doctor Workspace] on any doctor card opens that specific doctor's consultation workspace.
-                  adminInspectingDoctor ? (
+                  adminInspectingDoctor && subModule !== "ip" && !showFullWorkspace ? (
+                    // The patient queue is its own page first; Start Consultation opens the consultation page for this doctor.
+                    <div className="flex-1 flex flex-col min-h-0 lg:overflow-hidden">
+                      <div className="bg-[#0F172A] text-white px-4 lg:px-6 py-2 flex items-center justify-between border-b border-slate-700 shrink-0">
+                        <span className="text-[12px] text-slate-300">
+                          <strong className="px-2 py-0.5 mr-2 rounded bg-blue-600 text-white text-[10.5px] uppercase tracking-wider">Super Admin Mode</strong>
+                          Patient queue of <strong className="text-white">{adminInspectingDoctor.name}</strong> ({adminInspectingDoctor.specialty} · {adminInspectingDoctor.room})
+                        </span>
+                        <button type="button" onClick={() => setAdminInspectingDoctor(null)} className="text-[12px] font-semibold border border-slate-500 rounded px-3 py-1 hover:bg-slate-700 cursor-pointer">
+                          ← Back to Complete Doctors Oversight &amp; Patient Assignment
+                        </button>
+                      </div>
+                      <MyPatients
+                        doctor={adminInspectingDoctor}
+                        onStart={(launch) => {
+                          setConsultationLaunch(launch)
+                          setModule("consultation")
+                        }}
+                        onOpenFullWorkspace={() => setShowFullWorkspace(true)}
+                      />
+                    </div>
+                  ) : adminInspectingDoctor ? (
                     <DoctorPortal
                       key={adminInspectingDoctor.id}
                       doctor={adminInspectingDoctor}
                       isSuperAdmin={true}
-                      onBackToOverview={() => setAdminInspectingDoctor(null)}
+                      launch={consultationLaunch ?? (selectedWorkflowEncounterId ? { encounterId: selectedWorkflowEncounterId, step: "patient" } : null)}
+                      onLaunchConsumed={() => {
+                        setConsultationLaunch(null)
+                        setSelectedWorkflowEncounterId(undefined)
+                      }}
+                      onBackToOverview={() => { setAdminInspectingDoctor(null); setShowFullWorkspace(false) }}
                       onOpenErVisit={(visitId) => {
                         setSelectedTriageVisitId(visitId)
                         setModule("triage")
@@ -3730,6 +3889,8 @@ export default function App() {
                     roleTitle={activeStaff.title}
                     isSuperAdmin={false}
                     initialView={subModule === "ip" ? "ip" : undefined}
+                    launch={consultationLaunch}
+                    onLaunchConsumed={() => setConsultationLaunch(null)}
                     onOpenErVisit={(visitId) => {
                       setSelectedTriageVisitId(visitId)
                       setModule("triage")

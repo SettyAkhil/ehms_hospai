@@ -140,20 +140,38 @@ def appointments_list():
         doctor_name = current_user.get("full_name") or current_user.get("username")
 
     patient_id = request.args.get("patient_id")
-    return jsonify(
-        {
-            "appointments": rows_to_dicts(
-                list_appointments(
-                    appointment_date=appointment_date,
-                    status=status,
-                    visit_type=visit_type,
-                    doctor_name=doctor_name,
-                    patient_id=patient_id,
-                    hospital_id=current_hospital_id(),
-                )
-            )
-        }
+    search = (request.args.get("search") or request.args.get("q") or "").strip().lower()
+    rows = rows_to_dicts(
+        list_appointments(
+            appointment_date=appointment_date,
+            status=status,
+            visit_type=visit_type,
+            doctor_name=doctor_name,
+            patient_id=patient_id,
+            hospital_id=current_hospital_id(),
+        )
     )
+    if search:
+        rows = [
+            r for r in rows
+            if search in str(r.get("patient_name") or "").lower()
+            or search in str(r.get("patient_id") or "").lower()
+            or search in str(r.get("doctor_name") or "").lower()
+            or search in str(r.get("department") or "").lower()
+        ]
+    limit = request.args.get("limit", type=int)
+    if limit is not None:
+        if limit < 1 or limit > 500:
+            return jsonify({"error": "limit must be between 1 and 500"}), 400
+        page = max(request.args.get("page", default=1, type=int) or 1, 1)
+        start = (page - 1) * limit
+        return jsonify({
+            "appointments": rows[start:start + limit],
+            "total": len(rows),
+            "page": page,
+            "limit": limit,
+        })
+    return jsonify({"appointments": rows})
 
 
 @appointments_bp.post("/api/appointments")
@@ -246,7 +264,12 @@ def appointments_create():
 @require_permissions("patients.appointments.write")
 def appointments_update(appointment_id):
     payload = request.get_json(force=True)
-    updated = update_appointment(appointment_id, payload)
+    try:
+        updated = update_appointment(appointment_id, payload)
+    except ValueError as exc:
+        if "conflict" in str(exc).lower():
+            return jsonify({"error": "This appointment was modified by another user. Refresh and try again.", "code": "VERSION_CONFLICT"}), 409
+        return jsonify({"error": str(exc)}), 400
     if not updated:
         return jsonify({"error": "Appointment not found"}), 404
     log_audit_event(

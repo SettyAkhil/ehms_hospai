@@ -24,6 +24,36 @@ export interface PermissionRequestRecord {
   updatedAt?: string | null
 }
 
+export interface AccessNotification {
+  id: number
+  audience: "ADMIN" | "USER"
+  kind: "REQUESTED" | "APPROVED" | "REJECTED"
+  title: string
+  message: string
+  requestId?: number | null
+  isRead: boolean
+  createdAt?: string | null
+}
+
+type AccessNotificationList = { success: boolean; notifications: AccessNotification[]; unreadCount: number }
+
+export const AccessNotificationsApi = {
+  /** Admin inbox: new access requests. Requires admin.use (403 otherwise). */
+  adminList: () => apiFetch<AccessNotificationList>("/api/admin/access-notifications"),
+  adminMarkRead: (ids?: number[]) =>
+    apiFetch<{ success: boolean }>("/api/admin/access-notifications/read", {
+      method: "POST",
+      body: JSON.stringify({ ids }),
+    }),
+  /** Requester inbox: approved / rejected decisions. */
+  myList: () => apiFetch<AccessNotificationList>("/api/access-notifications/my"),
+  myMarkRead: (ids?: number[]) =>
+    apiFetch<{ success: boolean }>("/api/access-notifications/my/read", {
+      method: "POST",
+      body: JSON.stringify({ ids }),
+    }),
+}
+
 export const PermissionRequestsApi = {
   submit: (payload: { requestedModule: string; requestedModuleLabel?: string; reason: string }) =>
     apiFetch<{ success: boolean; request: PermissionRequestRecord }>("/api/permission-requests", {

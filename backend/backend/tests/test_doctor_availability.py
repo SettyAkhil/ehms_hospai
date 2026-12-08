@@ -1,3 +1,4 @@
+import pytest
 """Comprehensive test suite for Centralized Doctor Availability & Assignment Engine.
 
 Covers all 14 required business scenarios:
@@ -34,6 +35,8 @@ from services.doctor_availability_service import (
 )
 
 
+pytestmark = pytest.mark.usefixtures("hospital_one")   # these call the data layer directly, as a request for hospital 1 would
+
 class TestShiftCalculation(unittest.TestCase):
     """Tests for normal, multi-day, and overnight shifts crossing midnight."""
 
@@ -68,7 +71,8 @@ class TestDoctorEligibilityRules(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         try:
-            with get_connection(autocommit=True) as conn:
+            # schema changes are the table owner's job (the runtime role cannot, by design)
+            with get_connection(autocommit=True, admin=True) as conn:
                 ensure_doctor_availability_tables(conn)
         except Exception as exc:
             raise unittest.SkipTest(f"needs a reachable PostgreSQL (DATABASE_URL): {exc}")
@@ -84,8 +88,8 @@ class TestDoctorEligibilityRules(unittest.TestCase):
             # Create user
             cursor.execute(
                 """
-                INSERT INTO users (username, password_hash, full_name, role, access_role, status)
-                VALUES (%s, 'dummy_hash', %s, 'staff', 'clinician', 'active')
+                INSERT INTO users (username, password_hash, full_name, role, access_role, status, hospital_id)
+                VALUES (%s, 'dummy_hash', %s, 'staff', 'clinician', 'active', 1)
                 RETURNING id;
                 """,
                 (self.username, self.doc_name),
@@ -98,10 +102,10 @@ class TestDoctorEligibilityRules(unittest.TestCase):
                 INSERT INTO doctors (
                     doctor_name, department, user_id, status,
                     max_workload, is_manually_unavailable, working_days,
-                    duty_start_time, duty_end_time, schedule_active
+                    duty_start_time, duty_end_time, schedule_active, hospital_id
                 )
                 VALUES (%s, %s, %s, 'available', 10, FALSE,
-                        'Monday,Tuesday,Wednesday,Thursday,Friday,Saturday,Sunday', '00:00', '23:59', TRUE)
+                        'Monday,Tuesday,Wednesday,Thursday,Friday,Saturday,Sunday', '00:00', '23:59', TRUE, 1)
                 RETURNING id;
                 """,
                 (self.doc_name, "Cardiology", self.user_id),
@@ -126,8 +130,8 @@ class TestDoctorEligibilityRules(unittest.TestCase):
             token = f"test_token_{user_id}_{int(now.timestamp())}"
             cursor.execute(
                 """
-                INSERT INTO sessions (user_id, token_hash, ip_address, user_agent, expires_at)
-                VALUES (%s, %s, '127.0.0.1', 'pytest', %s)
+                INSERT INTO sessions (user_id, token_hash, ip_address, user_agent, expires_at, hospital_id)
+                VALUES (%s, %s, '127.0.0.1', 'pytest', %s, 1)
                 RETURNING id;
                 """,
                 (user_id, token, expires_at),
@@ -163,8 +167,8 @@ class TestDoctorEligibilityRules(unittest.TestCase):
             cursor = conn.cursor()
             cursor.execute(
                 """
-                INSERT INTO leave_requests (doctor_id, employee_id, leave_type, start_date, end_date, status)
-                VALUES (%s, %s, 'Casual Leave', %s, %s, 'approved');
+                INSERT INTO leave_requests (doctor_id, employee_id, leave_type, start_date, end_date, status, hospital_id)
+                VALUES (%s, %s, 'Casual Leave', %s, %s, 'approved', 1);
                 """,
                 (self.doctor_id, str(self.user_id), today_str, today_str),
             )
@@ -247,8 +251,8 @@ class TestDoctorEligibilityRules(unittest.TestCase):
             cursor = conn.cursor()
             cursor.execute(
                 """
-                INSERT INTO leave_requests (doctor_id, employee_id, leave_type, start_date, end_date, status)
-                VALUES (%s, %s, 'Sick Leave', %s, %s, 'approved');
+                INSERT INTO leave_requests (doctor_id, employee_id, leave_type, start_date, end_date, status, hospital_id)
+                VALUES (%s, %s, 'Sick Leave', %s, %s, 'approved', 1);
                 """,
                 (self.doctor_id, str(self.user_id), yesterday_str, yesterday_str),
             )
@@ -293,8 +297,8 @@ class TestDoctorEligibilityRules(unittest.TestCase):
             cursor = conn.cursor()
             cursor.execute(
                 """
-                INSERT INTO users (username, password_hash, full_name, role, access_role, status)
-                VALUES (%s, 'hash', %s, 'staff', 'clinician', 'active')
+                INSERT INTO users (username, password_hash, full_name, role, access_role, status, hospital_id)
+                VALUES (%s, 'hash', %s, 'staff', 'clinician', 'active', 1)
                 RETURNING id;
                 """,
                 (username2, doc2_name),
@@ -304,10 +308,10 @@ class TestDoctorEligibilityRules(unittest.TestCase):
                 """
                 INSERT INTO doctors (
                     doctor_name, department, user_id, status,
-                    max_workload, working_days, duty_start_time, duty_end_time, schedule_active
+                    max_workload, working_days, duty_start_time, duty_end_time, schedule_active, hospital_id
                 )
                 VALUES (%s, 'Cardiology', %s, 'available', 20,
-                        'Monday,Tuesday,Wednesday,Thursday,Friday,Saturday,Sunday', '00:00', '23:59', TRUE)
+                        'Monday,Tuesday,Wednesday,Thursday,Friday,Saturday,Sunday', '00:00', '23:59', TRUE, 1)
                 RETURNING id;
                 """,
                 (doc2_name, user2_id),

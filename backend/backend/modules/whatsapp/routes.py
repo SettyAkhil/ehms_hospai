@@ -174,7 +174,7 @@ def handle_incoming_message(phone, text, reply=None):
     # Matched on the last 10 digits: the feedback window is opened with
     # whatever the patient record holds ("9876543210"), while the reply comes
     # back in international form ("919876543210").
-    with get_connection() as conn:
+    with get_connection(tenant=None) as conn:      # patient_feedback is not hospital-scoped
         feedback = conn.execute(
             """
             SELECT * FROM patient_feedback
@@ -203,18 +203,18 @@ def handle_incoming_message(phone, text, reply=None):
 
     if not feedback:
         # Create an orphan feedback or link it dynamically if missing init_feedback
-        with get_connection() as conn:
-            patient = conn.execute(
-                "SELECT id, patient_id, hospital_id, name FROM patients WHERE phone = ? OR phone LIKE ? ORDER BY id DESC LIMIT 1",
-                (phone, f"%{phone[-10:]}"),
-            ).fetchone()
+        with get_connection(tenant=None) as conn:      # deliberate: a phone number names no hospital
+            cur = conn.cursor()
+            cur.execute("SELECT public.system_latest_patient_by_phone(?, ?) AS found", (phone, phone[-10:]))
+            found = cur.fetchone()["found"]
+            patient = json.loads(found) if isinstance(found, str) else found
 
         patient_id = patient["id"] if patient else None
         canonical_pid = patient["patient_id"] if patient else None
         hospital_id = patient["hospital_id"] if patient and patient.get("hospital_id") else 1
         patient_name = patient["name"] if patient and patient.get("name") else ""
 
-        with get_connection(autocommit=True) as conn:
+        with get_connection(autocommit=True, tenant=hospital_id) as conn:      # writes belong to the patient's own hospital
             conn.execute(
                 """
                 INSERT INTO patient_feedback (patient_id, phone_number, rating, comment, status)
@@ -235,7 +235,13 @@ def handle_incoming_message(phone, text, reply=None):
                     print("Error updating patient symptoms from WhatsApp:", ex)
         return
 
-    with get_connection(autocommit=True) as conn:
+    feedback_hospital = None
+    if comment and feedback.get("patient_id"):
+        with get_connection(tenant=None) as conn:      # deliberate: which hospital owns this patient row?
+            cur = conn.cursor()
+            cur.execute("SELECT public.system_patient_hospital(?) AS hospital_id", (feedback["patient_id"],))
+            feedback_hospital = cur.fetchone()["hospital_id"]
+    with get_connection(autocommit=True, tenant=feedback_hospital) as conn:
         conn.execute(
             """
             UPDATE patient_feedback 
@@ -283,7 +289,7 @@ def parse_rating_and_comment(text):
 
 
 def get_template(key, default):
-    with get_connection() as conn:
+    with get_connection(tenant=None) as conn:      # whatsapp_templates is not hospital-scoped
         row = conn.execute(
             "SELECT content FROM whatsapp_templates WHERE template_key = ?", (key,)
         ).fetchone()

@@ -5,6 +5,7 @@
 
 import { API_BASE } from "../lib/constants"
 import { apiFetch } from "../lib/api"
+import { volatileSetItem } from "../lib/volatileStore"
 
 export type StaffCategory = "Doctor" | "Nursing" | "Allied Health" | "Administrative" | "Support Staff"
 export type EmploymentType = "Full-Time" | "Part-Time" | "Consultant" | "Contract" | "Resident"
@@ -996,8 +997,8 @@ export class HrmsDatabase {
     }
 
     try {
-      localStorage.setItem(`hrms_payroll_${month}_${year}`, JSON.stringify(updatedItems))
-      localStorage.setItem("hrms_payroll_run", JSON.stringify(cachePayrollRun))
+      volatileSetItem(`hrms_payroll_${month}_${year}`, JSON.stringify(updatedItems))
+      volatileSetItem("hrms_payroll_run", JSON.stringify(cachePayrollRun))
     } catch (_) {}
 
     this.notify()

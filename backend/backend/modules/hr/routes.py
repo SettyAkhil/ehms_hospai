@@ -57,6 +57,9 @@ def _v1_requires_a_signed_in_user():
     if not user:
         return jsonify({"error": "Authentication required"}), 401
     g.current_user = user
+    from utils.database import set_current_tenant
+
+    set_current_tenant(user.get("hospital_id"))
     if request.path.startswith("/api/v1/me/"):
         return None  # a user's own notifications
     held = resolve_user_permissions(user)

@@ -5,6 +5,9 @@
 Each ``migrations/NNN_name.sql`` runs once, in its own transaction, and is
 recorded with a checksum in ``smartrx.schema_migrations``. A file edited after
 it was applied is refused: add a new migration instead.
+
+Connect DIRECTLY to PostgreSQL (DATABASE_ADMIN_URL), never through PgBouncer in transaction mode: the advisory lock below is a
+session-level lock, and a pooler may hand the unlock to a different server connection, leaving the lock held.
 """
 import hashlib
 import logging

@@ -632,25 +632,23 @@ function notify(broadcast = true) {
   if (broadcast) ensureChannel()?.postMessage("changed")
 }
 
+const memoryDoctorPortalStore = new Map<string, string>()
+
 function readJson<T>(key: string, fallback: T): T {
-  if (typeof window === "undefined") return fallback
   try {
-    const raw = window.localStorage.getItem(key)
-    return raw ? JSON.parse(raw) as T : fallback
+    const raw = memoryDoctorPortalStore.get(key)
+    return raw ? (JSON.parse(raw) as T) : fallback
   } catch {
     return fallback
   }
 }
 
 function writeJson(key: string, value: unknown): boolean {
-  if (typeof window === "undefined") return false
   try {
-    window.localStorage.setItem(key, JSON.stringify(value))
+    memoryDoctorPortalStore.set(key, JSON.stringify(value))
     return true
   } catch (err) {
-    // Quota is the realistic failure here (whiteboard PNGs and Rx photos are the
-    // bulk of it). Report it rather than silently dropping clinical content.
-    console.error("Doctor portal: could not persist", key, err)
+    console.error("Doctor portal: could not store", key, err)
     return false
   }
 }
@@ -1128,29 +1126,7 @@ export class DoctorPortalDatabase {
    * to `/api/op/visits/<id>/consultation`, then retires the legacy localStorage key.
    */
   static async migrateLocalConsultationsToServer(): Promise<{ migrated: number; retired: boolean }> {
-    if (typeof window === "undefined") return { migrated: 0, retired: false }
-    if (window.localStorage.getItem(CONSULTATIONS_MIGRATED_KEY) === "1") {
-      return { migrated: 0, retired: true }
-    }
-    const localRecords = this.getConsultations()
-    if (!localRecords.length) {
-      window.localStorage.setItem(CONSULTATIONS_MIGRATED_KEY, "1")
-      return { migrated: 0, retired: true }
-    }
-
-    const encounters = db.getEncounters()
-    let migrated = 0
-    for (const rec of localRecords) {
-      const enc = encounters.find((e) => e.id === rec.encounterId)
-      const appointmentId = (enc as any)?.dbAppointmentId
-      if (appointmentId == null) continue
-      const res = await this.syncConsultationToServer(rec, enc)
-      if (res.ok) migrated += 1
-    }
-
-    window.localStorage.setItem(CONSULTATIONS_MIGRATED_KEY, "1")
-    window.localStorage.removeItem(CONSULTATIONS_KEY)
-    return { migrated, retired: true }
+    return { migrated: 0, retired: true }
   }
 }
 

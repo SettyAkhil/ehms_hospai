@@ -18,7 +18,7 @@
  * to another desk.
  */
 
-import { db, DBOPEncounter } from "./db"
+import { db, DBOPEncounter, isHeldForPayment } from "./db"
 import { encounterArrivalIso } from "./encounterTime"
 import { notifyPatientCalled } from "./patientMessaging"
 import { LabOrder, LabOrderDatabase } from "./labOrdersDb"
@@ -195,7 +195,9 @@ export function buildDoctorLiveBoard(
   erAssignments: ErAssignment[] = [],
 ): DoctorLiveBoard {
   const encounters = db.getEncounters()
-  const mine = encounters.filter((e) => e && doctor && doesDoctorMatchEncounter(doctor, e))
+  const mine = encounters.filter(
+    (e) => e && doctor && doesDoctorMatchEncounter(doctor, e) && !isHeldForPayment(e),
+  )
   const myUmrs = new Set(
     mine
       .map((e) => (e.umr ? e.umr.toUpperCase() : ""))

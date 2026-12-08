@@ -19,6 +19,12 @@
  */
 // @ts-expect-error - plain JS module shared with the server
 import { describeBase, mergeValues } from "../../server/sync/merge.mjs"
+import {
+  getVolatileSnapshotEntries,
+  registerVolatileWriteHook,
+  setVolatileFromRemote,
+  volatileGetItem,
+} from "./volatileStore"
 
 const ALLOW = /^(hospai_|hosp_|hrms_|hms_|icu\.)/
 
@@ -61,7 +67,7 @@ interface SyncEvent {
   origin?: string
 }
 
-const PUSH_DELAY_MS = 80
+const PUSH_DELAY_MS = 0
 
 export function startServerSync(): void {
   if (typeof window === "undefined" || (window as any).__hospaiSync) return
@@ -90,6 +96,8 @@ export function startServerSync(): void {
   ;(window as any).__hospaiSync = { status, dirty, synced }
 
   const readLocal = (key: string): string | null => {
+    const ramVal = volatileGetItem(key)
+    if (ramVal !== null) return ramVal
     try {
       return origGet.call(ls, key)
     } catch {
@@ -99,8 +107,17 @@ export function startServerSync(): void {
   const writeLocal = (key: string, value: string | null) => {
     applying = true
     try {
-      if (value === null) origRemove.call(ls, key)
-      else origSet.call(ls, key, value)
+      setVolatileFromRemote(key, value)
+      let hasLs = false
+      try {
+        hasLs = origGet.call(ls, key) !== null
+      } catch {
+        hasLs = false
+      }
+      if (hasLs) {
+        if (value === null) origRemove.call(ls, key)
+        else origSet.call(ls, key, value)
+      }
     } catch (err) {
       console.warn("[sync] could not store", key, err)
     } finally {
@@ -141,11 +158,12 @@ export function startServerSync(): void {
     if (has(/rad_|radiology/)) fire("hospai_rad_workflow_updated")
     if (has(/bed|inpatient|discharged/)) fire("hospai_beds_updated")
     if (has(/er_bed|bed_request|er_/)) fire("hospai_bed_request_updated")
-    if (has(/hospai_db_encounters/)) fire("hospai_encounter_updated")
+    if (has(/hospai_db_/)) fire("hospai_encounter_updated")
+    window.dispatchEvent(new CustomEvent("hospai_sync_updated", { detail: { keys } }))
   }
   const notify = (key: string) => {
     pendingNotify.add(key)
-    if (notifyTimer === null) notifyTimer = window.setTimeout(flushNotify, 30)
+    if (notifyTimer === null) notifyTimer = window.setTimeout(flushNotify, 0)
   }
 
   // ── remote -> local ────────────────────────────────────────────────────────
@@ -258,6 +276,15 @@ export function startServerSync(): void {
     }
   }
 
+  registerVolatileWriteHook((key, value) => {
+    if (applying || !isSyncedKey(key)) return
+    if (synced.get(key)?.raw === value) dirty.delete(key)
+    else {
+      dirty.add(key)
+      schedulePush()
+    }
+  })
+
   // ── catch-up + live stream ─────────────────────────────────────────────────
   async function catchUp(initial = false) {
     try {
@@ -283,6 +310,9 @@ export function startServerSync(): void {
           for (let i = 0; i < ls.length; i++) {
             const k = ls.key(i)
             if (isSyncedKey(k)) stale.push(k)
+          }
+          for (const [k] of getVolatileSnapshotEntries()) {
+            if (isSyncedKey(k) && !stale.includes(k)) stale.push(k)
           }
           for (const k of stale) {
             writeLocal(k, null)
@@ -311,6 +341,9 @@ export function startServerSync(): void {
           const k = ls.key(i)
           if (isSyncedKey(k) && !onServer.has(k)) dirty.add(k)
         }
+        for (const [k] of getVolatileSnapshotEntries()) {
+          if (isSyncedKey(k) && !onServer.has(k)) dirty.add(k)
+        }
       } else {
         for (const ev of body.events) applyRemote(ev)
         if (body.ver > lastVer) lastVer = body.ver
@@ -323,6 +356,52 @@ export function startServerSync(): void {
     }
   }
 
+  // Live push stream (SSE) + long-poll fallback so updates arrive immediately without refresh.
+  let sse: EventSource | null = null
+  let sseOpen = false
+  let safetyTimer: number | null = null
+
+  function startStream() {
+    if (typeof EventSource === "undefined" || sse) return
+    try {
+      sse = new EventSource(`/sync-api/stream?since=${lastVer}`, { withCredentials: true })
+      sse.onopen = () => {
+        sseOpen = true
+        status.online = true
+      }
+      sse.onmessage = (msg) => {
+        try {
+          const ev = JSON.parse(msg.data) as SyncEvent
+          if (!ev || typeof ev.key !== "string") return
+          if (ev.ver > lastVer) lastVer = ev.ver
+          const mine = synced.get(ev.key)
+          if (mine && mine.ver >= ev.ver) return
+          applyRemote(ev)
+          if (pendingNotify.size) {
+            if (notifyTimer !== null) {
+              window.clearTimeout(notifyTimer)
+              notifyTimer = null
+            }
+            flushNotify()
+          }
+        } catch {
+          /* ignore malformed frame */
+        }
+      }
+      sse.onerror = () => {
+        sseOpen = false
+      }
+    } catch {
+      sse = null
+      sseOpen = false
+    }
+    if (safetyTimer === null) {
+      safetyTimer = window.setInterval(() => {
+        if (ready && !sseOpen) void catchUp(false)
+      }, 1500)
+    }
+  }
+
   // Long-poll loop: the request stays open until the server has something new, so a
   // change made by another user arrives immediately, through any proxy or tunnel.
   let polling = false
@@ -332,8 +411,8 @@ export function startServerSync(): void {
     while (true) {
       try {
         const ctl = new AbortController()
-        const t = window.setTimeout(() => ctl.abort(), 40000)
-        const res = await fetch(`/sync-api/changes?since=${lastVer}&wait=25`, {
+        const t = window.setTimeout(() => ctl.abort(), 20000)
+        const res = await fetch(`/sync-api/changes?since=${lastVer}&wait=15`, {
           credentials: "same-origin",
           cache: "no-store",
           signal: ctl.signal,
@@ -343,6 +422,11 @@ export function startServerSync(): void {
           status.online = false
           status.lastError = "not signed in"
           polling = false
+          if (sse) {
+            sse.close()
+            sse = null
+            sseOpen = false
+          }
           window.setTimeout(boot, 4000)
           return
         }
@@ -359,23 +443,43 @@ export function startServerSync(): void {
       } catch (err: any) {
         status.online = false
         status.lastError = String(err?.message || err)
-        await new Promise((r) => window.setTimeout(r, 2000))
+        await new Promise((r) => window.setTimeout(r, 300))
       }
     }
   }
 
+  let booting = false
+  let recheckAuth = false
   async function boot() {
-    const ok = await catchUp(!ready)
-    if (!ok) {
-      window.setTimeout(boot, 4000)
+    if (booting) {
+      recheckAuth = true
       return
     }
-    if (!ready) {
-      ready = true
-      if (dirty.size) schedulePush(0)
+    booting = true
+    try {
+      const ok = await catchUp(!ready)
+      if (!ok) {
+        window.setTimeout(boot, 4000)
+        return
+      }
+      if (!ready) {
+        ready = true
+        if (dirty.size) schedulePush(0)
+      }
+      startStream()
+      void longPoll()
+    } finally {
+      booting = false
+      if (recheckAuth) {
+        recheckAuth = false
+        void boot()
+      }
     }
-    void longPoll()
   }
+
+  window.addEventListener("hospai_auth_changed", () => {
+    void boot()
+  })
 
   window.addEventListener("online", () => {
     if (ready) {
@@ -385,6 +489,9 @@ export function startServerSync(): void {
   })
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && ready) void catchUp(false)
+  })
+  window.addEventListener("focus", () => {
+    if (ready) void catchUp(false)
   })
 
   void boot()

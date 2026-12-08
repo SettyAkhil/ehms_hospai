@@ -4,6 +4,8 @@ from functools import wraps
 
 from flask import g, jsonify, request
 
+from utils.database import set_current_tenant
+
 from core.auth import (
     ADMIN_ROUTE_AUTH_COOKIE_NAME,
     SESSION_COOKIE_NAME,
@@ -22,6 +24,7 @@ def require_session(view):
         if not user:
             return jsonify({"error": "Authentication required"}), 401
         g.current_user = user
+        set_current_tenant(user.get("hospital_id"))
         return view(*args, **kwargs)
 
     return wrapper
@@ -104,9 +107,10 @@ def session_cookie_settings():
     is_https = (
         request.is_secure or os.getenv("SESSION_COOKIE_SECURE", "").lower() == "true"
     )
-    same_site = os.getenv("SESSION_COOKIE_SAMESITE", "Lax")
+    default_same_site = "Strict" if is_https else "Lax"
+    same_site = os.getenv("SESSION_COOKIE_SAMESITE", default_same_site)
     if same_site not in ("Lax", "Strict", "None"):
-        same_site = "Lax"
+        same_site = default_same_site
     return {
         "httponly": True,
         "secure": is_https,

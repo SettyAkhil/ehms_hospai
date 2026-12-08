@@ -222,10 +222,10 @@ def main():
     ap.add_argument("--only", nargs="*", help="source ids, e.g. SRC_126")
     args = ap.parse_args()
 
-    from utils.database import DATABASE_URL, _normalize_database_url
+    from utils.database import DATABASE_ADMIN_URL, _normalize_database_url
     from modules.smartrx import migrate
 
-    conn = psycopg2.connect(_normalize_database_url(DATABASE_URL))
+    conn = psycopg2.connect(_normalize_database_url(DATABASE_ADMIN_URL))
     migrate.run(conn)
     t0 = time.time()
     print(f"Indexing guidelines from {KNOWLEDGE_ROOT}")

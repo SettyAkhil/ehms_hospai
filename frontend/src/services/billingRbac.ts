@@ -4,6 +4,8 @@
  * and immutable financial audit trail.
  */
 
+import { volatileGetItem, volatileSetItem } from "../lib/volatileStore"
+
 export type BillingRole = "billing_manager" | "billing_specialist" | "cashier" | "claims_specialist" | "ar_specialist" | "dept_billing" | "hospital_admin" | "finance_accounting"
 
 export type BillingDepartmentScope = "All" | "Emergency" | "Inpatient" | "ICU" | "Surgery" | "Outpatient" | "Radiology" | "Laboratory"
@@ -373,7 +375,7 @@ const INITIAL_SEED_AR_ACTIVITIES: ArCollectionActivity[] = []
 export class BillingRbacManager {
   private static load<T,>(key: string, fallback: T): T {
     try {
-      const raw = localStorage.getItem(key)
+      const raw = volatileGetItem(key)
       if (!raw) return fallback
       return JSON.parse(raw)
     } catch {
@@ -383,7 +385,7 @@ export class BillingRbacManager {
 
   private static save<T,>(key: string, data: T): void {
     try {
-      localStorage.setItem(key, JSON.stringify(data))
+      volatileSetItem(key, JSON.stringify(data))
       if (typeof window !== "undefined") {
         window.dispatchEvent(new CustomEvent("hospital_billing_rbac_updated"))
       }

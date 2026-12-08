@@ -159,7 +159,7 @@ def _patient_input_error(payload, partial=False):
 @patients_bp.get("/api/patients")
 @require_permissions("patients.read")
 def patients_list():
-    query = (request.args.get("q") or "").strip()
+    query = (request.args.get("q") or request.args.get("search") or "").strip()
     care_type = (request.args.get("care_type") or request.args.get("type") or "all").strip()
     hospital_id = current_hospital_id()
 

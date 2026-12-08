@@ -1,3 +1,5 @@
+import { volatileGetItem, volatileSetItem } from "../lib/volatileStore"
+
 export interface AppRole {
   id: string
 
@@ -517,7 +519,7 @@ export class RoleDatabase {
     if (typeof window === "undefined") return INITIAL_ROLES
 
     try {
-      const stored = window.localStorage.getItem(ROLES_STORAGE_KEY)
+      const stored = volatileGetItem(ROLES_STORAGE_KEY)
 
       if (!stored) {
         window.localStorage.setItem(
@@ -530,7 +532,7 @@ export class RoleDatabase {
 
       const parsed: AppRole[] = JSON.parse(stored)
       if (!Array.isArray(parsed) || parsed.length === 0) {
-        window.localStorage.setItem(ROLES_STORAGE_KEY, JSON.stringify(INITIAL_ROLES))
+        volatileSetItem(ROLES_STORAGE_KEY, JSON.stringify(INITIAL_ROLES))
         return INITIAL_ROLES
       }
 
@@ -583,7 +585,7 @@ export class RoleDatabase {
     if (typeof window === "undefined") return
 
     try {
-      window.localStorage.setItem(ROLES_STORAGE_KEY, JSON.stringify(roles))
+      volatileSetItem(ROLES_STORAGE_KEY, JSON.stringify(roles))
       window.dispatchEvent(new Event("rbac_roles_updated"))
     } catch (e) {
       console.error("Failed to save roles", e)
@@ -596,10 +598,10 @@ export class RoleDatabase {
     if (typeof window === "undefined") return initial
 
     try {
-      const stored = window.localStorage.getItem(USERS_STORAGE_KEY)
+      const stored = volatileGetItem(USERS_STORAGE_KEY)
 
       if (!stored) {
-        window.localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(initial))
+        volatileSetItem(USERS_STORAGE_KEY, JSON.stringify(initial))
         return initial
       }
 
@@ -634,7 +636,7 @@ export class RoleDatabase {
       }
 
       if (filtered.length !== users.length) {
-        window.localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(filtered))
+        volatileSetItem(USERS_STORAGE_KEY, JSON.stringify(filtered))
       }
 
       const userMap = new Map<string, AppUser>()
@@ -648,7 +650,7 @@ export class RoleDatabase {
       // Ensure all doctors from Doctor Master (hospai_doctor_master_v3) are automatically
       // registered as active AppUsers with assigned roles and credentials
       try {
-        const storedDocs = window.localStorage.getItem("hospai_doctor_master_v3")
+        const storedDocs = volatileGetItem("hospai_doctor_master_v3")
         if (storedDocs) {
           const docs: Array<{
             id: string
@@ -735,7 +737,7 @@ export class RoleDatabase {
     if (typeof window === "undefined") return
 
     try {
-      window.localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users))
+      volatileSetItem(USERS_STORAGE_KEY, JSON.stringify(users))
 
       window.dispatchEvent(new Event("rbac_users_updated"))
     } catch (e) {
@@ -851,8 +853,8 @@ export class RoleDatabase {
       try {
         const stored =
           typeof window !== "undefined"
-            ? window.localStorage.getItem("hospai_doctor_master_v3") ||
-              window.localStorage.getItem("hospai_doctor_master")
+            ? volatileGetItem("hospai_doctor_master_v3") ||
+              volatileGetItem("hospai_doctor_master")
             : null
         if (stored) {
           const docs: Array<{

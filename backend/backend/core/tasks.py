@@ -1,11 +1,12 @@
 from celery import shared_task
-from utils.database import store_document_embedding
+from utils.database import for_hospital, store_document_embedding
 import logging
 
 logger = logging.getLogger(__name__)
 
 
 @shared_task
+@for_hospital
 def process_document_embedding_task(
     source_table: str,
     source_id: int,

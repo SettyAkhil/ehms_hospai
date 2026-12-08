@@ -453,6 +453,7 @@ export default function OPWorkflow({
   // Check if Doctor has already finished consultation
   const hasDoctorConsulted =
     (patient.status === "Consultation Completed" ||
+      patient.status === "Awaiting Billing" ||
       patient.status === "OP Completed") &&
     ((patient.prescription && patient.prescription.length > 0) ||
       Boolean(patient.diagnosis?.trim()))
@@ -463,6 +464,11 @@ export default function OPWorkflow({
       setCurrentStep(initialStep)
     }
   }, [initialStep])
+
+  const activeEncounterIdRef = useRef<string>(patient.id)
+  useEffect(() => {
+    activeEncounterIdRef.current = patient.id
+  }, [patient.id])
 
   // Load active encounter on mount or when initialEncounterId changes
   useEffect(() => {
@@ -476,7 +482,7 @@ export default function OPWorkflow({
     const unsub = db.subscribe(() => {
       const latestEncs = refreshDb()
       if (latestEncs.length > 0) {
-        const targetId = initialEncounterId || patient.id
+        const targetId = initialEncounterId || activeEncounterIdRef.current
         const active = targetId
           ? latestEncs.find((e) => e.id === targetId) || latestEncs[0]
           : latestEncs[0]
@@ -488,7 +494,7 @@ export default function OPWorkflow({
     return () => {
       unsub()
     }
-  }, [initialEncounterId, patient.id])
+  }, [initialEncounterId])
 
   const isFemaleGender = (sex?: string) => {
     const s = String(sex || "")
@@ -2460,13 +2466,6 @@ export default function OPWorkflow({
                       ) : (
                         <div className="bg-white/90 border border-amber-200 p-3 rounded text-[12px] text-amber-900 flex items-center justify-between">
                           <span>Patient has not completed vitals assessment at the Triage Station.</span>
-                          <button
-                            type="button"
-                            onClick={() => setCurrentStep(3)}
-                            className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px] rounded shadow-2xs cursor-pointer"
-                          >
-                            Record Vitals Now →
-                          </button>
                         </div>
                       )}
 

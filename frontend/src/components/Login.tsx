@@ -34,6 +34,7 @@ interface LoginSummary {
   active_staff: number
   available_modules: number
   security: string
+  maintenance_mode?: boolean
 }
 
 export interface LoginUserData {
@@ -681,6 +682,21 @@ export default function Login({ onLogin }: LoginProps) {
             </div>
 
             <div className="px-4 sm:px-6 pt-4 sm:pt-5 pb-5 sm:pb-6">
+              {loginSummary?.maintenance_mode && (
+                <div
+                  role="status"
+                  className="bg-amber-50 border border-amber-300 border-l-[3px] border-l-amber-600 text-amber-900 text-[12.5px] px-3.5 py-2.5 mb-4 flex items-start gap-2"
+                >
+                  <TriangleAlert className="w-4 h-4 flex-shrink-0 mt-px text-amber-600" />
+                  <div>
+                    <div className="font-bold">System is in Maintenance Mode</div>
+                    <div className="text-[11.5px] text-amber-800">
+                      Only Super Admins can log in right now. Please contact Admin for assistance.
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {error && (
                 <div
                   key={errorNonce}

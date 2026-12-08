@@ -98,3 +98,35 @@ def estimate(strength, dosage, frequency, resolved_strengths=()) -> DoseEstimate
         else:
             est.daily_mg = est.single_mg * per_day
     return est
+
+
+_SEGMENT_MASS = re.compile(r"(\d+(?:\.\d+)?)\s*(mg|mcg|microgram|micrograms|ug|µg|g|gm)\b(?!\s*/)", re.I)
+_DOSE_FORM_TAIL = re.compile(
+    r"\s+(?:oral|film|coated|chewable|dispersible|effervescent|modified|prolonged|extended|delayed|gastro|soluble|tablet|tablets|capsule|capsules|"
+    r"solution|suspension|powder|injection|syrup|cream|ointment|gel|drops|lotion|patch|suppository|inhalation|vial|ampoule|sachet|granules)\b.*$", re.I)
+
+
+def ingredient_strengths_mg(generic_name, ingredient_labels):
+    """Per-ingredient strength (mg per unit) of a combination product, read from its generic name; None unless every one is certain.
+
+    "Paracetamol 325 mg and tramadol hydrochloride 37.5 mg oral tablet" -> {"paracetamol": 325.0, "tramadol": 37.5}.
+    Anything unusual returns None, so the caller reports the product as not summed instead of guessing: a concentration
+    ("mg/mL"), a segment that names no (or two) known ingredients, a missing strength, or a different number of
+    segments than ingredients.
+    """
+    labels = [str(l).strip().lower() for l in ingredient_labels if str(l).strip()]
+    text = _DOSE_FORM_TAIL.sub("", str(generic_name or "").strip())
+    if len(labels) < 2 or not text or "/" in text:
+        return None
+    segments = [s for s in re.split(r"\s+and\s+|\s*\+\s*", text, flags=re.I) if s.strip()]
+    if len(segments) != len(labels):
+        return None
+    out = {}
+    for seg in segments:
+        named = [l for l in labels if re.search(r"\b" + re.escape(l) + r"\b", seg.lower())]
+        mass = _SEGMENT_MASS.search(seg)
+        if len(named) != 1 or mass is None or named[0] in out:
+            return None
+        unit = mass.group(2).lower()
+        out[named[0]] = float(mass.group(1)) * {"mg": 1.0, "g": 1000.0, "gm": 1000.0, "mcg": 0.001, "microgram": 0.001, "micrograms": 0.001, "ug": 0.001, "µg": 0.001}[unit]
+    return out if len(out) == len(labels) else None

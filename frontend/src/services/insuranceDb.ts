@@ -9,6 +9,7 @@
 
 import { InsuranceSync } from "./insuranceSync"
 import { buildClaimEmailPackage } from "./insuranceEmailTemplate"
+import { volatileGetItem, volatileSetItem } from "../lib/volatileStore"
 import { settlementPosition } from "../utils/settlementMath"
 import { SHORTFALL_KINDS } from "../types/insurance"
 import { INSURANCE_PERMISSIONS, insuranceCan, type InsurancePermission } from "./roleDb"
@@ -591,7 +592,7 @@ const PRE_FINAL: InsuranceClaimStatus[] = [
 export class InsuranceEngineService {
   private static getItem<T>(key: string, fallback: T): T {
     try {
-      const data = localStorage.getItem(key)
+      const data = volatileGetItem(key)
       return data ? JSON.parse(data) : fallback
     } catch {
       return fallback
@@ -600,9 +601,9 @@ export class InsuranceEngineService {
 
   private static setItem<T>(key: string, value: T): void {
     try {
-      localStorage.setItem(key, JSON.stringify(value))
+      volatileSetItem(key, JSON.stringify(value))
     } catch {
-      // storage quota -- keep working in memory
+      // keep working in memory
     }
     // Same tab (BroadcastChannel never delivers to its sender) and other tabs.
     listeners.forEach((l) => l())
@@ -657,9 +658,9 @@ export class InsuranceEngineService {
           })
         }
         try {
-          localStorage.setItem(key, JSON.stringify(items))
+          volatileSetItem(key, JSON.stringify(items))
         } catch {
-          /* storage quota -- keep working in memory */
+          /* keep working in memory */
         }
       },
     )
@@ -1026,7 +1027,11 @@ export class InsuranceEngineService {
     const rawCases = this.getItem<ComprehensiveClaimRecord[]>(STORAGE_KEY_CASES, [])
     const suppressed = this.getSuppressedBillingIds()
     const cases = rawCases.filter(
-      (c) => !SUPPRESSED_CASE_IDS.has(c.id) && (!c.billingClaimId || !suppressed.has(c.billingClaimId)),
+      (c) =>
+        !SUPPRESSED_CASE_IDS.has(c.id) &&
+        (!c.billingClaimId || !suppressed.has(c.billingClaimId)) &&
+        !/^DEMO-/i.test(String(c.patientId || "")) &&
+        !/^DEMO-/i.test(String(c.mrn || "")),
     )
     let changed = cases.length !== rawCases.length
     cases.forEach((c) => {
@@ -1282,7 +1287,7 @@ export class InsuranceEngineService {
 
     if (changed) {
       try {
-        localStorage.setItem(STORAGE_KEY_CASES, JSON.stringify(cases))
+        volatileSetItem(STORAGE_KEY_CASES, JSON.stringify(cases))
       } catch { }
     }
     return cases

@@ -111,25 +111,7 @@ export class OpReportsService {
    * Last 30 Days, This Month, Last Month) reflect realistic data.
    */
   public static ensureLongitudinalData(): void {
-    if (typeof window === "undefined") return
-    try {
-      const raw = localStorage.getItem("hospai_db_encounters_v1")
-      if (raw) {
-        const parsed = JSON.parse(raw)
-        if (Array.isArray(parsed)) {
-          const cleaned = parsed.filter((e) => !e.id || !e.id.startsWith("ENC-REP-"))
-          if (cleaned.length !== parsed.length) {
-            localStorage.setItem(
-              "hospai_db_encounters_v1",
-              JSON.stringify(cleaned),
-            )
-          }
-        }
-      }
-      localStorage.setItem(STORAGE_SEEDED_HISTORICAL_KEY, "true")
-    } catch (e) {
-      // ignore
-    }
+    /* No-op: OP reports read live in-memory & server encounters without localStorage caching. */
   }
 
   public static getEncounterDate(enc: DBOPEncounter): string {

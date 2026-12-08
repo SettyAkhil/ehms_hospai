@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   evaluatePrescription,
+  fetchSmartRxAiReview,
   medicationItems,
   requestSignature,
   type MedicationLine,
+  type SmartRxAiReview,
   type SmartRxOutcome,
   type SmartRxPatient,
 } from "../services/smartrx"
@@ -11,6 +13,8 @@ import {
 export interface SmartRxState {
   status: "idle" | "loading" | "ready"
   outcome?: SmartRxOutcome
+  aiLoading?: boolean
+  aiReview?: SmartRxAiReview | null
   /** The exact question the outcome answers. An outcome is only trusted for a prescription with the same signature. */
   signature?: string
 }
@@ -29,9 +33,18 @@ export function useSmartRx(patient: SmartRxPatient | null, medications: Medicati
   const run = useCallback(
     async (target: SmartRxPatient, meds: MedicationLine[], sig: string): Promise<SmartRxOutcome> => {
       const mine = ++sequence.current
-      setState((prev) => ({ ...prev, status: "loading" }))
+      setState((prev) => ({ ...prev, status: "loading", aiLoading: false, aiReview: null }))
       const outcome = await evaluatePrescription(target, meds)
-      if (mine === sequence.current) setState({ status: "ready", outcome, signature: sig })
+      if (mine === sequence.current) {
+        setState({ status: "ready", outcome, signature: sig, aiLoading: outcome.kind === "ok", aiReview: null })
+        if (outcome.kind === "ok") {
+          void fetchSmartRxAiReview(target, meds).then((aiReview) => {
+            if (mine === sequence.current) {
+              setState((prev) => ({ ...prev, aiLoading: false, aiReview }))
+            }
+          })
+        }
+      }
       return outcome
     },
     [],

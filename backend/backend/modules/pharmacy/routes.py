@@ -33,9 +33,28 @@ pharmacy_bp = Blueprint("pharmacy", __name__)
 @pharmacy_bp.get("/api/pharmacy/inventory")
 @require_permissions("pharmacy.read")
 def pharmacy_inventory_list():
-    return jsonify(
-        {"items": rows_to_dicts(list_inventory_items(hospital_id=current_hospital_id()))}
-    )
+    items = rows_to_dicts(list_inventory_items(hospital_id=current_hospital_id()))
+    search = (request.args.get("search") or request.args.get("q") or "").strip().lower()
+    if search:
+        items = [
+            it for it in items
+            if search in str(it.get("medicine_name") or "").lower()
+            or search in str(it.get("generic_name") or "").lower()
+            or search in str(it.get("category") or "").lower()
+        ]
+    limit = request.args.get("limit", type=int)
+    if limit is not None:
+        if limit < 1 or limit > 500:
+            return jsonify({"error": "limit must be between 1 and 500"}), 400
+        page = max(request.args.get("page", default=1, type=int) or 1, 1)
+        start = (page - 1) * limit
+        return jsonify({
+            "items": items[start:start + limit],
+            "total": len(items),
+            "page": page,
+            "limit": limit,
+        })
+    return jsonify({"items": items})
 
 
 @pharmacy_bp.post("/api/pharmacy/inventory")

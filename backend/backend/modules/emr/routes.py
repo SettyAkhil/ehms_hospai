@@ -556,8 +556,8 @@ def log_access():
         with get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                "INSERT INTO emr_access_logs (patient_id, doctor_id, action) VALUES (%s, %s, %s)",
-                (patient_id, g.current_user.get("id"), action),
+                "INSERT INTO emr_access_logs (patient_id, doctor_id, action, hospital_id) VALUES (%s, %s, %s, %s)",
+                (patient_id, g.current_user.get("id"), action, g.current_user.get("hospital_id")),
             )
             conn.commit()
     return jsonify({"status": "ok"})

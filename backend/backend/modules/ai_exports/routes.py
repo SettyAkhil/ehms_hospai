@@ -11,6 +11,7 @@ from ai.service import (
 )
 from core.export import generate_pdf, generate_word
 from core.storage import ObjectStorage
+from ai import guard as ai_guard
 from flask import Blueprint, jsonify, request, g, send_file
 from werkzeug.exceptions import BadRequest
 import os
@@ -84,9 +85,13 @@ def transcribe_clinical_audio():
     language = (request.form.get("language") or "").strip() or None
     prompt = (request.form.get("prompt") or "").strip() or None
     try:
-        text = transcribe_audio(content, filename=uploaded_file.filename, language=language, prompt=prompt)
+        # Whisper runs inside this worker: a few at a time, so a queue of recordings cannot take the threads that patient care needs.
+        text = ai_guard.guarded("whisper", transcribe_audio, content, filename=uploaded_file.filename, language=language, prompt=prompt)
     except ImportError:
         return jsonify({"error": "Speech-to-text is not installed on the hospital server (faster-whisper)."}), 503
+    except ai_guard.AiUnavailable as exc:
+        return (jsonify({"error": "Speech-to-text is busy or unavailable; type the note or try again in a moment.", "reason": exc.reason}),
+                503, {"Retry-After": "5"})
     return jsonify({"text": text})
 
 
@@ -112,7 +117,7 @@ def clean_clinical_transcript():
                 "Fix only medical spelling, drug names, dosages, and punctuation in this clinical transcript. "
                 "Do not add or invent any clinical facts. Return only the corrected text:\n\n" + text[:4000]
             )
-            cleaned = generate_text(prompt)
+            cleaned = ai_guard.guarded("vllm", generate_text, prompt, timeout=ai_guard.review_timeout() * 2)
             if cleaned and cleaned.strip():
                 return jsonify({"text": cleaned.strip(), "provider": "vllm"})
     except Exception:

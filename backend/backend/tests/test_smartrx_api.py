@@ -73,6 +73,9 @@ def db():
         pytest.skip(f"database not reachable: {exc}")
     conn.autocommit = True
     cur = conn.cursor()
+    # a direct connection stands in for "a request for hospital 1": row-level security reads this setting (a test that needs another
+    # hospital sets it itself). On a database without row-level security it changes nothing.
+    cur.execute("SELECT set_config('app.current_hospital_id', '1', false)")
     knowledge.reset_cache()
     try:
         kb = knowledge.get_knowledge(cur)
@@ -81,6 +84,22 @@ def db():
         pytest.skip(f"smartrx knowledge not loaded: {exc}")
     yield cur, kb
     conn.close()
+
+
+@pytest.fixture
+def owner_cursor():
+    """The table owner, autocommit: for test set-up and clean-up that touches another hospital's rows, which the runtime role cannot see."""
+    import psycopg2
+    from utils.database import DATABASE_ADMIN_URL, _normalize_database_url
+    conn = psycopg2.connect(_normalize_database_url(DATABASE_ADMIN_URL), connect_timeout=3)
+    conn.autocommit = True
+    yield conn.cursor()
+    conn.close()
+
+
+def as_hospital(cur, hospital_id):
+    """Make a direct connection act for another hospital (row-level security reads this setting)."""
+    cur.execute("SELECT set_config('app.current_hospital_id', %s, false)", (str(hospital_id),))
 
 
 def run(db, items, hospital_id=1, kb=None, **payload):
@@ -271,18 +290,18 @@ def test_empty_prescription(db):
 
 @pytest.fixture
 def fixture_schema(db):
+    """Stand-in patient tables for one test: session-local TEMPORARY tables shadow the real ones (no schema, no special privilege,
+    nothing left behind), so this works for the limited runtime role as well as for a superuser."""
     cur, _ = db
-    cur.execute("DROP SCHEMA IF EXISTS smartrx_fixture CASCADE")
-    cur.execute("CREATE SCHEMA smartrx_fixture")
-    cur.execute("SET search_path TO smartrx_fixture, public")
-    cur.execute("""CREATE TABLE patients (patient_id TEXT, hospital_id INT, age INT, dob DATE, gender TEXT,
+    cur.execute("""CREATE TEMP TABLE patients (patient_id TEXT, hospital_id INT, age INT, dob DATE, gender TEXT,
                    weight REAL, height REAL, pregnant INT DEFAULT 0, allergies TEXT)""")
-    cur.execute("CREATE TABLE medical_history (id SERIAL, patient_id TEXT, allergies TEXT)")
-    cur.execute("""CREATE TABLE icu_lab_results (id SERIAL, patient_id TEXT, test_name TEXT, value TEXT, unit TEXT,
+    cur.execute("CREATE TEMP TABLE medical_history (id SERIAL, patient_id TEXT, allergies TEXT)")
+    cur.execute("""CREATE TEMP TABLE icu_lab_results (id SERIAL, patient_id TEXT, test_name TEXT, value TEXT, unit TEXT,
                    created_at TIMESTAMP DEFAULT NOW())""")
+    cur.execute("SET search_path TO pg_temp, public")      # temporary tables first, so they shadow the real ones
     yield cur
     cur.execute("SET search_path TO public")
-    cur.execute("DROP SCHEMA smartrx_fixture CASCADE")
+    cur.execute("DROP TABLE IF EXISTS pg_temp.patients, pg_temp.medical_history, pg_temp.icu_lab_results")
     cur.execute("DELETE FROM smartrx.patient_allergy WHERE patient_id LIKE 'FIXTURE-%'")
 
 

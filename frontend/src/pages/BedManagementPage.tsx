@@ -1395,27 +1395,6 @@ export default function BedManagementPage({
           ? `ADM-${selectedBed.admission_id}`
           : `BED-${selectedBed.id}`
 
-        const claim = BillingDatabase.createClaim({
-          patientId,
-          patientName,
-          mrn: patientId.replace(/\D/g, "") || String(100000 + selectedBed.id),
-          age: selectedBed.patient_age || 45,
-          gender: (selectedBed.patient_gender as any) || "Other",
-          phone: selectedBed.patient_phone || "+91 98765 43210",
-          department: dept,
-          carePathway: `Inpatient Admission & Discharge (${selectedBed.ward} - Room ${selectedBed.room_no} / Bed ${selectedBed.bed_no})`,
-          encounterId: encId,
-          hospitalStayId: `STAY-${selectedBed.id}-${Date.now().toString().slice(-4)}`,
-          dateOfService: new Date().toISOString().split("T")[0],
-          insuranceProvider: "Self-Pay",
-          status: "Accepted",
-          items,
-          amountPaid: 0,
-          balanceDue: roomChargeTotal,
-          totalAmount: roomChargeTotal,
-          patientPortion: roomChargeTotal,
-        })
-
         try {
           BillingDatabase.createDepartmentCharge({
             patientId,
@@ -1425,15 +1404,12 @@ export default function BedManagementPage({
             encounterId: encId,
             items,
             status: "Invoiced in Central Billing",
-            invoiceId: claim.invoiceNo || claim.id,
+            invoiceId: `INV-IP-${selectedBed.admission_id || selectedBed.id}`,
             totalAmount: roomChargeTotal,
           })
         } catch {
           // best-effort
         }
-
-        BillingDatabase.setPreselectedClaimForBilling(claim.id || claim.invoiceNo)
-        BillingDatabase.emitUpdate()
       }
 
       await apiFetch(`/api/beds/${selectedBed.id}/release`, {

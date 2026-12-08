@@ -832,6 +832,7 @@ def symptom_ai_chat_history_clear():
 
 
 @symptom_ai_bp.post("/api/ai/suggest-medications")
+@require_permissions("patients.read")      # clinical decision support: a signed-in user who can read patients (it was open to anyone)
 def suggest_medications_endpoint():
     """
     Clinical Decision Support Endpoint:

@@ -66,10 +66,32 @@ def er_visits_list():
     active_only = request.args.get("active_only") == "true"
     user_perms = resolve_user_permissions(g.current_user)
     if "er.read" in user_perms:
-        visits = list_er_visits(
-            hospital_id=hospital_id, status=status, active_only=active_only
-        )
-        return jsonify({"visits": [dict(v) for v in visits]})
+        search = (request.args.get("search") or request.args.get("q") or "").strip().lower()
+        visits = [
+            dict(v) for v in list_er_visits(
+                hospital_id=hospital_id, status=status, active_only=active_only
+            )
+        ]
+        if search:
+            visits = [
+                v for v in visits
+                if search in str(v.get("patient_name") or "").lower()
+                or search in str(v.get("patient_id") or "").lower()
+                or search in str(v.get("chief_complaint") or "").lower()
+            ]
+        limit = request.args.get("limit", type=int)
+        if limit is not None:
+            if limit < 1 or limit > 500:
+                return jsonify({"error": "limit must be between 1 and 500"}), 400
+            page = max(request.args.get("page", default=1, type=int) or 1, 1)
+            start = (page - 1) * limit
+            return jsonify({
+                "visits": visits[start:start + limit],
+                "total": len(visits),
+                "page": page,
+                "limit": limit,
+            })
+        return jsonify({"visits": visits})
 
     # Allow doctors/clinicians without full ER module access to view ER visits assigned to them
     is_doctor_or_clinical = (
@@ -372,8 +394,9 @@ def er_visit_add_note(visit_id):
 
 def _set_er_status(visit_id, new_status, note):
     hospital_id = current_hospital_id()
+    payload = request.get_json(silent=True) or {}
     try:
-        update_er_visit_status(hospital_id, visit_id, new_status)
+        update_er_visit_status(hospital_id, visit_id, new_status, expected_version=payload.get("version"))
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 409
     if note:

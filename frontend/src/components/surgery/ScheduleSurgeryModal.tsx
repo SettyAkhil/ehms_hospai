@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from "react"
 import { getDoctorMaster } from "../../services/doctorMaster"
 import { SurgeryDatabase, UrgencyLevel } from "../../services/surgeryDb"
-import { getDoctorMaster } from "../../services/doctorMaster"
 import { BedDatabase, BedRecord } from "../../services/bedDb"
 import { apiFetch } from "../../lib/api"
 import { Btn } from "../shared"

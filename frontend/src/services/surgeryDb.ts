@@ -22,6 +22,7 @@
  */
 
 import { apiFetch } from "../lib/api"
+import { volatileReadJson, volatileWriteJson } from "../lib/volatileStore"
 
 export type SurgeryStatus =
   | "PAC Pending"
@@ -637,50 +638,18 @@ class SurgeryDbService {
   }
 
   private loadFromCache() {
-    try {
-      const raw = localStorage.getItem(CACHE_KEY)
-      if (raw) {
-        const parsed: SurgicalCase[] = JSON.parse(raw)
-        this.cases = (parsed || []).filter((c) => {
-          if (!c) return false
-          const pName = String(c.patientName || "").toLowerCase()
-          const mrn = String(c.mrn || "").toLowerCase()
-          const proc = String(c.procedureName || "").toLowerCase()
-          const surg = String(c.surgeon || "").toLowerCase()
-          if (
-            pName.includes("chopper") ||
-            pName.includes("demo") ||
-            pName.includes("test") ||
-            mrn.includes("er-pat-108029") ||
-            proc.includes("chopper") ||
-            surg.includes("adams") ||
-            surg.includes("rodriguez") ||
-            String(c.id).startsWith("SURG-10") ||
-            String(c.id).startsWith("SURG-11")
-          ) {
-            return false
-          }
-          return true
-        })
-        if (this.cases.length !== parsed.length) {
-          localStorage.setItem(CACHE_KEY, JSON.stringify(this.cases))
-        }
-      } else {
-        this.cases = []
-      }
-    } catch {
-      this.cases = []
-    }
+    const parsed = volatileReadJson<SurgicalCase[]>(CACHE_KEY, [])
+    this.cases = (parsed || []).filter(
+      (c) => c && !String(c.id).startsWith("SURG-10") && !String(c.id).startsWith("SURG-11"),
+    )
   }
 
   private saveToCache() {
-    try {
-      localStorage.setItem(CACHE_KEY, JSON.stringify(this.cases))
-      if (this.channel) {
+    volatileWriteJson(CACHE_KEY, this.cases)
+    if (this.channel) {
+      try {
         this.channel.postMessage({ type: "SURGERY_UPDATED", timestamp: Date.now() })
-      }
-    } catch {
-      // Storage fallback -- non-fatal, cache is a convenience only.
+      } catch {}
     }
   }
 

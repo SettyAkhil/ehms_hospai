@@ -273,26 +273,18 @@ LabOrderDatabase.subscribe(() => {
 
 // ─── ENTERPRISE LIS ENGINE ───────────────────────────────────────────────────
 
+import { volatileReadJson, volatileSetItem, volatileWriteJson } from "../lib/volatileStore"
+
 export class LabLisService {
   private static load<T>(key: string, fallback: T): T {
-    try {
-      const raw = localStorage.getItem(key)
-      if (!raw) return fallback
-      return JSON.parse(raw)
-    } catch {
-      return fallback
-    }
+    return volatileReadJson<T>(key, fallback)
   }
 
   private static save<T>(key: string, data: T): void {
-    try {
-      localStorage.setItem(key, JSON.stringify(data))
-      if (key === STORAGE_KEY_SPECIMENS) cachedSpecimens = data as any
-      if (key === STORAGE_KEY_CRITICAL_ALERTS) cachedCriticalAlerts = data as any
-      this.dispatchUpdate()
-    } catch (e) {
-      console.error("Failed to persist LIS data:", e)
-    }
+    volatileWriteJson(key, data)
+    if (key === STORAGE_KEY_SPECIMENS) cachedSpecimens = data as any
+    if (key === STORAGE_KEY_CRITICAL_ALERTS) cachedCriticalAlerts = data as any
+    this.dispatchUpdate()
   }
 
   static dispatchUpdate(): void {
@@ -413,9 +405,7 @@ export class LabLisService {
 
     const list = Array.from(specimenMap.values())
     if (mutated) {
-      try {
-        localStorage.setItem(STORAGE_KEY_SPECIMENS, JSON.stringify(list))
-      } catch {}
+      volatileSetItem(STORAGE_KEY_SPECIMENS, JSON.stringify(list))
     }
     cachedSpecimens = list
     return list

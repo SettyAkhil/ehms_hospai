@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from modules.smartrx import knowledge, provenance
-from test_smartrx_api import authed, client, db, run  # noqa: F401  (fixtures)
+from test_smartrx_api import authed, client, db, owner_cursor, run  # noqa: F401  (fixtures)
 
 BACKEND = Path(__file__).resolve().parents[1]
 SOURCES = {"SRC_001", "SRC_002"}
@@ -102,9 +102,9 @@ def test_health_reports_how_much_knowledge_is_sourced(client, db):
     assert "active_unsourced_drug_classes" in integ
 
 
-def test_hospital_policy_rows_are_marked_as_hospital_authored(monkeypatch, client, db):
+def test_hospital_policy_rows_are_marked_as_hospital_authored(monkeypatch, client, db, owner_cursor):
     import shared.session_auth as sa
-    cur, _ = db
+    cur = owner_cursor      # the row belongs to another hospital: the runtime role cannot see it, so the administrator inspects and cleans up
     user = {"id": 2, "username": "pharmacist", "hospital_id": 987655, "permissions": ["patients.read", "pharmacy.inventory.write"]}
     monkeypatch.setattr(sa, "get_session_user", lambda token: user if token == "ok" else None)
     try:

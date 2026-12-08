@@ -45,9 +45,9 @@ def main():
     ap.add_argument("--apply", action="store_true", help="actually delete (default is a dry run)")
     args = ap.parse_args()
     import psycopg2
-    from utils.database import DATABASE_URL, _normalize_database_url
+    from utils.database import DATABASE_ADMIN_URL, _normalize_database_url
 
-    conn = psycopg2.connect(_normalize_database_url(DATABASE_URL))
+    conn = psycopg2.connect(_normalize_database_url(DATABASE_ADMIN_URL))      # retention is owner maintenance, across hospitals
     try:
         counts = purge(conn.cursor(), args.days, args.apply, args.overrides_days)
         conn.commit()

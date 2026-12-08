@@ -1,19 +1,20 @@
 """Audit trail: every evaluation is logged, and acknowledgements of critical alerts are recorded with a reason."""
 import pytest
 
-from test_smartrx_api import authed, client, db  # noqa: F401  (fixtures)
+from test_smartrx_api import authed, client, db, owner_cursor  # noqa: F401  (fixtures)
 
 PATIENT = "AUDIT-TEST-1"
 
 
 @pytest.fixture
-def clean(db):
+def clean(db, owner_cursor):
     cur, _ = db
+    # the owner clears these rows: some are moved to another hospital by the tests, where the runtime role cannot see them
     for t in ("evaluation_log", "alert_override"):
-        cur.execute(f"DELETE FROM smartrx.{t} WHERE patient_id LIKE 'AUDIT-TEST-%'")
+        owner_cursor.execute(f"DELETE FROM smartrx.{t} WHERE patient_id LIKE 'AUDIT-TEST-%'")
     yield cur
     for t in ("evaluation_log", "alert_override"):
-        cur.execute(f"DELETE FROM smartrx.{t} WHERE patient_id LIKE 'AUDIT-TEST-%'")
+        owner_cursor.execute(f"DELETE FROM smartrx.{t} WHERE patient_id LIKE 'AUDIT-TEST-%'")
 
 
 def override(**kw):
@@ -52,7 +53,7 @@ def test_a_failing_log_write_never_hides_the_safety_result(client, clean, monkey
     assert res.status_code == 200 and res.get_json()["status"] == "ok"
 
 
-def test_override_is_recorded_listed_and_hospital_scoped(client, clean):
+def test_override_is_recorded_listed_and_hospital_scoped(client, clean, owner_cursor):
     c = authed(client)
     assert c.get(f"/api/smartrx/overrides?patient_id={PATIENT}").get_json()["items"] == []
     res = c.post("/api/smartrx/overrides", json=override())
@@ -62,7 +63,7 @@ def test_override_is_recorded_listed_and_hospital_scoped(client, clean):
     assert len(both) == 2 and both[0]["by"] == "tester"
     one = c.get(f"/api/smartrx/overrides?patient_id={PATIENT}&encounter_id=ENC-1").get_json()["items"]
     assert [o["alert_id"] for o in one] == ["allergy-0-PENICILLIN"]
-    clean.execute("UPDATE smartrx.alert_override SET hospital_id = 99 WHERE patient_id = %s", (PATIENT,))
+    owner_cursor.execute("UPDATE smartrx.alert_override SET hospital_id = 99 WHERE patient_id = %s", (PATIENT,))      # the administrator moves them
     assert c.get(f"/api/smartrx/overrides?patient_id={PATIENT}").get_json()["items"] == []     # another hospital's rows are invisible
 
 

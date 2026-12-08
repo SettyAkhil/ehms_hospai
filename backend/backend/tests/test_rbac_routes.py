@@ -99,8 +99,10 @@ def test_changing_credentials_needs_the_current_password():
 def test_session_carries_the_role_key():
     """A page reload restores the user from the session: without role_key every account looked like plain 'staff'."""
     src = open(os.path.join(ROOT, "core", "auth.py"), encoding="utf-8").read()
-    body = src[src.index("def get_session_user("):]
-    body = body[: body.index("\ndef ", 10)]
+    # the session row is read by _resolve_session_row, which get_session_user calls: together they must carry the role key
+    start = src.index("def _resolve_session_row(")
+    end = src.index("\ndef ", src.index("def get_session_user(") + 10)
+    body = src[start:end]
     assert "u.role_key" in body and '"role_key": row["role_key"]' in body
 
 

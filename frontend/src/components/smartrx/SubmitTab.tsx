@@ -11,6 +11,8 @@ const HINTS: Record<string, string> = {
   target: "Drug name, or a class code", parameter: "What the rule tests: eGFR, pregnancy status, serum potassium, classification, duration, route, dosage form",
   threshold: "The value from the guideline, e.g. 30", max_daily_mg: "Milligrams per day", max_single_mg: "Milligrams per dose", max_mg_per_kg_day: "mg per kg per day",
   max_doses_per_week: "Doses per week (e.g. 1 for a weekly drug)", requires_justification: "True or False",
+  trigger: "Causative drug or class code (e.g. amlodipine)", cascade: "Drug or class prescribed to treat the side effect (e.g. furosemide)",
+  adverse_effect: "Side effect being treated (e.g. pedal edema)", condition_name: "Human-readable condition name (e.g. G6PD deficiency)",
 }
 
 export default function SubmitTab({ draft, onSubmitted }: { draft: CitationDraft | null; onSubmitted: () => void }) {

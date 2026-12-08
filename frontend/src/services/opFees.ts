@@ -22,5 +22,5 @@ export function opRegistrationFee(enc: EncounterLike): number {
 export function opConsultationFee(enc: EncounterLike): number {
   if (isPaid(enc) && enc.billing?.consultationFee !== undefined) return Number(enc.billing.consultationFee) || 0
   const live = enc.assignedDoctor ? getDoctorConsultationFee(enc.assignedDoctor) : 0
-  return live > 0 ? live : Number(enc.billing?.consultationFee) || 0
+  return live > 0 ? live : Number(enc.billing?.consultationFee ?? (enc as any).consultationFee) || 0
 }

@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from "react"
 import RatesAndCharges from "./RatesAndCharges"
 import { toast } from "react-hot-toast"
-import { Stethoscope, Users as UsersIcon, ShieldCheck, CheckCircle2, XCircle, Clock } from "lucide-react"
+import { AlertTriangle, CheckCircle2, Clock, Download, ShieldCheck, Stethoscope, Users as UsersIcon, X, XCircle } from "lucide-react"
 import { PermissionRequestsApi, type PermissionRequestRecord } from "../services/permissionRequests"
 import DoctorsOverview from "./doctor/DoctorsOverview"
 import DoctorPortal from "./doctor/DoctorPortal"
 import DoctorAvailabilityDashboard from "./doctor/DoctorAvailabilityDashboard"
+import ConnectedDevicesPanel from "./admin/ConnectedDevicesPanel"
 import { DoctorAccount, getDoctorById } from "../services/doctorPortalDb"
 import {
   getDoctorMaster,
@@ -33,6 +34,147 @@ import {
   RADIOLOGY_MODALITIES,
 } from "../services/diagnosticTariffDb"
 import { AdminCredentialsModal } from "./AdminCredentialsModal"
+
+const WIPE_DEPARTMENT_OPTIONS: Array<{
+  id: string
+  label: string
+  description: string
+  prefixes: string[]
+  submodules: Array<{ id: string; label: string }>
+}> = [
+  {
+    id: "patients",
+    label: "Patients & Registration",
+    description: "Patient profiles, vitals, history, cards, consents",
+    prefixes: ["hospai_patients", "ehms_patients", "hospai_patient_", "hospai_op_card"],
+    submodules: [
+      { id: "patients.profiles", label: "Patient Profiles & Demographics" },
+      { id: "patients.vitals_history", label: "Vitals & Medical History" },
+      { id: "patients.cards_consents", label: "Patient Cards, Consents & Movements" },
+      { id: "patients.documents", label: "Documents & Certificates" },
+    ],
+  },
+  {
+    id: "opd",
+    label: "Outpatient (OPD) & Queue",
+    description: "Appointments, OP visits, clinical notes, orders",
+    prefixes: ["hospai_op_", "ehms_op_", "hospai_appointments", "hospai_queue"],
+    submodules: [
+      { id: "opd.appointments", label: "Appointments" },
+      { id: "opd.queue_timeline", label: "OPD Queue & Timeline" },
+      { id: "opd.encounters_notes", label: "Clinical Encounters & Notes" },
+      { id: "opd.orders_care", label: "Orders, Diagnosis & Care Plans" },
+    ],
+  },
+  {
+    id: "ipd_beds",
+    label: "Inpatient (IPD) & Bed Board",
+    description: "Admissions, bed allocations, wards, nursing notes",
+    prefixes: ["hospai_beds", "hospai_ipd", "hospai_admissions", "ehms_beds"],
+    submodules: [
+      { id: "ipd_beds.admissions", label: "IP Admissions & Transfers" },
+      { id: "ipd_beds.allocations", label: "Bed Allocations" },
+      { id: "ipd_beds.rooms", label: "Bed Master & Hospital Rooms" },
+      { id: "ipd_beds.nursing", label: "Nursing Notes & Shifts" },
+    ],
+  },
+  {
+    id: "er",
+    label: "Emergency (ER) & Ambulance",
+    description: "Triage, ER visits, trauma notes, ambulance dispatch",
+    prefixes: ["hospai_er_", "ehms_er_"],
+    submodules: [
+      { id: "er.triage_visits", label: "ER Triage, Vitals & Visits" },
+      { id: "er.clinical_orders", label: "ER Notes, Orders & Disposition" },
+      { id: "er.ambulance", label: "Ambulances & Dispatch" },
+    ],
+  },
+  {
+    id: "icu_ot",
+    label: "ICU & Surgery / OT",
+    description: "ICU flowsheets, ventilators, OT cases & surgeries",
+    prefixes: ["hospai_icu_", "hospai_ot_", "hospai_surgery_"],
+    submodules: [
+      { id: "icu_ot.icu_monitoring", label: "ICU Flowsheets, Labs & RASS" },
+      { id: "icu_ot.icu_support", label: "ICU Infusions & Ventilators" },
+      { id: "icu_ot.surgery_ot", label: "Surgery / OT Cases & Theatres" },
+    ],
+  },
+  {
+    id: "pharmacy",
+    label: "Pharmacy & SmartRx",
+    description: "Prescriptions, dispensing, stock, SmartRx logs",
+    prefixes: ["hospai_pharmacy", "ehms_pharmacy", "smartrx_"],
+    submodules: [
+      { id: "pharmacy.dispensing", label: "Prescriptions & Pharmacy Sales" },
+      { id: "pharmacy.inventory", label: "Pharmacy Inventory & Stock" },
+      { id: "pharmacy.purchases", label: "Purchases & Suppliers" },
+      { id: "pharmacy.smartrx", label: "SmartRx Alerts, Overrides & Logs" },
+    ],
+  },
+  {
+    id: "lab_radiology",
+    label: "Laboratory & Radiology",
+    description: "Diagnostic orders, lab vendors, OCR & reports",
+    prefixes: ["hospai_lab", "hospai_radiology", "hospai_diagnostic"],
+    submodules: [
+      { id: "lab_radiology.orders", label: "Lab & Diagnostic Orders" },
+      { id: "lab_radiology.tariffs_vendors", label: "Diagnostic Tariffs & Vendors" },
+      { id: "lab_radiology.ocr_embeddings", label: "OCR Portal & Document Embeddings" },
+    ],
+  },
+  {
+    id: "billing_gl",
+    label: "Billing, Invoices & GL",
+    description: "Invoices, payments, ledger, vouchers, fixed assets",
+    prefixes: ["hospai_billing", "ehms_billing", "hospai_invoices"],
+    submodules: [
+      { id: "billing_gl.invoices", label: "Patient Invoices & Payments" },
+      { id: "billing_gl.ledger_vendors", label: "Accounts & Vendor Ledger" },
+      { id: "billing_gl.gl_vouchers", label: "General Ledger, Budgets & Vouchers" },
+      { id: "billing_gl.assets", label: "Fixed Assets & Depreciation" },
+    ],
+  },
+  {
+    id: "insurance",
+    label: "Insurance & TPA Claims",
+    description: "Claims, pre-auth records, verifications, mails",
+    prefixes: ["hospai_insurance", "ehms_insurance"],
+    submodules: [
+      { id: "insurance.claims", label: "Insurance Claims & Records" },
+      { id: "insurance.verifications", label: "Pre-Auth & Verifications" },
+      { id: "insurance.mails_audit", label: "Insurance Mails & Audit Logs" },
+    ],
+  },
+  {
+    id: "hr_doctors",
+    label: "HR, Doctors & Staff Logins",
+    description: "Doctors, schedules, payroll, non-admin logins",
+    prefixes: ["hospai_doctors", "hospai_hr", "hospai_payroll"],
+    submodules: [
+      { id: "hr_doctors.doctors_schedules", label: "Doctors Master & Schedules" },
+      { id: "hr_doctors.payouts_alerts", label: "Doctor Payouts & Notifications" },
+      { id: "hr_doctors.hr_payroll", label: "Attendance, Leave & Payroll" },
+      { id: "hr_doctors.staff_logins", label: "Non-Admin User Logins & Sessions" },
+    ],
+  },
+  {
+    id: "comms_ai_audit",
+    label: "WhatsApp, Surveys & Audit",
+    description: "Broadcasts, surveys, Symptom AI & audit logs",
+    prefixes: ["hospai_audit", "hospai_whatsapp", "hospai_survey"],
+    submodules: [
+      { id: "comms_ai_audit.whatsapp", label: "WhatsApp Broadcasts & Templates" },
+      { id: "comms_ai_audit.surveys", label: "Patient Surveys & Templates" },
+      { id: "comms_ai_audit.symptom_ai", label: "Symptom AI Chats & Documents" },
+      { id: "comms_ai_audit.audit_logs", label: "Audit & EMR Access Logs" },
+    ],
+  },
+]
+
+const ALL_WIPE_SUBMODULE_IDS = WIPE_DEPARTMENT_OPTIONS.flatMap((d) =>
+  d.submodules.map((s) => s.id),
+)
 
 // Canonical module keys accepted by the backend RBAC layer.
 const MODULE_CATEGORIES = [
@@ -268,12 +410,12 @@ export default function Administration({
   initialDoctorSubTab,
   onNavigateToDoctorPortal,
 }: {
-  initialTab?: "overview" | "roles" | "users" | "permission_requests" | "doctors" | "doctor_availability" | "audit" | "settings" | "tariffs" | "rates"
+  initialTab?: "overview" | "roles" | "users" | "permission_requests" | "doctors" | "doctor_availability" | "audit" | "devices" | "settings" | "tariffs" | "rates"
   initialDoctorSubTab?: "workspace" | "directory"
   onNavigateToDoctorPortal?: () => void
 } = {}) {
   const [activeTab, setActiveTab] =
-    useState<"overview" | "roles" | "users" | "permission_requests" | "doctors" | "doctor_availability" | "audit" | "settings" | "tariffs" | "rates">(initialTab === "tariffs" ? "rates" : initialTab || "overview")
+    useState<"overview" | "roles" | "users" | "permission_requests" | "doctors" | "doctor_availability" | "audit" | "devices" | "settings" | "tariffs" | "rates">(initialTab === "tariffs" ? "rates" : initialTab || "overview")
 
   const [doctorSubTab, setDoctorSubTab] = useState<"workspace" | "directory">(
     initialDoctorSubTab === "workspace" ? "workspace" : "directory"
@@ -287,7 +429,7 @@ export default function Administration({
   }, [initialTab])
 
   useEffect(() => {
-    if (initialDoctorSubTab) {
+    if (initialDoctorSubTab === "workspace" || initialDoctorSubTab === "directory") {
       setDoctorSubTab(initialDoctorSubTab)
     }
   }, [initialDoctorSubTab])
@@ -316,6 +458,23 @@ export default function Administration({
   const [showSpecialtyModal, setShowSpecialtyModal] = useState(false)
   const [newSpecialtyName, setNewSpecialtyName] = useState("")
   const [specialtyNotice, setSpecialtyNotice] = useState("")
+  const [showWipeDataModal, setShowWipeDataModal] = useState(false)
+  const [isWipingData, setIsWipingData] = useState(false)
+  const [selectedWipeSubmodules, setSelectedWipeSubmodules] = useState<string[]>(
+    () => ALL_WIPE_SUBMODULE_IDS,
+  )
+  const [expandedWipeDept, setExpandedWipeDept] = useState<string | null>(null)
+  const [wipePassword, setWipePassword] = useState("")
+  const [wipePasswordError, setWipePasswordError] = useState("")
+  const [showExportDataModal, setShowExportDataModal] = useState(false)
+  const [isExportingData, setIsExportingData] = useState(false)
+  const [selectedExportDepts, setSelectedExportDepts] = useState<string[]>(() =>
+    WIPE_DEPARTMENT_OPTIONS.map((d) => d.id),
+  )
+  const [exportTimePreset, setExportTimePreset] = useState<"all" | "today" | "7days" | "30days" | "custom">("all")
+  const [exportFromDate, setExportFromDate] = useState("")
+  const [exportToDate, setExportToDate] = useState("")
+  const [exportFormat, setExportFormat] = useState<"json" | "csv">("json")
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([])
   const [auditTotal, setAuditTotal] = useState(0)
   const [auditLoadingMore, setAuditLoadingMore] = useState(false)
@@ -462,6 +621,31 @@ export default function Administration({
   const [minPasswordLength, setMinPasswordLength] = useState<number | "">(10)
   const [maintenanceMode, setMaintenanceMode] = useState(false)
   const [settingsNotice, setSettingsNotice] = useState("")
+
+  useEffect(() => {
+    let cancelled = false
+    apiFetch<{ success?: boolean; settings?: Record<string, string> }>("/api/admin/settings")
+      .then((res) => {
+        if (cancelled || !res?.settings) return
+        const s = res.settings
+        if (s.maintenance_mode !== undefined) {
+          setMaintenanceMode(String(s.maintenance_mode).toLowerCase() === "true")
+        }
+        if (s.mfa_enforced !== undefined) {
+          setMfaEnforced(String(s.mfa_enforced).toLowerCase() === "true")
+        }
+        if (s.session_timeout_minutes !== undefined && !isNaN(Number(s.session_timeout_minutes))) {
+          setSessionTimeoutMinutes(Number(s.session_timeout_minutes))
+        }
+        if (s.min_password_length !== undefined && !isNaN(Number(s.min_password_length))) {
+          setMinPasswordLength(Number(s.min_password_length))
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   // Diagnostic Tariffs Tab State
   const [tariffs, setTariffs] = useState<DiagnosticTariffItem[]>([])
@@ -706,7 +890,7 @@ export default function Administration({
 
     const masterDocs = getDoctorMaster()
     setDoctors(masterDocs)
-    setAuditLogs(AuditDatabase.getLogs())
+    void fetchAuditLogsFromServer(true)
     setTariffs(DiagnosticTariffDatabase.getTariffs())
 
     // Auto-reconcile Doctor Master with RoleDatabase so all doctors have an active login and assigned role
@@ -922,10 +1106,11 @@ export default function Administration({
       )
       const mapped = (res.logs || []).map(mapAuditRow)
       setAuditLogs((prev) => (reset ? mapped : [...prev, ...mapped]))
-      setAuditTotal(res.total || mapped.length)
+      setAuditTotal(typeof res.total === "number" ? res.total : mapped.length)
     } catch {
       if (reset) {
-        setAuditLogs(AuditDatabase.getLogs())
+        setAuditLogs([])
+        setAuditTotal(0)
       }
     } finally {
       setAuditLoadingMore(false)
@@ -934,9 +1119,20 @@ export default function Administration({
 
   useEffect(() => {
     if (activeTab === "audit" || activeTab === "overview") {
-      void fetchAuditLogsFromServer(true)
+      const timer = setTimeout(() => {
+        void fetchAuditLogsFromServer(true)
+      }, 200)
+      return () => clearTimeout(timer)
     }
-  }, [activeTab, auditActionFilter, auditUserFilter, auditDateFilter])
+  }, [activeTab, auditActionFilter, auditUserFilter, auditDateFilter, auditSearch])
+
+  useEffect(() => {
+    if (activeTab !== "audit" && activeTab !== "overview") return
+    const interval = setInterval(() => {
+      void fetchAuditLogsFromServer(true)
+    }, 10000)
+    return () => clearInterval(interval)
+  }, [activeTab, auditActionFilter, auditUserFilter, auditDateFilter, auditSearch])
 
   const loadMoreAuditLogs = async () => {
     await fetchAuditLogsFromServer(false)
@@ -2473,7 +2669,7 @@ export default function Administration({
         </div>
 
         {/* Guided workflow navigation */}
-        <div className="flex flex-wrap items-center gap-1.5 border-t border-[#F1F5F9] pt-3 text-[12.5px] font-semibold">
+        <div className="flex flex-wrap items-center justify-center gap-1.5 border-t border-[#F1F5F9] pt-3 text-[12.5px] font-semibold">
           {[
             { id: "overview", label: "Control Centre" },
             {
@@ -2504,7 +2700,8 @@ export default function Administration({
               label: "Permission Requests",
               count: permissionRequests.filter((r) => r.status === "PENDING").length,
             },
-            { id: "audit", label: "Activity Log", count: auditLogs.length },
+            { id: "audit", label: "Activity Log", count: auditTotal },
+            { id: "devices", label: "Connected Devices" },
             { id: "settings", label: "Settings" },
           ].map((tab) => {
             const isActive = activeTab === tab.id
@@ -3145,26 +3342,6 @@ export default function Administration({
                     className="bg-white hover:bg-gray-50 text-[#334155] text-[12.5px] font-semibold px-3.5 py-1.5 border border-[#CBD5E1] transition-colors cursor-pointer"
                   >
                     + Specialty
-                  </button>
-
-                  <button
-                    onClick={handleOpenAddDoctorModal}
-                    className="bg-[#1B4FD8] hover:bg-[#1740B4] text-white text-[12.5px] font-semibold px-3.5 py-1.5 border border-blue-600 transition-colors cursor-pointer"
-                  >
-                    + Add New Doctor
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDoctorSubTab("workspace")
-                      setAdminInspectingDoctor(null)
-                    }}
-                    className="bg-emerald-600 hover:bg-emerald-700 text-white text-[12.5px] font-semibold px-3.5 py-1.5 transition-colors cursor-pointer flex items-center gap-1.5 shadow-2xs"
-                    title="Switch to live doctor workspace & patient oversight"
-                  >
-                    <Stethoscope size={14} />
-                    <span>Live Patient Oversight</span>
                   </button>
                 </div>
               </div>
@@ -4647,6 +4824,8 @@ export default function Administration({
           </div>
         )}
 
+        {activeTab === "devices" && <ConnectedDevicesPanel />}
+
         {/* ── TAB 5: SYSTEM & GOVERNANCE SETTINGS ────────────────────────── */}
         {activeTab === "settings" && (
           <div className="space-y-6 w-full">
@@ -4693,7 +4872,25 @@ export default function Administration({
                     </div>
                   </div>
                   <button
-                    onClick={() => setMaintenanceMode(!maintenanceMode)}
+                    type="button"
+                    onClick={async () => {
+                      const nextVal = !maintenanceMode
+                      setMaintenanceMode(nextVal)
+                      try {
+                        await apiFetch("/api/admin/settings", {
+                          method: "PUT",
+                          body: JSON.stringify({ maintenance_mode: nextVal }),
+                        })
+                        toast.success(
+                          nextVal
+                            ? "Maintenance Mode enabled — non-admin logins are now restricted."
+                            : "Maintenance Mode disabled — normal logins restored.",
+                        )
+                      } catch (err: any) {
+                        setMaintenanceMode(!nextVal)
+                        toast.error(err?.message || "Failed to update Maintenance Mode.")
+                      }
+                    }}
                     className={`w-12 h-6 flex items-center p-1 border transition-colors cursor-pointer ${
                       maintenanceMode
                         ? "bg-amber-600 border-amber-500 justify-end"
@@ -4715,61 +4912,39 @@ export default function Administration({
                   </div>
                   <button
                     type="button"
-                    onClick={async () => {
-                      if (
-                        !window.confirm(
-                          "⚠️ Wipe Entire HMS Data to Clean Slate?\n\nThis will permanently delete ALL patients, beds, admissions, visits, queue records, lab orders, pharmacy dispensing, invoices, insurance claims, HR data, and all non-admin user logins across every module.\n\nOnly the Admin login will remain.\n\nClick OK to proceed.",
-                        )
-                      ) {
-                        return
-                      }
-                      try {
-                        await apiFetch("/api/admin/wipe-all-data", { method: "POST" })
-                      } catch (err: any) {
-                        toast.error(
-                          err?.message || "Server wipe failed — check admin session and try again.",
-                        )
-                        return
-                      }
-
-                      // Snapshot ONLY admin auth/role keys, wipe entire localStorage & OP store, then restore admin-only keys
-                      const savedAuth = window.localStorage.getItem("ehms_auth_token")
-                      const savedActiveUser = window.localStorage.getItem("ehms_active_user")
-                      const savedRoles = window.localStorage.getItem("hospai_roles_v1")
-                      let adminsOnlyJson: string | null = null
-                      try {
-                        const rawUsers = window.localStorage.getItem("hospai_users_v1")
-                        if (rawUsers) {
-                          const parsed = JSON.parse(rawUsers)
-                          if (Array.isArray(parsed)) {
-                            const adminsOnly = parsed.filter(
-                              (u: any) =>
-                                u?.userType === "admin" ||
-                                u?.roleKey === "super_admin" ||
-                                u?.roleKey === "ROLE_ADMIN" ||
-                                String(u?.username || "").toLowerCase() === "admin",
-                            )
-                            adminsOnlyJson = JSON.stringify(adminsOnly)
-                          }
-                        }
-                      } catch {
-                        adminsOnlyJson = null
-                      }
-
-                      db.resetDatabase()
-                      window.localStorage.clear()
-                      window.sessionStorage.clear()
-                      if (savedAuth !== null) window.localStorage.setItem("ehms_auth_token", savedAuth)
-                      if (savedActiveUser !== null) window.localStorage.setItem("ehms_active_user", savedActiveUser)
-                      if (savedRoles !== null) window.localStorage.setItem("hospai_roles_v1", savedRoles)
-                      if (adminsOnlyJson !== null) window.localStorage.setItem("hospai_users_v1", adminsOnlyJson)
-                      window.localStorage.setItem("hospai_wiped_clean_slate", "1")
-                      toast.success("Entire HMS wiped cleanly — only Admin login remains.")
-                      window.location.reload()
+                    onClick={() => {
+                      setSelectedWipeSubmodules(ALL_WIPE_SUBMODULE_IDS)
+                      setExpandedWipeDept(null)
+                      setWipePassword("")
+                      setWipePasswordError("")
+                      setShowWipeDataModal(true)
                     }}
                     className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-[12.5px] font-bold shadow-xs transition-colors cursor-pointer whitespace-nowrap"
                   >
                     🧹 Clean Test Data
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between p-4 bg-blue-50/50 border border-blue-200">
+                  <div>
+                    <div className="font-bold text-blue-950 text-[13.5px]">
+                      Export HMS Data (Department & Time Range)
+                    </div>
+                    <div className="text-[11.5px] text-blue-800">
+                      Download structured JSON or CSV exports filtered by specific hospital departments and date range.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedExportDepts(WIPE_DEPARTMENT_OPTIONS.map((d) => d.id))
+                      setExportTimePreset("all")
+                      setShowExportDataModal(true)
+                    }}
+                    className="px-4 py-2 bg-[#1B4FD8] hover:bg-[#1740B4] text-white text-[12.5px] font-bold shadow-xs transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5"
+                  >
+                    <Download className="h-4 w-4" />
+                    <span>Export Data</span>
                   </button>
                 </div>
               </div>
@@ -4840,11 +5015,25 @@ export default function Administration({
 
               <div className="flex justify-end pt-4 border-t border-[#E2E8F0]">
                 <button
-                  onClick={() => {
-                    setSettingsNotice(
-                      "System governance security policy saved successfully.",
-                    )
-                    setTimeout(() => setSettingsNotice(""), 3000)
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await apiFetch("/api/admin/settings", {
+                        method: "PUT",
+                        body: JSON.stringify({
+                          mfa_enforced: mfaEnforced,
+                          maintenance_mode: maintenanceMode,
+                          session_timeout_minutes: sessionTimeoutMinutes === "" ? 0 : sessionTimeoutMinutes,
+                          min_password_length: minPasswordLength === "" ? 0 : minPasswordLength,
+                        }),
+                      })
+                      setSettingsNotice(
+                        "System governance security policy saved successfully.",
+                      )
+                      setTimeout(() => setSettingsNotice(""), 3000)
+                    } catch (err: any) {
+                      toast.error(err?.message || "Failed to save governance policies.")
+                    }
                   }}
                   className="bg-[#1B4FD8] hover:bg-[#1740B4] text-white font-semibold text-[13px] px-5 py-2 transition-colors border border-blue-600 shadow-sm cursor-pointer"
                 >
@@ -4863,6 +5052,618 @@ export default function Administration({
       </div>
 
       {/* ── MODALS ─────────────────────────────────────────────────────── */}
+
+      {showExportDataModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 p-4"
+          onClick={() => {
+            if (!isExportingData) setShowExportDataModal(false)
+          }}
+        >
+          <div
+            className="w-full max-w-2xl overflow-hidden rounded-xl border border-blue-200 bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between border-b border-blue-200 bg-blue-50 px-5 py-4">
+              <div className="flex items-start gap-3">
+                <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-100 text-[#1B4FD8]">
+                  <Download className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-[15px] font-bold text-slate-950">
+                    Export HMS Data by Department &amp; Time Range
+                  </h3>
+                  <p className="mt-0.5 text-[12px] text-slate-600">
+                    Choose the time window, export format, and hospital areas to download.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isExportingData}
+                onClick={() => setShowExportDataModal(false)}
+                className="rounded-md p-1 text-slate-500 transition-colors hover:bg-blue-100 hover:text-slate-800 disabled:opacity-50"
+                aria-label="Close modal"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-4 px-5 py-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-[12px] font-bold text-[#334155]">
+                    Time Range
+                  </label>
+                  <select
+                    value={exportTimePreset}
+                    disabled={isExportingData}
+                    onChange={(e) => setExportTimePreset(e.target.value as any)}
+                    className="w-full rounded-lg border border-[#DDE2EC] bg-white px-3 py-2 text-[12.5px] font-semibold text-[#0F172A] focus:border-[#1B4FD8] focus:outline-none"
+                  >
+                    <option value="all">All Time</option>
+                    <option value="today">Today</option>
+                    <option value="7days">Last 7 Days</option>
+                    <option value="30days">Last 30 Days</option>
+                    <option value="custom">Custom Date Range</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-[12px] font-bold text-[#334155]">
+                    Export Format
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      disabled={isExportingData}
+                      onClick={() => setExportFormat("json")}
+                      className={`rounded-lg border px-3 py-2 text-[12.5px] font-bold transition-colors cursor-pointer ${
+                        exportFormat === "json"
+                          ? "border-[#1B4FD8] bg-blue-50 text-[#1B4FD8]"
+                          : "border-[#DDE2EC] bg-white text-[#475569] hover:bg-slate-50"
+                      }`}
+                    >
+                      JSON (.json)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isExportingData}
+                      onClick={() => setExportFormat("csv")}
+                      className={`rounded-lg border px-3 py-2 text-[12.5px] font-bold transition-colors cursor-pointer ${
+                        exportFormat === "csv"
+                          ? "border-[#1B4FD8] bg-blue-50 text-[#1B4FD8]"
+                          : "border-[#DDE2EC] bg-white text-[#475569] hover:bg-slate-50"
+                      }`}
+                    >
+                      CSV (.csv)
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {exportTimePreset === "custom" && (
+                <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[11.5px] font-bold text-[#475569]">
+                      From Date
+                    </label>
+                    <input
+                      type="date"
+                      value={exportFromDate}
+                      disabled={isExportingData}
+                      onChange={(e) => setExportFromDate(e.target.value)}
+                      className="w-full rounded border border-[#DDE2EC] bg-white px-3 py-1.5 text-[12.5px] text-[#0F172A] focus:border-[#1B4FD8] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11.5px] font-bold text-[#475569]">
+                      To Date
+                    </label>
+                    <input
+                      type="date"
+                      value={exportToDate}
+                      disabled={isExportingData}
+                      onChange={(e) => setExportToDate(e.target.value)}
+                      className="w-full rounded border border-[#DDE2EC] bg-white px-3 py-1.5 text-[12.5px] text-[#0F172A] focus:border-[#1B4FD8] focus:outline-none"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[12.5px] font-semibold text-[#334155]">
+                  Areas Selected: {selectedExportDepts.length} of {WIPE_DEPARTMENT_OPTIONS.length}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isExportingData}
+                    onClick={() => setSelectedExportDepts(WIPE_DEPARTMENT_OPTIONS.map((d) => d.id))}
+                    className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11.5px] font-semibold text-[#334155] hover:bg-slate-50 cursor-pointer"
+                  >
+                    Select All
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isExportingData}
+                    onClick={() => setSelectedExportDepts([])}
+                    className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11.5px] font-semibold text-[#334155] hover:bg-slate-50 cursor-pointer"
+                  >
+                    Clear Selection
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid max-h-[260px] grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+                {WIPE_DEPARTMENT_OPTIONS.map((dept) => {
+                  const checked = selectedExportDepts.includes(dept.id)
+                  return (
+                    <label
+                      key={dept.id}
+                      className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 transition-colors ${
+                        checked
+                          ? "border-blue-300 bg-blue-50/50"
+                          : "border-slate-200 bg-white hover:border-slate-300"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={isExportingData}
+                        onChange={() => {
+                          setSelectedExportDepts((prev) =>
+                            prev.includes(dept.id)
+                              ? prev.filter((id) => id !== dept.id)
+                              : [...prev, dept.id],
+                          )
+                        }}
+                        className="mt-0.5 h-4 w-4 accent-[#1B4FD8] cursor-pointer"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-[12.5px] font-bold text-[#0F172A] leading-tight">
+                          {dept.label}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-[#64748B] leading-snug">
+                          {dept.description}
+                        </div>
+                      </div>
+                    </label>
+                  )
+                })}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 border-t border-slate-200 bg-[#F8FAFC] px-5 py-3.5">
+              <button
+                type="button"
+                disabled={isExportingData}
+                onClick={() => setShowExportDataModal(false)}
+                className="rounded-lg border border-[#CBD5E1] bg-white px-4 py-2 text-[12.5px] font-semibold text-[#334155] transition-colors hover:bg-slate-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isExportingData || selectedExportDepts.length === 0}
+                onClick={async () => {
+                  if (selectedExportDepts.length === 0) return
+                  const todayStr = new Date().toISOString().slice(0, 10)
+                  let fromDate: string | undefined
+                  let toDate: string | undefined
+                  if (exportTimePreset === "today") {
+                    fromDate = todayStr
+                    toDate = todayStr
+                  } else if (exportTimePreset === "7days") {
+                    const d = new Date()
+                    d.setDate(d.getDate() - 7)
+                    fromDate = d.toISOString().slice(0, 10)
+                    toDate = todayStr
+                  } else if (exportTimePreset === "30days") {
+                    const d = new Date()
+                    d.setDate(d.getDate() - 30)
+                    fromDate = d.toISOString().slice(0, 10)
+                    toDate = todayStr
+                  } else if (exportTimePreset === "custom") {
+                    fromDate = exportFromDate || undefined
+                    toDate = exportToDate || undefined
+                  }
+
+                  setIsExportingData(true)
+                  try {
+                    const isAll = selectedExportDepts.length === WIPE_DEPARTMENT_OPTIONS.length
+                    const res = await apiFetch<{
+                      success: boolean
+                      exported_at: string
+                      departments: string[]
+                      from_date: string | null
+                      to_date: string | null
+                      tables_exported: number
+                      total_records: number
+                      record_counts: Record<string, number>
+                      data: Record<string, Array<Record<string, any>>>
+                    }>("/api/admin/export-data", {
+                      method: "POST",
+                      body: JSON.stringify({
+                        departments: isAll ? ["all"] : selectedExportDepts,
+                        from_date: fromDate,
+                        to_date: toDate,
+                      }),
+                    })
+
+                    const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)
+                    if (exportFormat === "json") {
+                      const blob = new Blob([JSON.stringify(res, null, 2)], { type: "application/json" })
+                      const url = URL.createObjectURL(blob)
+                      const a = document.createElement("a")
+                      a.href = url
+                      a.download = `hospai-export-${stamp}.json`
+                      a.click()
+                      URL.revokeObjectURL(url)
+                    } else {
+                      const csvEscape = (v: unknown) => {
+                        const s = v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v)
+                        return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+                      }
+                      const lines: string[] = []
+                      for (const [tableName, rows] of Object.entries(res.data || {})) {
+                        if (!rows || rows.length === 0) continue
+                        lines.push(`=== ${tableName} (${rows.length} rows) ===`)
+                        const headers = Object.keys(rows[0])
+                        lines.push(headers.map(csvEscape).join(","))
+                        for (const row of rows) {
+                          lines.push(headers.map((h) => csvEscape(row[h])).join(","))
+                        }
+                        lines.push("")
+                      }
+                      if (lines.length === 0) {
+                        lines.push("No records matched the selected departments and time range.")
+                      }
+                      const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" })
+                      const url = URL.createObjectURL(blob)
+                      const a = document.createElement("a")
+                      a.href = url
+                      a.download = `hospai-export-${stamp}.csv`
+                      a.click()
+                      URL.revokeObjectURL(url)
+                    }
+
+                    toast.success(`Exported ${res.total_records} records across ${res.tables_exported} tables.`)
+                    setShowExportDataModal(false)
+                  } catch (err: any) {
+                    toast.error(err?.message || "Failed to export HMS data.")
+                  } finally {
+                    setIsExportingData(false)
+                  }
+                }}
+                className="rounded-lg bg-[#1B4FD8] px-4 py-2 text-[12.5px] font-bold text-white shadow-xs transition-colors hover:bg-[#1740B4] disabled:opacity-50 cursor-pointer flex items-center gap-1.5"
+              >
+                <Download className="h-4 w-4" />
+                <span>
+                  {isExportingData
+                    ? "Exporting..."
+                    : `Export Selected (${selectedExportDepts.length})`}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showWipeDataModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 p-4"
+          onClick={() => {
+            if (!isWipingData) setShowWipeDataModal(false)
+          }}
+        >
+          <div
+            className="w-full max-w-2xl overflow-hidden rounded-xl border border-rose-200 bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between border-b border-rose-200 bg-rose-50 px-5 py-4">
+              <div className="flex items-start gap-3">
+                <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-rose-100 text-rose-600">
+                  <AlertTriangle className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-[15px] font-bold text-rose-950">
+                    Clear HMS Data by Department &amp; Sub-Module
+                  </h3>
+                  <p className="mt-0.5 text-[12px] text-rose-700">
+                    Select departments or expand to choose specific sub-modules. Admin password is required.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isWipingData}
+                onClick={() => setShowWipeDataModal(false)}
+                className="rounded-md p-1 text-rose-500 transition-colors hover:bg-rose-100 hover:text-rose-800 disabled:opacity-50"
+                aria-label="Close modal"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 px-5 py-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[12.5px] font-semibold text-[#334155]">
+                  Selected: {selectedWipeSubmodules.length} of {ALL_WIPE_SUBMODULE_IDS.length} sub-modules
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isWipingData}
+                    onClick={() => setSelectedWipeSubmodules(ALL_WIPE_SUBMODULE_IDS)}
+                    className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11.5px] font-semibold text-[#334155] hover:bg-slate-50 cursor-pointer"
+                  >
+                    Select All
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isWipingData}
+                    onClick={() => setSelectedWipeSubmodules([])}
+                    className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11.5px] font-semibold text-[#334155] hover:bg-slate-50 cursor-pointer"
+                  >
+                    Clear Selection
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid max-h-[270px] grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+                {WIPE_DEPARTMENT_OPTIONS.map((dept) => {
+                  const subIds = dept.submodules.map((s) => s.id)
+                  const selectedCount = subIds.filter((id) => selectedWipeSubmodules.includes(id)).length
+                  const allChecked = selectedCount === subIds.length
+                  const partialChecked = selectedCount > 0 && selectedCount < subIds.length
+                  const isExpanded = expandedWipeDept === dept.id
+                  return (
+                    <div
+                      key={dept.id}
+                      className={`rounded-lg border transition-colors ${
+                        selectedCount > 0
+                          ? "border-rose-300 bg-rose-50/40"
+                          : "border-slate-200 bg-white"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2 p-2.5">
+                        <label className="flex flex-1 cursor-pointer items-start gap-2.5 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={allChecked}
+                            ref={(el) => {
+                              if (el) el.indeterminate = partialChecked
+                            }}
+                            disabled={isWipingData}
+                            onChange={() => {
+                              setSelectedWipeSubmodules((prev) =>
+                                allChecked
+                                  ? prev.filter((id) => !subIds.includes(id))
+                                  : Array.from(new Set([...prev, ...subIds])),
+                              )
+                            }}
+                            className="mt-0.5 h-4 w-4 accent-rose-600 cursor-pointer"
+                          />
+                          <div className="min-w-0">
+                            <div className="text-[12.5px] font-bold text-[#0F172A] leading-tight">
+                              {dept.label}
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-[#64748B] leading-snug">
+                              {dept.description}
+                            </div>
+                          </div>
+                        </label>
+                        <button
+                          type="button"
+                          disabled={isWipingData}
+                          onClick={() => setExpandedWipeDept(isExpanded ? null : dept.id)}
+                          className="shrink-0 rounded border border-slate-200 bg-white px-2 py-0.5 text-[10.5px] font-bold text-[#475569] hover:bg-slate-50 cursor-pointer"
+                        >
+                          {selectedCount}/{subIds.length} {isExpanded ? "▴" : "▾"}
+                        </button>
+                      </div>
+
+                      {isExpanded && (
+                        <div className="space-y-1 border-t border-rose-200/70 bg-white/80 px-3 py-2">
+                          {dept.submodules.map((sub) => {
+                            const subChecked = selectedWipeSubmodules.includes(sub.id)
+                            return (
+                              <label
+                                key={sub.id}
+                                className="flex cursor-pointer items-center gap-2 text-[11.5px] text-[#334155]"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={subChecked}
+                                  disabled={isWipingData}
+                                  onChange={() => {
+                                    setSelectedWipeSubmodules((prev) =>
+                                      prev.includes(sub.id)
+                                        ? prev.filter((id) => id !== sub.id)
+                                        : [...prev, sub.id],
+                                    )
+                                  }}
+                                  className="h-3.5 w-3.5 accent-rose-600 cursor-pointer"
+                                />
+                                <span>{sub.label}</span>
+                              </label>
+                            )
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+
+              <div className="rounded-lg border border-rose-200 bg-rose-50/60 p-3">
+                <label className="mb-1.5 block text-[12px] font-bold text-rose-950">
+                  Admin Password Verification (Required)
+                </label>
+                <input
+                  type="password"
+                  value={wipePassword}
+                  disabled={isWipingData}
+                  onChange={(e) => {
+                    setWipePassword(e.target.value)
+                    if (wipePasswordError) setWipePasswordError("")
+                  }}
+                  placeholder="Enter your Admin password to confirm clearing data"
+                  className="w-full rounded-lg border border-rose-300 bg-white px-3 py-2 text-[13px] text-[#0F172A] placeholder:text-slate-400 focus:border-rose-600 focus:outline-none"
+                />
+                {wipePasswordError && (
+                  <div className="mt-1.5 text-[11.5px] font-semibold text-rose-700">
+                    {wipePasswordError}
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-[12px] font-medium text-emerald-800">
+                Admin login, hospital settings, and unchecked sub-modules will remain untouched.
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 border-t border-slate-200 bg-[#F8FAFC] px-5 py-3.5">
+              <button
+                type="button"
+                disabled={isWipingData}
+                onClick={() => setShowWipeDataModal(false)}
+                className="rounded-lg border border-[#CBD5E1] bg-white px-4 py-2 text-[12.5px] font-semibold text-[#334155] transition-colors hover:bg-slate-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isWipingData || selectedWipeSubmodules.length === 0 || !wipePassword.trim()}
+                onClick={async () => {
+                  if (selectedWipeSubmodules.length === 0 || !wipePassword.trim()) return
+                  const isFullWipe = selectedWipeSubmodules.length === ALL_WIPE_SUBMODULE_IDS.length
+                  const affectedDepts = Array.from(
+                    new Set(selectedWipeSubmodules.map((s) => s.split(".")[0])),
+                  )
+                  const fullySelectedDepts = WIPE_DEPARTMENT_OPTIONS.filter((d) =>
+                    d.submodules.every((s) => selectedWipeSubmodules.includes(s.id)),
+                  ).map((d) => d.id)
+                  const prefixes = isFullWipe
+                    ? []
+                    : WIPE_DEPARTMENT_OPTIONS.filter((d) => fullySelectedDepts.includes(d.id)).flatMap(
+                        (d) => d.prefixes,
+                      )
+
+                  setIsWipingData(true)
+                  setWipePasswordError("")
+                  try {
+                    await apiFetch("/api/admin/wipe-all-data", {
+                      method: "POST",
+                      body: JSON.stringify({
+                        departments: isFullWipe ? ["all"] : affectedDepts,
+                        submodules: selectedWipeSubmodules,
+                        password: wipePassword,
+                      }),
+                    })
+                    if (isFullWipe || prefixes.length > 0) {
+                      void fetch("/sync-api/wipe", {
+                        method: "POST",
+                        credentials: "include",
+                        keepalive: true,
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify(isFullWipe ? {} : { prefixes }),
+                      }).catch(() => {})
+                    }
+                  } catch (err: any) {
+                    setIsWipingData(false)
+                    const msg = err?.message || "Server wipe failed — check admin password and try again."
+                    setWipePasswordError(msg)
+                    toast.error(msg)
+                    return
+                  }
+
+                  if (isFullWipe) {
+                    const savedAuth = window.localStorage.getItem("ehms_auth_token")
+                    const savedActiveUser = window.localStorage.getItem("ehms_active_user")
+                    const savedRoles = window.localStorage.getItem("hospai_roles_v1")
+                    let adminsOnlyJson: string | null = null
+                    try {
+                      const rawUsers = window.localStorage.getItem("hospai_users_v1")
+                      if (rawUsers) {
+                        const parsed = JSON.parse(rawUsers)
+                        if (Array.isArray(parsed)) {
+                          const adminsOnly = parsed.filter(
+                            (u: any) =>
+                              u?.userType === "admin" ||
+                              u?.roleKey === "super_admin" ||
+                              u?.roleKey === "ROLE_ADMIN" ||
+                              String(u?.username || "").toLowerCase() === "admin",
+                          )
+                          adminsOnlyJson = JSON.stringify(adminsOnly)
+                        }
+                      }
+                    } catch {
+                      adminsOnlyJson = null
+                    }
+
+                    window.localStorage.clear()
+                    window.sessionStorage.clear()
+                    if (savedAuth !== null) window.localStorage.setItem("ehms_auth_token", savedAuth)
+                    if (savedActiveUser !== null) window.localStorage.setItem("ehms_active_user", savedActiveUser)
+                    if (savedRoles !== null) window.localStorage.setItem("hospai_roles_v1", savedRoles)
+                    if (adminsOnlyJson !== null) window.localStorage.setItem("hospai_users_v1", adminsOnlyJson)
+                    window.localStorage.setItem("hospai_wiped_clean_slate", "1")
+                    toast.success("Entire HMS wiped cleanly — only Admin login remains.")
+                  } else {
+                    if (
+                      selectedWipeSubmodules.includes("patients.profiles") ||
+                      selectedWipeSubmodules.includes("opd.appointments") ||
+                      selectedWipeSubmodules.includes("opd.queue_timeline")
+                    ) {
+                      db.resetDatabase()
+                    }
+                    if (selectedWipeSubmodules.includes("hr_doctors.staff_logins")) {
+                      try {
+                        const rawUsers = window.localStorage.getItem("hospai_users_v1")
+                        if (rawUsers) {
+                          const parsed = JSON.parse(rawUsers)
+                          if (Array.isArray(parsed)) {
+                            const adminsOnly = parsed.filter(
+                              (u: any) =>
+                                u?.userType === "admin" ||
+                                u?.roleKey === "super_admin" ||
+                                u?.roleKey === "ROLE_ADMIN" ||
+                                String(u?.username || "").toLowerCase() === "admin",
+                            )
+                            window.localStorage.setItem("hospai_users_v1", JSON.stringify(adminsOnly))
+                          }
+                        }
+                      } catch {}
+                    }
+                    for (const key of Object.keys(window.localStorage)) {
+                      if (prefixes.some((p) => key.startsWith(p))) {
+                        window.localStorage.removeItem(key)
+                      }
+                    }
+                    toast.success(
+                      `Cleared data for ${selectedWipeSubmodules.length} selected sub-module${selectedWipeSubmodules.length === 1 ? "" : "s"}.`,
+                    )
+                  }
+
+                  setShowWipeDataModal(false)
+                  setIsWipingData(false)
+                  setWipePassword("")
+                  window.location.reload()
+                }}
+                className="rounded-lg bg-rose-600 px-4 py-2 text-[12.5px] font-bold text-white shadow-xs transition-colors hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+              >
+                {isWipingData
+                  ? "Clearing Data..."
+                  : selectedWipeSubmodules.length === ALL_WIPE_SUBMODULE_IDS.length
+                    ? "Yes, Clear All Data"
+                    : `Clear Selected (${selectedWipeSubmodules.length})`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showSpecialtyModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 p-4">

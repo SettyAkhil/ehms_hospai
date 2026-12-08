@@ -253,8 +253,23 @@ export default function NurseStation({
   const [searchQuery, setSearchQuery] = useState("")
   const [callAlert, setCallAlert] = useState<{ message: string; timestamp: string } | null>(null)
   const [assignedDoctorName, setAssignedDoctorName] = useState("")
+  const [doctorListVersion, setDoctorListVersion] = useState(0)
 
-  const allDoctorsList = useMemo(() => getAllDoctorAccounts(), [])
+  useEffect(() => {
+    const bump = () => setDoctorListVersion((v) => v + 1)
+    let ch: BroadcastChannel | null = null
+    try {
+      ch = new BroadcastChannel("hospai_doctor_master_channel")
+      ch.onmessage = bump
+    } catch {}
+    window.addEventListener("hospai_sync_updated", bump)
+    return () => {
+      try { ch?.close() } catch {}
+      window.removeEventListener("hospai_sync_updated", bump)
+    }
+  }, [])
+
+  const allDoctorsList = useMemo(() => getAllDoctorAccounts(), [doctorListVersion])
 
   const handleCallPatient = (enc: DBOPEncounter, e?: React.MouseEvent) => {
     if (e) e.stopPropagation()
@@ -422,8 +437,22 @@ export default function NurseStation({
 
   useEffect(() => {
     setAbnormalAck(false)
-    setAssignedDoctorName(selected?.assignedDoctor || "")
-  }, [selectedId, selected?.assignedDoctor])
+    const raw = (selected?.assignedDoctor || "").trim()
+    if (!raw) {
+      setAssignedDoctorName("")
+      return
+    }
+    const strip = (s: string) => s.replace(/^dr\.?\s+/i, "").trim().toLowerCase()
+    const matched =
+      allDoctorsList.find(
+        (d) =>
+          d.name === raw ||
+          d.name.toLowerCase() === raw.toLowerCase() ||
+          d.username.toLowerCase() === raw.toLowerCase() ||
+          strip(d.name) === strip(raw),
+      ) || getDoctorByName(raw)
+    setAssignedDoctorName(matched ? matched.name : raw)
+  }, [selectedId, selected?.assignedDoctor, allDoctorsList])
 
   const dispatch = async () => {
     if (!selected) return
@@ -1029,6 +1058,11 @@ export default function NurseStation({
                         className="w-full h-8 px-2 border border-blue-300 bg-white text-[12px] font-bold text-slate-900 rounded-none focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
                       >
                         <option value="">-- Assign Doctor Chamber --</option>
+                        {assignedDoctorName && !allDoctorsList.some((d) => d.name === assignedDoctorName) && (
+                          <option value={assignedDoctorName}>
+                            {assignedDoctorName} ({selected.dept || "Consulting"} · {selected.room || "Chamber"})
+                          </option>
+                        )}
                         {allDoctorsList.map((d) => (
                           <option key={d.id} value={d.name}>
                             {d.name} ({d.specialty} · {d.room})

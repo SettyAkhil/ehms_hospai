@@ -8,6 +8,8 @@ import { VoiceMic } from "./VoiceMic"
  */
 const DictationTextarea = React.forwardRef<HTMLTextAreaElement, React.TextareaHTMLAttributes<HTMLTextAreaElement>>(function DictationTextarea(props, ref) {
   const inner = React.useRef<HTMLTextAreaElement | null>(null)
+  const sessionBaseRef = React.useRef<string | null>(null)
+  const committedRef = React.useRef("")
   const [interim, setInterim] = React.useState("")
   const [error, setError] = React.useState("")
 
@@ -17,14 +19,47 @@ const DictationTextarea = React.forwardRef<HTMLTextAreaElement, React.TextareaHT
     else if (ref) (ref as React.MutableRefObject<HTMLTextAreaElement | null>).current = el
   }
 
-  const insert = (text: string) => {
+  const writeValue = (next: string) => {
     const el = inner.current
     if (!el) return
-    const cur = el.value
-    const next = !cur.trim() ? text : cur.endsWith("\n") ? cur + text : cur.replace(/\s+$/, "") + " " + text
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set
     setter?.call(el, next)
     el.dispatchEvent(new Event("input", { bubbles: true }))
+  }
+
+  const joinParts = (base: string, ...parts: string[]) => {
+    const tail = parts.map((p) => p.trim()).filter(Boolean).join(" ")
+    if (!tail) return base
+    return !base.trim() ? tail : base.endsWith("\n") ? base + tail : base.replace(/\s+$/, "") + " " + tail
+  }
+
+  const handleSessionStart = () => {
+    sessionBaseRef.current = inner.current?.value ?? ""
+    committedRef.current = ""
+  }
+
+  const handleInterim = (text: string) => {
+    setInterim(text)
+    if (sessionBaseRef.current === null) return
+    writeValue(joinParts(sessionBaseRef.current, committedRef.current, text))
+  }
+
+  const insert = (text: string) => {
+    if (!text.trim()) return
+    if (sessionBaseRef.current !== null) {
+      committedRef.current = committedRef.current ? `${committedRef.current} ${text}` : text
+      writeValue(joinParts(sessionBaseRef.current, committedRef.current))
+      return
+    }
+    const cur = inner.current?.value ?? ""
+    writeValue(joinParts(cur, text))
+  }
+
+  const replaceSession = (text: string) => {
+    const base = sessionBaseRef.current ?? (inner.current?.value ?? "")
+    sessionBaseRef.current = null
+    committedRef.current = ""
+    if (text.trim()) writeValue(joinParts(base, text))
   }
 
   const { disabled, readOnly } = props
@@ -33,7 +68,14 @@ const DictationTextarea = React.forwardRef<HTMLTextAreaElement, React.TextareaHT
       <textarea {...props} ref={setRefs} style={{ paddingRight: "2.4rem", ...props.style }} />
       {!disabled && !readOnly && (
         <div className="absolute right-1.5 bottom-1.5 z-10">
-          <VoiceMic compact onText={insert} onInterim={setInterim} onError={setError} />
+          <VoiceMic
+            compact
+            onText={insert}
+            onInterim={handleInterim}
+            onSessionStart={handleSessionStart}
+            onReplaceSession={replaceSession}
+            onError={setError}
+          />
         </div>
       )}
       {(interim || error) && (

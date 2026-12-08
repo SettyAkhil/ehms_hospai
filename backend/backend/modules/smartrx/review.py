@@ -12,14 +12,14 @@ import re
 import uuid
 from datetime import datetime, timezone
 
-from . import quotes
+from . import quotes, vocabulary
 
 SEVERITIES = ("critical", "warning", "info")
 NOT_A_PERSON = re.compile(r"\b(claude|chatgpt|gpt|copilot|assistant|ai|bot|auto|automated|system|script)\b", re.I)
 INDIA_ONLY_KINDS = ("clinical_rule", "antibiotic_policy", "treatment_option")      # treatment content: foreign sources never decide it
 RULE_CATEGORIES = ("RENAL_CONTRAINDICATION", "RENAL_DOSE_REDUCTION", "LAB_CONTRAINDICATION", "PREGNANCY_CONTRAINDICATION",
                    "HIGH_ALERT_MEDICATION", "ANTIMICROBIAL_STEWARDSHIP")
-ENGINE_PARAMETERS = ("egfr", "pregnancy status", "serum potassium", "classification", "duration", "route", "dosage form")
+ENGINE_PARAMETERS = ("egfr", "pregnancy status", "serum potassium", "alt", "ast", "qtc", "classification", "duration", "route", "dosage form")
 CITATION = ["source_id", "source_page", "source_quote", "extracted_by"]
 
 KINDS = {
@@ -38,16 +38,22 @@ KINDS = {
                          "fields": ["diagnosis", "keywords", "icd10", "drug", "role", "applies_to", "note"]},
     "hepatic_rule": {"file": None, "required": ["drug", "condition", "severity", "message"],
                      "fields": ["drug", "condition", "severity", "message", "recommendation"]},
+    "prescribing_cascade": {"file": None, "required": ["trigger_kind", "trigger", "cascade_kind", "cascade", "adverse_effect", "severity", "message"],
+                            "fields": ["trigger_kind", "trigger", "cascade_kind", "cascade", "adverse_effect", "severity", "message", "recommendation"]},
+    "baseline_condition": {"file": None, "required": ["condition_code", "condition_name", "target_kind", "target", "severity", "message"],
+                           "fields": ["condition_code", "condition_name", "target_kind", "target", "severity", "message", "recommendation"]},
 }
 ENUMS = {"population": ("adult", "child"), "severity": SEVERITIES, "context": ("pregnancy", "lactation"),
          "tier": ("access", "watch", "reserve", "unrestricted"), "a_kind": ("substance", "class"), "b_kind": ("substance", "class"),
+         "trigger_kind": ("substance", "class"), "cascade_kind": ("substance", "class"),
          "target_kind": ("substance", "class"), "operator": ("<", "<=", ">", ">=", "==", "!=", "IN"), "category": RULE_CATEGORIES,
          "role": ("first_line", "alternative", "adjunct", "avoid"), "applies_to": ("any", "adult", "child"),
          "condition": ("any_impairment", "moderate_or_severe", "severe", "raised_enzymes")}
 NUMERIC = ("max_single_mg", "max_daily_mg", "max_mg_per_kg_day", "max_doses_per_week")
 LIVE_TABLE = {"dose_limit": "dose_limit", "interaction": "drug_interaction", "reproductive_risk": "reproductive_risk",
               "antibiotic_policy": "antibiotic_policy", "clinical_rule": "clinical_rules",
-              "treatment_option": "treatment_option", "hepatic_rule": "hepatic_rule"}
+              "treatment_option": "treatment_option", "hepatic_rule": "hepatic_rule",
+              "prescribing_cascade": "prescribing_cascade", "baseline_condition": "baseline_condition"}
 
 
 class ReviewError(ValueError):
@@ -59,10 +65,15 @@ def is_person(name):
     return len(n) >= 3 and not NOT_A_PERSON.search(n)
 
 
+def _enums():
+    """The allowed values per field: fixed ones above, plus the baseline conditions, which live in smartrx_data/baseline_conditions.csv."""
+    return {**ENUMS, "condition_code": vocabulary.baseline_condition_codes()}
+
+
 def describe_schema():
     """What the submission form needs: per kind, the fields, which are required, and the allowed values."""
     return {kind: {"fields": spec["fields"], "required": spec["required"],
-                   "enums": {f: list(ENUMS[f]) for f in spec["fields"] if f in ENUMS},
+                   "enums": {f: list(_enums()[f]) for f in spec["fields"] if f in _enums()},
                    "numeric": [f for f in spec["fields"] if f in NUMERIC],
                    "india_only": kind in INDIA_ONLY_KINDS} for kind, spec in KINDS.items()} | \
            {"_engine_parameters": list(ENGINE_PARAMETERS)}
@@ -92,6 +103,10 @@ def row_key(kind, r):
         return (g("diagnosis"), g("drug"), g("role"))
     if kind == "hepatic_rule":
         return (g("drug"), g("condition"))
+    if kind == "prescribing_cascade":
+        return (g("trigger_kind"), g("trigger"), g("cascade_kind"), g("cascade"))
+    if kind == "baseline_condition":
+        return (g("condition_code"), g("target_kind"), g("target"))
     return (g("drug_name"), g("category"), g("parameter"), g("operator"), g("threshold"))
 
 
@@ -105,7 +120,7 @@ def validate_row(cur, kb, kind, r, class_codes, existing_keys, check_person=True
             problems.append(f"missing {k}")
     if problems:
         return problems
-    for k, allowed in ENUMS.items():
+    for k, allowed in _enums().items():
         if k in spec["fields"] and g(k) and g(k) not in allowed:
             problems.append(f"{k} must be one of {', '.join(allowed)}")
     for k in NUMERIC:
@@ -125,7 +140,9 @@ def validate_row(cur, kb, kind, r, class_codes, existing_keys, check_person=True
         problems.append("diagnosis must be at least 3 characters")
     subjects = {"dose_limit": [("substance", "drug")], "antibiotic_policy": [("substance", "drug")], "clinical_rule": [("substance", "drug_name")],
                 "treatment_option": [("substance", "drug")], "hepatic_rule": [("substance", "drug")],
-                "reproductive_risk": [(g("target_kind"), "target")], "interaction": [(g("a_kind"), "a"), (g("b_kind"), "b")]}[kind]
+                "reproductive_risk": [(g("target_kind"), "target")], "interaction": [(g("a_kind"), "a"), (g("b_kind"), "b")],
+                "prescribing_cascade": [(g("trigger_kind"), "trigger"), (g("cascade_kind"), "cascade")],
+                "baseline_condition": [(g("target_kind"), "target")]}[kind]
     for sk, field in subjects:
         if g(field) and sk in ("substance", "class") and not resolve_subject(cur, kb, sk, g(field), class_codes):
             problems.append(f"{field} '{g(field)}' is not a known {sk}" + (" (use the generic/INN name)" if sk == "substance" else " (see drug_classes.csv)"))
@@ -165,6 +182,10 @@ def resolved_key(kb, kind, f):
         return [_resolve(kb, "substance", g("drug")), re.sub(r"\s+", " ", g("diagnosis").lower()), g("role")]
     if kind == "hepatic_rule":
         return [_resolve(kb, "substance", g("drug")), g("condition")]
+    if kind == "prescribing_cascade":
+        return [g("trigger_kind"), _resolve(kb, g("trigger_kind"), g("trigger")), g("cascade_kind"), _resolve(kb, g("cascade_kind"), g("cascade"))]
+    if kind == "baseline_condition":
+        return [g("condition_code").lower(), g("target_kind"), _resolve(kb, g("target_kind"), g("target"))]
     return [_resolve(kb, "substance", g("drug_name")), g("category"), g("parameter").lower(), g("operator"), g("threshold")]
 
 
@@ -189,6 +210,12 @@ def _live_keys(cur, kind):
         keys = {json.dumps(list(row)) for row in cur.fetchall()}
     elif kind == "hepatic_rule":
         cur.execute(f"SELECT moiety_identifier, condition FROM smartrx.hepatic_rule WHERE {sourced}")
+        keys = {json.dumps(list(row)) for row in cur.fetchall()}
+    elif kind == "prescribing_cascade":
+        cur.execute(f"SELECT trigger_kind, trigger_ref, cascade_kind, cascade_ref FROM smartrx.prescribing_cascade WHERE {sourced}")
+        keys = {json.dumps(list(row)) for row in cur.fetchall()}
+    elif kind == "baseline_condition":
+        cur.execute(f"SELECT lower(condition_code), target_kind, target_ref FROM smartrx.baseline_condition WHERE {sourced}")
         keys = {json.dumps(list(row)) for row in cur.fetchall()}
     elif kind == "clinical_rule":
         cur.execute("""SELECT m.moiety_identifier, r.category, lower(r.parameter), r.operator, r.threshold
@@ -288,6 +315,15 @@ def apply_submission(cur, kb, sub, approved_by, approved_at=None):
     elif kind == "hepatic_rule":
         row = {"moiety_identifier": _resolve(kb, "substance", g("drug")), "condition": g("condition"), "severity": g("severity"),
                "message": g("message"), "recommendation": g("recommendation") or None, "source": source}
+    elif kind == "prescribing_cascade":
+        row = {"trigger_kind": g("trigger_kind"), "trigger_ref": _resolve(kb, g("trigger_kind"), g("trigger")),
+               "cascade_kind": g("cascade_kind"), "cascade_ref": _resolve(kb, g("cascade_kind"), g("cascade")),
+               "adverse_effect": g("adverse_effect"), "severity": g("severity"),
+               "message": g("message"), "recommendation": g("recommendation") or None, "source": source}
+    elif kind == "baseline_condition":
+        row = {"condition_code": g("condition_code").lower(), "condition_name": g("condition_name"),
+               "target_kind": g("target_kind"), "target_ref": _resolve(kb, g("target_kind"), g("target")),
+               "severity": g("severity"), "message": g("message"), "recommendation": g("recommendation") or None, "source": source}
     else:
         row = {"drug_name": g("drug_name"), "category": g("category"), "parameter": g("parameter"), "operator": g("operator"), "threshold": g("threshold"),
                "unit": g("unit") or None, "severity": g("severity"), "is_blocking": False, "message": g("message"), "recommendation": g("recommendation") or None,

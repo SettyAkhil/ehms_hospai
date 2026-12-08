@@ -9,6 +9,7 @@ from . import allergy as allergy_mod
 from . import checks
 from . import resolver as resolver_mod
 from . import treatment as treatment_mod
+from . import vocabulary
 from .clinical import parse_duration_days, parse_number
 from .config import ENGINE_VERSION
 from .context import PatientContext
@@ -18,7 +19,36 @@ _SEV_RANK = {"critical": 0, "warning": 1, "info": 2}
 _PROV_RANK = {"verified": 0, "hospital_policy": 0, "cited": 1}
 _PARENTERAL = {"iv", "im", "sc", "intravenous", "intramuscular", "subcutaneous", "parenteral", "injection", "infusion"}
 _ROUTE_ALIAS = {"intravenous": "iv", "intramuscular": "im", "subcutaneous": "sc", "subcut": "sc", "inj": "injection"}
-_LAB_PARAM = {"serum potassium": "potassium", "potassium": "potassium"}
+_LAB_PARAM = {"serum potassium": "potassium", "potassium": "potassium", "alt": "alt", "ast": "ast", "qtc": "qtc_ms", "qtc interval": "qtc_ms"}
+
+# The check areas a prescriber would assume were looked at. Each is "covered" for a drug only when an active rule exists for it.
+COVERAGE_AREAS = ("renal", "pregnancy", "interactions", "dose_limit", "liver")
+
+
+def rule_coverage(kb: KnowledgeBase, ingredients) -> dict:
+    """Which check areas have at least one active rule for these active ingredients.
+
+    "No alert" means two different things: the drug was checked and is fine, or there is no rule for it at all.
+    The prescriber must be able to tell them apart, so this reports the areas that had nothing to check against.
+    """
+    ing = set(ingredients or ())
+    covered = set()
+    if ing:
+        for rule in kb.rules:
+            if rule["moieties"] & ing:
+                if rule["category"].startswith("RENAL"):
+                    covered.add("renal")
+                elif rule["category"].startswith("PREGNANCY"):
+                    covered.add("pregnancy")
+        if any(m in kb.ix_by_moiety for m in ing):
+            covered.add("interactions")
+        if any(m in kb.dose_limits for m in ing):
+            covered.add("dose_limit")
+        if any(m in kb.hepatic_rules for m in ing):
+            covered.add("liver")
+        if any(r["moieties"] & ing for r in kb.repro):
+            covered.add("pregnancy")
+    return {"checked": [a for a in COVERAGE_AREAS if a in covered], "no_rule_for": [a for a in COVERAGE_AREAS if a not in covered]}
 
 
 def _source_ref(d):
@@ -99,6 +129,17 @@ def _rule_applies(rule, item, res, ctx: PatientContext, idx, state):
         if ctx.pregnant and str(rule["threshold"]).strip().lower() == "pregnant" and rule["operator"].strip() == "==":
             return _alert(f"rule-{rule['id']}-{idx}", "pregnancy", rule["severity"], "Pregnancy Safety Alert",
                           rule["message"], rule["recommendation"], rule["source"], drug, rule=rule)
+        return None
+
+    if param in ("age", "age_years"):
+        if ctx.age_years is None:
+            state["not_evaluated"].add(f"{rule['drug_name']}: patient age not on record")
+            return None
+        if _compare(rule["operator"], ctx.age_years, rule["threshold"]):
+            return _alert(f"rule-{rule['id']}-{idx}", "age", rule["severity"],
+                          f"Age-Based Safety Alert ({ctx.age_years:g} yrs)",
+                          rule["message"], rule["recommendation"], rule["source"], drug, rule=rule,
+                          age_years=ctx.age_years)
         return None
 
     if param in _LAB_PARAM:
@@ -286,7 +327,29 @@ def evaluate(cur, kb: KnowledgeBase, ctx: PatientContext, items: list, hospital_
             current.append((med["name"], cing, med["source"]))
         else:
             state["not_evaluated"].add(f"{med['name']} (current medication): not recognised, interactions not checked")
+    # already on the same active ingredient: a refill and a mistake look the same, so this asks, it does not accuse
+    for i, it, _, ing in lines:
+        for med_name, cing, med_source in current:
+            shared = ing & cing
+            if shared and med_name.strip().lower() != it["name"].strip().lower():
+                alerts.append(_alert(f"duplicate-current-{i}-{med_name[:40]}", "duplicate", "info", "Already On This Ingredient",
+                                     f"'{it['name']}' contains {names_by_id(sorted(shared))}, which the patient already has as '{med_name}' ({med_source}).",
+                                     "Confirm this replaces or continues the earlier medicine and is not an extra dose of the same ingredient.",
+                                     "SmartRx Rules Engine / active-ingredient mapping", it["name"],
+                                     shared_ingredients=[kb.moiety_label(m) for m in sorted(shared)]))
     alerts.extend(checks.interactions(kb, [(i, it["name"], ing) for i, it, _, ing in lines if ing], current))
+    alerts.extend(checks.same_class_duplicates(kb, lines, current))
+    alerts.extend(checks.prescribing_cascades(kb, lines, current, ctx.reported_symptoms))
+    alerts.extend(checks.drug_side_effect_review(kb, lines, current, ctx.reported_symptoms))
+    alerts.extend(checks.baseline_conditions(kb, ctx, lines))
+    alerts.extend(checks.sick_day_and_maintenance(kb, ctx, lines, current))
+    alerts.extend(checks.excipient_alerts(kb, ctx, lines, state["not_evaluated"]))
+    known_conditions = set(vocabulary.baseline_condition_codes())
+    for code in ctx.baseline_conditions:
+        if code not in known_conditions:
+            state["not_evaluated"].add(f"baseline condition '{code}' is not a recognised code: no baseline rules were applied for it")
+        elif code not in kb.baseline_rules:
+            state["not_evaluated"].add(f"baseline condition '{code}': no reviewed rules on file, so no drug was checked against it")
     alerts.extend(checks.dose_limits(kb, ctx, [l for l in lines if l[3]], state["not_evaluated"]))
     alerts.extend(checks.reproductive(kb, ctx, [l for l in lines if l[3]], rule_covered["pregnancy"], state["not_evaluated"]))
     alerts.extend(checks.hepatic(kb, ctx, [l for l in lines if l[3]], state["not_evaluated"]))
@@ -294,9 +357,11 @@ def evaluate(cur, kb: KnowledgeBase, ctx: PatientContext, items: list, hospital_
 
     # 6. National guideline suitability check against the visit diagnosis
     guideline_summary = {"concordant": 0, "off_guideline": 0, "avoid": 0}
+    item_suitability = {}
     if getattr(ctx, "diagnosis", None):
         for idx, item, res, ing in lines:
             status_label, g_alert = treatment_mod.evaluate_guideline_suitability(kb, ctx.diagnosis, item["name"], ing)
+            item_suitability[idx] = status_label
             if status_label in ("first_line", "alternative", "adjunct"):
                 guideline_summary["concordant"] += 1
             elif status_label == "off_guideline":
@@ -331,6 +396,69 @@ def evaluate(cur, kb: KnowledgeBase, ctx: PatientContext, items: list, hospital_
         if m.startswith("egfr_not_computed") or m == "allergy_status_not_recorded":
             partial.append(m)
     alerts.sort(key=lambda a: (_SEV_RANK.get(a["severity"], 3), a["id"]))
+
+    coverage_by_idx = {idx: rule_coverage(kb, ing) for idx, _item, _res, ing in lines}
+    AREA_LABEL = {"renal": "kidney function", "pregnancy": "pregnancy/breastfeeding", "interactions": "drug interactions",
+                  "dose_limit": "maximum dose", "liver": "liver disease"}
+
+    def _item_assessment(idx, item, res):
+        cov = coverage_by_idx.get(idx) or rule_coverage(kb, ())
+        drug_l = item["name"].strip().lower()
+        drug_alerts = [
+            a for a in alerts
+            if a.get("check") != "coverage" and drug_l and drug_l in str(a.get("drug_name") or "").lower()
+        ]
+        crit = [a for a in drug_alerts if a.get("severity") == "critical"]
+        warn = [a for a in drug_alerts if a.get("severity") == "warning"]
+        suit = item_suitability.get(idx, "no_guideline")
+        if crit:
+            return {
+                "verdict": "critical",
+                "label": crit[0]["title"],
+                "message": crit[0]["message"],
+                "suggestion": crit[0].get("recommendation") or "Review and choose a safer alternative.",
+            }
+        if warn:
+            return {
+                "verdict": "caution",
+                "label": warn[0]["title"],
+                "message": warn[0]["message"],
+                "suggestion": warn[0].get("recommendation") or "Confirm clinical suitability and monitor.",
+            }
+        if suit in ("first_line", "alternative", "adjunct"):
+            role_label = suit.replace("_", "-")
+            diag = getattr(ctx, "diagnosis", "") or "this diagnosis"
+            return {
+                "verdict": "recommended",
+                "label": f"Okay · {role_label.title()} for {diag}",
+                "message": f"'{item['name']}' is {role_label} per national guidelines for {diag}, with no allergy, duplicate, interaction, or dose alerts.",
+                "suggestion": "Appropriate medicine — continue with standard dosing and patient counseling.",
+            }
+        if res.matched and not cov["checked"]:
+            return {
+                "verdict": "not_covered",
+                "label": "No rule on file · verify manually",
+                "message": f"'{item['name']}' was recognised, but SmartRx has no safety rule for it (kidney, pregnancy, interactions, maximum dose, liver). "
+                           "'No alert' here means nothing was checked, not that it is safe.",
+                "suggestion": "Check dose, interactions and the patient's kidney, liver and pregnancy status yourself, or use the guideline reference below.",
+            }
+        if res.matched:
+            gaps = ", ".join(AREA_LABEL[a] for a in cov["no_rule_for"])
+            done = ", ".join(AREA_LABEL[a] for a in cov["checked"])
+            return {
+                "verdict": "okay",
+                "label": "No alerts · partly covered" if gaps else "Okay · No safety alerts",
+                "message": f"'{item['name']}': no alert from the allergy, duplicate and rule checks. Rules exist for: {done}."
+                           + (f" No rule on file for: {gaps}, so those were not checked." if gaps else ""),
+                "suggestion": "Verify the indication against the diagnosis" + (f" and check {gaps} yourself." if gaps else "."),
+            }
+        return {
+            "verdict": "unmapped",
+            "label": "Manual / AI Review",
+            "message": f"'{item['name']}' is not in the local drug catalogue; deterministic rule coverage is limited.",
+            "suggestion": "See AI clinical pharmacology check below or verify active ingredient and dose.",
+        }
+
     return {
         "engine_version": ENGINE_VERSION,
         "mode": mode,
@@ -343,9 +471,12 @@ def evaluate(cur, kb: KnowledgeBase, ctx: PatientContext, items: list, hospital_
         "alerts": alerts,
         "items": [{"index": i, "input": r.input, "matched": r.matched, "method": r.method, "confidence": r.confidence,
                    "ambiguous": r.ambiguous, "brand": r.brand, "generic": r.generic,
-                   "ingredients": [kb.moiety_label(m) for m in r.moieties], "nlem_level": r.nlem_level}
-                  for i, _, r in resolved],
+                   "ingredients": [kb.moiety_label(m) for m in r.moieties], "nlem_level": r.nlem_level,
+                   "guideline_role": item_suitability.get(i), "assessment": _item_assessment(i, item, r),
+                   "rule_coverage": coverage_by_idx.get(i)}
+                  for i, item, r in resolved],
         "context": ctx.summary(),
         "guideline_suitability": guideline_summary,
-        "coverage": {"rules_not_evaluated": sorted(state["not_evaluated"])},
+        "coverage": {"rules_not_evaluated": sorted(state["not_evaluated"]),
+                     "drugs_without_rules": [it["name"] for i, it, r in resolved if r.matched and not (coverage_by_idx.get(i) or {}).get("checked")]},
     }

@@ -1,4 +1,5 @@
 import { PriceMaster } from "./priceMaster"
+import { volatileGetItem, volatileRemoveItem, volatileSetItem } from "../lib/volatileStore"
 /**
  * Hospital Ward and ICU Customization Service
  * 
@@ -149,9 +150,9 @@ export class WardCustomizationService {
    * Retrieves user customizations map (e.g. { "icu_micu": "Cardio MICU", "ward_general": "Floor 2 Medical" })
    */
   static getCustomizations(): Record<string, string> {
-    if (typeof window === "undefined" || !window.localStorage) return {}
+    if (typeof window === "undefined") return {}
     try {
-      const raw = window.localStorage.getItem(STORAGE_KEY)
+      const raw = volatileGetItem(STORAGE_KEY)
       return raw ? JSON.parse(raw) : {}
     } catch {
       return {}
@@ -162,7 +163,7 @@ export class WardCustomizationService {
    * Saves or updates a customization for a unit key or default name
    */
   static setCustomName(unitIdOrDefaultName: string, customName: string): void {
-    if (typeof window === "undefined" || !window.localStorage) return
+    if (typeof window === "undefined") return
     try {
       const current = this.getCustomizations()
       const trimmed = customName.trim()
@@ -171,7 +172,7 @@ export class WardCustomizationService {
       } else {
         current[unitIdOrDefaultName] = trimmed
       }
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(current))
+      volatileSetItem(STORAGE_KEY, JSON.stringify(current))
       window.dispatchEvent(
         new CustomEvent("hospai_ward_customization_updated", {
           detail: current,
@@ -266,8 +267,8 @@ export class WardCustomizationService {
    * Resets all customizations back to factory defaults
    */
   static resetAll(): void {
-    if (typeof window === "undefined" || !window.localStorage) return
-    window.localStorage.removeItem(STORAGE_KEY)
+    if (typeof window === "undefined") return
+    volatileRemoveItem(STORAGE_KEY)
     window.dispatchEvent(
       new CustomEvent("hospai_ward_customization_updated", { detail: {} }),
     )

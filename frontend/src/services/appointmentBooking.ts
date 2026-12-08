@@ -217,7 +217,7 @@ export async function bookAppointment(
         consultationFee: fee,
         labFee: existing?.billing?.labFee ?? 0,
         total: (regFee || 0) + fee,
-        status: existing?.billing?.status === "Paid" ? "Paid" : "Pending",
+        status: fee > 0 ? "Pending" : existing?.billing?.status === "Paid" ? "Paid" : "Pending",
         mode: existing?.billing?.mode || "Cash",
       },
     })

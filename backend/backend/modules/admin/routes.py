@@ -1,8 +1,9 @@
 import logging
 import uuid
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, g, request, jsonify
 from core.auth import (
     reset_hospital_admin_password,
+    verify_password,
 )
 from utils.database import (
     get_connection,
@@ -758,25 +759,213 @@ def admin_employees_list():
     return jsonify({"success": True, "employees": employees})
 
 
-# --- 15. Full HMS Clean-Slate Wipe (Keep Only Admin Login) ---
+# --- 15. Full HMS Clean-Slate / Department-Selective Wipe (Keep Only Admin Login) ---
+
+WIPE_DEPARTMENT_TABLES = {
+    "patients": {
+        "tables": [
+            "patients", "patient_vitals", "medical_history", "patient_card_tokens",
+            "patient_consents", "patient_movements", "patient_messages", "patient_feedback",
+            "patient360_enrollments", "patient360_preferences", "patient_segments",
+            "segment_memberships", "documents", "certificates",
+        ],
+    },
+    "opd": {
+        "tables": [
+            "appointments", "opd_queue", "op_timeline", "encounters", "clinical_notes",
+            "clinical_orders", "diagnosis_records", "observation_notes", "care_checkpoints",
+            "care_journey_instances", "care_notes", "care_plans", "care_task_events",
+            "care_tasks", "medication_schedules", "safety_alerts",
+        ],
+    },
+    "ipd_beds": {
+        "tables": [
+            "admissions", "bed_allocations", "bed_master", "hospital_rooms",
+            "nursing_notes", "nurse_shifts", "transfer_notices",
+        ],
+    },
+    "er": {
+        "tables": [
+            "emergency_triage", "er_triage", "er_visits", "er_vitals", "er_complaints",
+            "er_clinical_notes", "er_investigations", "er_treatments", "er_disposition",
+            "er_bed_requests", "er_incident_history", "ambulances", "ambulance_dispatch",
+        ],
+    },
+    "icu_ot": {
+        "tables": [
+            "icu_consults", "icu_flowsheets", "icu_infusions", "icu_io_records",
+            "icu_lab_results", "icu_monitoring", "icu_rass_scores", "icu_ventilator_settings",
+            "ot_cases", "ot_surgeries", "ot_theatres",
+        ],
+    },
+    "pharmacy": {
+        "tables": [
+            "pharmacy_prescriptions", "pharmacy_sales", "pharmacy_purchases",
+            "pharmacy_inventory", "pharmacy_suppliers",
+        ],
+        "wipe_smartrx": True,
+    },
+    "lab_radiology": {
+        "tables": [
+            "diagnostics", "diagnostic_tariffs", "lab_vendors",
+            "clinical_document_embeddings", "ocr_portal_documents", "ocr_portal_chat_messages",
+        ],
+    },
+    "billing_gl": {
+        "tables": [
+            "invoices", "invoice_items", "invoice_payments", "accounts_ledger",
+            "vendor_payments", "fa_assets", "fa_depreciation", "gl_allocations",
+            "gl_audit_log", "gl_bank_reconciliation", "gl_budgets", "gl_cash_sessions",
+            "gl_cost_centres", "gl_fiscal_years", "gl_journal_lines", "gl_journals",
+            "gl_open_items", "gl_periods", "gl_posting_exceptions", "gl_vouchers",
+        ],
+    },
+    "insurance": {
+        "tables": [
+            "insurance_claims", "insurance_records", "insurance_verifications",
+            "insurance_mails", "insurance_mail_settings", "insurance_audit_logs",
+        ],
+    },
+    "hr_doctors": {
+        "tables": [
+            "doctors", "doctor_schedules", "doctor_payouts",
+            "doctor_availability_notifications", "attendance", "leave_requests", "payroll",
+        ],
+        "wipe_non_admin_users": True,
+    },
+    "comms_ai_audit": {
+        "tables": [
+            "whatsapp_broadcasts", "whatsapp_media", "whatsapp_settings",
+            "whatsapp_templates", "communication_authorizations", "survey_responses",
+            "survey_templates", "symptom_ai_chat_messages", "symptom_ai_documents",
+            "bulk_import_jobs", "audit_logs", "emr_access_logs", "notification_configs",
+        ],
+    },
+}
+
+
+WIPE_SUBMODULE_TABLES = {
+    # Patients & Registration
+    "patients.profiles": {"tables": ["patients"]},
+    "patients.vitals_history": {"tables": ["patient_vitals", "medical_history"]},
+    "patients.cards_consents": {"tables": ["patient_card_tokens", "patient_consents", "patient_movements", "patient_messages", "patient_feedback", "patient360_enrollments", "patient360_preferences", "patient_segments", "segment_memberships"]},
+    "patients.documents": {"tables": ["documents", "certificates"]},
+    # Outpatient (OPD) & Queue
+    "opd.appointments": {"tables": ["appointments"]},
+    "opd.queue_timeline": {"tables": ["opd_queue", "op_timeline"]},
+    "opd.encounters_notes": {"tables": ["encounters", "clinical_notes", "observation_notes"]},
+    "opd.orders_care": {"tables": ["clinical_orders", "diagnosis_records", "care_checkpoints", "care_journey_instances", "care_notes", "care_plans", "care_task_events", "care_tasks", "medication_schedules", "safety_alerts"]},
+    # Inpatient (IPD) & Bed Board
+    "ipd_beds.admissions": {"tables": ["admissions", "transfer_notices"]},
+    "ipd_beds.allocations": {"tables": ["bed_allocations"]},
+    "ipd_beds.rooms": {"tables": ["bed_master", "hospital_rooms"]},
+    "ipd_beds.nursing": {"tables": ["nursing_notes", "nurse_shifts"]},
+    # Emergency (ER) & Ambulance
+    "er.triage_visits": {"tables": ["emergency_triage", "er_triage", "er_visits", "er_vitals", "er_complaints"]},
+    "er.clinical_orders": {"tables": ["er_clinical_notes", "er_investigations", "er_treatments", "er_disposition", "er_bed_requests", "er_incident_history"]},
+    "er.ambulance": {"tables": ["ambulances", "ambulance_dispatch"]},
+    # ICU & Surgery / OT
+    "icu_ot.icu_monitoring": {"tables": ["icu_consults", "icu_flowsheets", "icu_io_records", "icu_lab_results", "icu_monitoring", "icu_rass_scores"]},
+    "icu_ot.icu_support": {"tables": ["icu_infusions", "icu_ventilator_settings"]},
+    "icu_ot.surgery_ot": {"tables": ["ot_cases", "ot_surgeries", "ot_theatres"]},
+    # Pharmacy & SmartRx
+    "pharmacy.dispensing": {"tables": ["pharmacy_prescriptions", "pharmacy_sales"]},
+    "pharmacy.inventory": {"tables": ["pharmacy_inventory"]},
+    "pharmacy.purchases": {"tables": ["pharmacy_purchases", "pharmacy_suppliers"]},
+    "pharmacy.smartrx": {"tables": [], "wipe_smartrx": True},
+    # Laboratory & Radiology
+    "lab_radiology.orders": {"tables": ["diagnostics"]},
+    "lab_radiology.tariffs_vendors": {"tables": ["diagnostic_tariffs", "lab_vendors"]},
+    "lab_radiology.ocr_embeddings": {"tables": ["clinical_document_embeddings", "ocr_portal_documents", "ocr_portal_chat_messages"]},
+    # Billing, Invoices & GL
+    "billing_gl.invoices": {"tables": ["invoices", "invoice_items", "invoice_payments"]},
+    "billing_gl.ledger_vendors": {"tables": ["accounts_ledger", "vendor_payments"]},
+    "billing_gl.gl_vouchers": {"tables": ["gl_allocations", "gl_audit_log", "gl_bank_reconciliation", "gl_budgets", "gl_cash_sessions", "gl_cost_centres", "gl_fiscal_years", "gl_journal_lines", "gl_journals", "gl_open_items", "gl_periods", "gl_posting_exceptions", "gl_vouchers"]},
+    "billing_gl.assets": {"tables": ["fa_assets", "fa_depreciation"]},
+    # Insurance & TPA Claims
+    "insurance.claims": {"tables": ["insurance_claims", "insurance_records"]},
+    "insurance.verifications": {"tables": ["insurance_verifications"]},
+    "insurance.mails_audit": {"tables": ["insurance_mails", "insurance_mail_settings", "insurance_audit_logs"]},
+    # HR, Doctors & Staff Logins
+    "hr_doctors.doctors_schedules": {"tables": ["doctors", "doctor_schedules"]},
+    "hr_doctors.payouts_alerts": {"tables": ["doctor_payouts", "doctor_availability_notifications"]},
+    "hr_doctors.hr_payroll": {"tables": ["attendance", "leave_requests", "payroll"]},
+    "hr_doctors.staff_logins": {"tables": [], "wipe_non_admin_users": True},
+    # WhatsApp, Surveys & Audit
+    "comms_ai_audit.whatsapp": {"tables": ["whatsapp_broadcasts", "whatsapp_media", "whatsapp_settings", "whatsapp_templates", "communication_authorizations"]},
+    "comms_ai_audit.surveys": {"tables": ["survey_responses", "survey_templates"]},
+    "comms_ai_audit.symptom_ai": {"tables": ["symptom_ai_chat_messages", "symptom_ai_documents"]},
+    "comms_ai_audit.audit_logs": {"tables": ["bulk_import_jobs", "audit_logs", "emr_access_logs", "notification_configs"]},
+}
+
 
 @admin_bp.post("/api/admin/wipe-all-data")
 @admin_access_required
 def admin_wipe_all_data():
     """
     Wipes all clinical, operational, patient, bed, queue, lab, pharmacy,
-    billing, insurance, HR, and non-admin user data across every module.
-    Preserves only Admin login(s), their active sessions, hospital tenant
-    records, and static system/reference tables.
+    billing, insurance, HR, and non-admin user data across every module
+    (or only the selected departments / sub-modules). Requires admin password.
     """
+    payload = request.get_json(silent=True) or {}
+    password = str(payload.get("password") or "")
+    if not password:
+        return jsonify({"success": False, "error": "Admin password is required to clear data."}), 400
+
+    current_user = getattr(g, "current_user", None) or {}
+    user_id = current_user.get("id")
+    username = current_user.get("username")
+    with get_connection() as auth_conn:
+        auth_cur = auth_conn.cursor()
+        if user_id:
+            auth_cur.execute("SELECT password_hash FROM users WHERE id = %s", (user_id,))
+        elif username:
+            auth_cur.execute("SELECT password_hash FROM users WHERE LOWER(username) = LOWER(%s) LIMIT 1", (username,))
+        else:
+            auth_cur.execute("SELECT NULL WHERE FALSE")
+        row = auth_cur.fetchone()
+    stored_hash = row["password_hash"] if isinstance(row, dict) else (row[0] if row else None)
+    if not stored_hash or not verify_password(password, stored_hash):
+        log_audit_event("wipe_denied_bad_password", "admin", str(user_id or username or "unknown"), {})
+        return jsonify({"success": False, "error": "Incorrect admin password. Data wipe aborted."}), 403
+
+    requested_submodules = payload.get("submodules")
+    requested_depts = payload.get("departments")
+    use_submodules = isinstance(requested_submodules, list) and len(requested_submodules) > 0
+    if use_submodules:
+        valid_subs = [s for s in requested_submodules if s in WIPE_SUBMODULE_TABLES]
+        if not valid_subs:
+            return jsonify({"success": False, "error": "Select at least one valid sub-module to wipe."}), 400
+        wipe_all = set(valid_subs) >= set(WIPE_SUBMODULE_TABLES.keys())
+        selected_depts = sorted({s.split(".")[0] for s in valid_subs})
+    else:
+        valid_subs = []
+        wipe_all = (
+            not requested_depts
+            or not isinstance(requested_depts, list)
+            or "all" in requested_depts
+            or set(requested_depts) >= set(WIPE_DEPARTMENT_TABLES.keys())
+        )
+        selected_depts = (
+            list(WIPE_DEPARTMENT_TABLES.keys())
+            if wipe_all
+            else [d for d in requested_depts if d in WIPE_DEPARTMENT_TABLES]
+        )
+        if not wipe_all and not selected_depts:
+            return jsonify({"success": False, "error": "Select at least one valid department to wipe."}), 400
+
     preserve_tables = {
         "hospitals",
         "users",
         "sessions",
+        "schema_migrations",
         "admin_roles",
         "admin_settings",
         "hospital_settings",
+        "hospital_roles",
         "specialties",
+        "clinical_specialties",
+        "department_master",
         "scheduling_rules",
         "gl_accounts",
         "gl_tax_codes",
@@ -784,42 +973,119 @@ def admin_wipe_all_data():
         "medicine_knowledge",
         "national_guidelines",
         "smartrx_rules",
+        "er_triage_config",
+        "safety_gate_configs",
+        "ocr_service_accounts",
+        "medication_catalog_items",
+        "lab_test_catalog",
+        "nlem_catalog",
+        "generic_master",
+        "substance_master",
+        "guideline_document",
+        "guideline_passage",
+        "guideline_source",
+        "knowledge_sources",
+        "drug_class",
+        "drug_class_alias",
+        "drug_class_member",
+        "drug_interaction",
+        "drug_synonym",
+        "dose_limit",
+        "hepatic_rule",
+        "reproductive_risk",
+        "rule_moiety",
+        "rule_set_state",
+        "cross_reactivity",
+        "clinical_rules",
+        "antibiotic_policy",
     }
     wiped_tables = []
-    with get_connection() as conn:
+    # TRUNCATE is the table owner's power, deliberately not granted to the runtime role. Without DATABASE_ADMIN_URL this
+    # falls back to DATABASE_URL, which is how single-role development setups keep working.
+    with get_connection(admin=True) as conn:
         cur = conn.cursor()
-        # 1. Discover and truncate all operational/patient/module tables first
+        # 1. Discover and truncate operational/patient/module tables in public
         #    (so any foreign keys referencing users are cleared before deleting non-admin users)
         cur.execute(
             "SELECT tablename FROM pg_tables WHERE schemaname = 'public'"
         )
         all_tables = [row[0] for row in cur.fetchall()]
-        to_truncate = [
-            t for t in all_tables
-            if t not in preserve_tables and not t.startswith("pg_")
-        ]
+        existing_set = set(all_tables)
+
+        if wipe_all:
+            to_truncate = [
+                t for t in all_tables
+                if t not in preserve_tables and not t.startswith("pg_")
+            ]
+        elif use_submodules:
+            sub_tables = []
+            for s in valid_subs:
+                sub_tables.extend(WIPE_SUBMODULE_TABLES[s].get("tables", []))
+            to_truncate = [
+                t for t in dict.fromkeys(sub_tables)
+                if t in existing_set and t not in preserve_tables and not t.startswith("pg_")
+            ]
+        else:
+            dept_tables = []
+            for d in selected_depts:
+                dept_tables.extend(WIPE_DEPARTMENT_TABLES[d].get("tables", []))
+            to_truncate = [
+                t for t in dict.fromkeys(dept_tables)
+                if t in existing_set and t not in preserve_tables and not t.startswith("pg_")
+            ]
+
         if to_truncate:
             quoted = ", ".join(f'"{t}"' for t in to_truncate)
             cur.execute(f"TRUNCATE TABLE {quoted} RESTART IDENTITY CASCADE")
-            wiped_tables = to_truncate
+            wiped_tables = list(to_truncate)
 
-        # 2. Delete sessions of non-admin users first (FK sessions_user_id_fkey), then non-admin users
-        non_admin_where = """
-            COALESCE(user_type, '') != 'admin'
-            AND LOWER(COALESCE(username, '')) != 'admin'
-            AND COALESCE(role_key, '') != 'ROLE_ADMIN'
-            AND COALESCE(access_role, '') != 'owner'
-        """
-        cur.execute(
-            f"DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE {non_admin_where})"
+        # 2. Wipe SmartRx patient/operational tables when wiping all or pharmacy/smartrx
+        should_wipe_smartrx = wipe_all or (
+            any(WIPE_SUBMODULE_TABLES[s].get("wipe_smartrx") for s in valid_subs)
+            if use_submodules
+            else any(WIPE_DEPARTMENT_TABLES[d].get("wipe_smartrx") for d in selected_depts)
         )
-        cur.execute(f"DELETE FROM users WHERE {non_admin_where}")
+        if should_wipe_smartrx:
+            cur.execute("""
+                SELECT table_name FROM information_schema.tables
+                WHERE table_schema = 'smartrx' AND table_type = 'BASE TABLE'
+            """)
+            smartrx_existing = {row[0] for row in cur.fetchall()}
+            smartrx_operational = ("patient_allergy", "alert_override", "evaluation_log", "hospital_formulary")
+            smartrx_to_truncate = [t for t in smartrx_operational if t in smartrx_existing]
+            if smartrx_to_truncate:
+                quoted_srx = ", ".join(f'smartrx."{t}"' for t in smartrx_to_truncate)
+                cur.execute(f"TRUNCATE TABLE {quoted_srx} RESTART IDENTITY CASCADE")
+                wiped_tables.extend(f"smartrx.{t}" for t in smartrx_to_truncate)
+            if "antibiotic_policy" in smartrx_existing:
+                cur.execute("DELETE FROM smartrx.antibiotic_policy WHERE hospital_id IS NOT NULL")
+                wiped_tables.append("smartrx.antibiotic_policy(hospital)")
+
+        # 3. Delete sessions of non-admin users first (FK sessions_user_id_fkey), then non-admin users
+        should_wipe_users = wipe_all or (
+            any(WIPE_SUBMODULE_TABLES[s].get("wipe_non_admin_users") for s in valid_subs)
+            if use_submodules
+            else any(WIPE_DEPARTMENT_TABLES[d].get("wipe_non_admin_users") for d in selected_depts)
+        )
+        if should_wipe_users:
+            non_admin_where = """
+                COALESCE(user_type, '') != 'admin'
+                AND LOWER(COALESCE(username, '')) != 'admin'
+                AND COALESCE(role_key, '') != 'ROLE_ADMIN'
+                AND COALESCE(access_role, '') != 'owner'
+            """
+            cur.execute(
+                f"DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE {non_admin_where})"
+            )
+            cur.execute(f"DELETE FROM users WHERE {non_admin_where}")
 
         conn.commit()
 
     return jsonify({
         "success": True,
         "admin_only": True,
+        "departments": selected_depts,
+        "wipe_all": wipe_all,
         "wiped_count": len(wiped_tables),
         "wiped_tables": wiped_tables,
     })
@@ -828,4 +1094,131 @@ def admin_wipe_all_data():
 # --- 16. Permission Requests & Approval Workflow ---
 from modules.admin.permission_requests import register_permission_request_routes  # noqa: E402
 register_permission_request_routes(admin_bp)
+
+@admin_bp.post("/api/admin/export-data")
+@admin_access_required
+def admin_export_data():
+    """
+    Exports operational data filtered by selected departments (`departments`)
+    and optional date range (`from_date`, `to_date` in YYYY-MM-DD).
+    """
+    from datetime import date, datetime, timedelta
+    from decimal import Decimal
+
+    payload = request.get_json(silent=True) or {}
+    requested_depts = payload.get("departments")
+    export_all = (
+        not requested_depts
+        or not isinstance(requested_depts, list)
+        or "all" in requested_depts
+        or set(requested_depts) >= set(WIPE_DEPARTMENT_TABLES.keys())
+    )
+    selected_depts = (
+        list(WIPE_DEPARTMENT_TABLES.keys())
+        if export_all
+        else [d for d in requested_depts if d in WIPE_DEPARTMENT_TABLES]
+    )
+    if not selected_depts:
+        return jsonify({"success": False, "error": "Select at least one department to export."}), 400
+
+    from_date_str = str(payload.get("from_date") or "").strip()
+    to_date_str = str(payload.get("to_date") or "").strip()
+    from_dt = None
+    to_dt_excl = None
+    try:
+        if from_date_str:
+            from_dt = datetime.strptime(from_date_str, "%Y-%m-%d")
+        if to_date_str:
+            to_dt_excl = datetime.strptime(to_date_str, "%Y-%m-%d") + timedelta(days=1)
+    except ValueError:
+        return jsonify({"success": False, "error": "Invalid date format. Use YYYY-MM-DD."}), 400
+
+    def _serialize(val):
+        if val is None or isinstance(val, (str, int, float, bool)):
+            return val
+        if isinstance(val, (datetime, date)):
+            return val.isoformat()
+        if isinstance(val, Decimal):
+            return float(val)
+        return str(val)
+
+    date_col_priority = (
+        "created_at", "recorded_at", "timestamp", "visit_date",
+        "admission_date", "invoice_date", "updated_at", "date",
+    )
+
+    exported_data = {}
+    record_counts = {}
+    total_records = 0
+
+    with get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT table_schema, table_name, column_name
+            FROM information_schema.columns
+            WHERE table_schema IN ('public', 'smartrx')
+        """)
+        table_cols = {}
+        for schema_name, tbl_name, col_name in cur.fetchall():
+            table_cols.setdefault((schema_name, tbl_name), []).append(col_name)
+
+        targets = []
+        for d in selected_depts:
+            for tbl in WIPE_DEPARTMENT_TABLES[d].get("tables", []):
+                if ("public", tbl) in table_cols and ("public", tbl) not in targets:
+                    targets.append(("public", tbl))
+            if WIPE_DEPARTMENT_TABLES[d].get("wipe_smartrx"):
+                for stbl in ("patient_allergy", "alert_override", "evaluation_log", "hospital_formulary", "antibiotic_policy"):
+                    if ("smartrx", stbl) in table_cols and ("smartrx", stbl) not in targets:
+                        targets.append(("smartrx", stbl))
+
+        for schema_name, tbl_name in targets:
+            cols = table_cols.get((schema_name, tbl_name), [])
+            safe_cols = [c for c in cols if c != "password_hash"]
+            if not safe_cols:
+                continue
+
+            date_col = next((dc for dc in date_col_priority if dc in cols), None)
+            where_clauses = []
+            params = []
+            if date_col and from_dt is not None:
+                where_clauses.append(f'"{date_col}" >= %s')
+                params.append(from_dt)
+            if date_col and to_dt_excl is not None:
+                where_clauses.append(f'"{date_col}" < %s')
+                params.append(to_dt_excl)
+
+            col_sql = ", ".join(f'"{c}"' for c in safe_cols)
+            where_sql = f" WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+            order_sql = f' ORDER BY "{date_col}" DESC' if date_col else ""
+            sql = f'SELECT {col_sql} FROM "{schema_name}"."{tbl_name}"{where_sql}{order_sql} LIMIT 5000'
+            cur.execute(sql, tuple(params))
+            rows = cur.fetchall()
+            key_name = tbl_name if schema_name == "public" else f"{schema_name}.{tbl_name}"
+            serialized_rows = [
+                {safe_cols[i]: _serialize(row[i]) for i in range(len(safe_cols))}
+                for row in rows
+            ]
+            exported_data[key_name] = serialized_rows
+            record_counts[key_name] = len(serialized_rows)
+            total_records += len(serialized_rows)
+
+    log_audit_event("export", "admin_data", "hospital", {
+        "departments": selected_depts,
+        "from_date": from_date_str or None,
+        "to_date": to_date_str or None,
+        "total_records": total_records,
+    })
+
+    return jsonify({
+        "success": True,
+        "exported_at": datetime.utcnow().isoformat() + "Z",
+        "departments": selected_depts,
+        "from_date": from_date_str or None,
+        "to_date": to_date_str or None,
+        "tables_exported": len(exported_data),
+        "total_records": total_records,
+        "record_counts": record_counts,
+        "data": exported_data,
+    })
 

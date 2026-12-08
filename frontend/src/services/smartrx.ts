@@ -28,6 +28,27 @@ export interface SmartRxAlert {
   source_jurisdiction?: string | null
 }
 
+export interface SmartRxItemAssessment {
+  verdict: "recommended" | "okay" | "caution" | "critical" | "unmapped" | "not_covered"
+  label: string
+  message: string
+  suggestion: string
+}
+
+export interface SmartRxAiItemReview {
+  medicine: string
+  verdict: "recommended" | "okay" | "caution" | "avoid"
+  treats_condition: string
+  alert: string | null
+  suggestion: string
+}
+
+export interface SmartRxAiReview {
+  status: string
+  overall_summary: string
+  items: SmartRxAiItemReview[]
+}
+
 export interface SmartRxResult {
   status: string
   check_status?: "complete" | "partial" | "not_run"
@@ -39,8 +60,19 @@ export interface SmartRxResult {
   mode?: string
   has_critical?: boolean
   has_warning?: boolean
-  items?: { index: number; input: string; matched: boolean; ingredients: string[] }[]
-  coverage?: { rules_not_evaluated?: string[] }
+  items?: {
+    index: number
+    input: string
+    matched: boolean
+    ingredients: string[]
+    brand?: string | null
+    generic?: string | null
+    guideline_role?: string | null
+    assessment?: SmartRxItemAssessment
+    /** Which check areas had a rule for this drug; the areas in `no_rule_for` were NOT checked. */
+    rule_coverage?: { checked: string[]; no_rule_for: string[] }
+  }[]
+  coverage?: { rules_not_evaluated?: string[]; drugs_without_rules?: string[] }
   context?: Record<string, unknown>
 }
 
@@ -70,10 +102,17 @@ export interface SmartRxPatient {
   lactating?: boolean
   liverDisease?: LiverDisease
   raisedLiverEnzymes?: boolean
+  sickDay?: boolean
   weightKg?: number
   heightCm?: number
   creatinineMgDl?: number
   potassium?: number
+  alt?: number
+  ast?: number
+  qtcMs?: number
+  baselineConditions?: string[]
+  /** What the patient says is wrong, as typed (comma separated). Split only when the request is built. */
+  reportedSymptoms?: string
 }
 
 export interface PatientDetails {
@@ -81,10 +120,40 @@ export interface PatientDetails {
   lactating?: boolean
   liverDisease?: LiverDisease
   raisedLiverEnzymes?: boolean
+  sickDay?: boolean
   weightKg?: number
   heightCm?: number
   creatinineMgDl?: number
   potassium?: number
+  alt?: number
+  ast?: number
+  qtcMs?: number
+  baselineConditions?: string[]
+  /** What the patient says is wrong, as typed (comma separated). Split only when the request is built. */
+  reportedSymptoms?: string
+}
+
+export interface BaselineOption {
+  code: string
+  label: string
+  group?: string
+}
+
+export type BaselineOutcome = { kind: "ok"; items: BaselineOption[] } | { kind: "unavailable"; message: string }
+
+let baselineCache: BaselineOption[] | null = null
+
+/** The conditions a prescriber may record. They come from the server's data file; there is deliberately no built-in fallback list. */
+export async function fetchBaselineConditions(): Promise<BaselineOutcome> {
+  if (baselineCache) return { kind: "ok", items: baselineCache }
+  try {
+    const data = await apiFetch<{ items?: BaselineOption[] }>("/api/smartrx/baseline-conditions")
+    const items = Array.isArray(data.items) ? data.items.filter((o) => o && typeof o.code === "string" && typeof o.label === "string") : []
+    baselineCache = items
+    return { kind: "ok", items }
+  } catch (error) {
+    return { kind: "unavailable", message: error instanceof Error && error.message ? error.message : "The list could not be reached." }
+  }
 }
 
 /** Parses a typed number; undefined when empty or outside a plausible range (so a typo can never become a lab value). */
@@ -98,6 +167,9 @@ export const DETAIL_LIMITS = {
   heightCm: [30, 250],
   creatinineMgDl: [0.1, 25],
   potassium: [1, 10],
+  alt: [1, 5000],
+  ast: [1, 5000],
+  qtcMs: [200, 800],
 } as const
 
 export interface MedicationLine {
@@ -126,6 +198,15 @@ export function medicationItems(meds: MedicationLine[]) {
     })
 }
 
+/** The doctor's comma-separated symptom text as short phrases: blanks dropped, long phrases cut, at most 20. */
+export function splitSymptoms(text?: string): string[] {
+  return (text || "")
+    .split(/[,;\n]/)
+    .map((x) => x.trim().slice(0, 100))
+    .filter(Boolean)
+    .slice(0, 20)
+}
+
 export function buildRequest(patient: SmartRxPatient, meds: MedicationLine[], options: { shadow?: boolean } = {}) {
   const request: Record<string, unknown> = { patient_id: patient.patientId, items: medicationItems(meds) }
   if (options.shadow) request.shadow = true
@@ -138,6 +219,10 @@ export function buildRequest(patient: SmartRxPatient, meds: MedicationLine[], op
   if (patient.lactating !== undefined) request.lactating = patient.lactating
   if (patient.liverDisease !== undefined) request.liver_disease = patient.liverDisease
   if (patient.raisedLiverEnzymes !== undefined) request.raised_liver_enzymes = patient.raisedLiverEnzymes
+  if (patient.sickDay) request.sick_day = true
+  if (patient.baselineConditions?.length) request.baseline_conditions = patient.baselineConditions
+  const symptoms = splitSymptoms(patient.reportedSymptoms)
+  if (symptoms.length) request.reported_symptoms = symptoms
   if (patient.weightKg !== undefined) request.patient_weight_kg = String(patient.weightKg)
   if (patient.heightCm !== undefined) request.patient_height_cm = String(patient.heightCm)
   const labs: Record<string, unknown> = {}
@@ -146,6 +231,9 @@ export function buildRequest(patient: SmartRxPatient, meds: MedicationLine[], op
     labs.creatinine_unit = "mg/dL"
   }
   if (patient.potassium !== undefined) labs.potassium = patient.potassium
+  if (patient.alt !== undefined) labs.alt = patient.alt
+  if (patient.ast !== undefined) labs.ast = patient.ast
+  if (patient.qtcMs !== undefined) labs.qtc_ms = patient.qtcMs
   // A value typed in now is current; the date lets the engine tell a fresh result from an old one.
   if (Object.keys(labs).length) request.labs = { ...labs, measured_at: new Date().toISOString().slice(0, 10) }
   return request
@@ -178,6 +266,35 @@ export async function evaluatePrescription(
   } catch (error) {
     const message = error instanceof Error && error.message ? error.message : "The safety service could not be reached."
     return { kind: "unavailable", message }
+  }
+}
+
+export async function fetchSmartRxAiReview(
+  patient: SmartRxPatient,
+  meds: MedicationLine[],
+): Promise<SmartRxAiReview | null> {
+  const items = medicationItems(meds)
+  if (!items.length) return null
+  try {
+    const res = await apiFetch<SmartRxAiReview>("/api/smartrx/ai-review", {
+      method: "POST",
+      body: JSON.stringify({
+        patient_id: patient.patientId,
+        diagnosis: patient.diagnosis,
+        age: patient.age,
+        sex: patient.sex,
+        allergies: patient.allergies,
+        pregnant: patient.pregnant,
+        lactating: patient.lactating,
+        liver_disease: patient.liverDisease,
+        creatinine_mg_dl: patient.creatinineMgDl,
+        items,
+      }),
+      timeoutMs: 25000,
+    })
+    return res && res.status === "ok" && Array.isArray(res.items) ? res : null
+  } catch {
+    return null
   }
 }
 
@@ -366,6 +483,8 @@ export interface GuidelineHit {
   /** Match markers are [[ ]]: never HTML. */
   snippet: string
   rank?: number
+  /** "partial": not every word the doctor typed appears on this page. */
+  match?: "partial"
 }
 
 export type GuidelineOutcome = { kind: "ok"; items: GuidelineHit[]; scope: "India" | "all" } | { kind: "unavailable"; message: string }

@@ -4,7 +4,7 @@
     python -m smartrx_pipeline.step2_ingest_db [--allow-unresolved]
 
 Configuration (no hard-coded paths):
-    DATABASE_URL        target database (same variable the API uses)
+    DATABASE_ADMIN_URL  target database, as the table owner (it migrates and truncates); falls back to DATABASE_URL
     SMARTRX_DATA_DIR    folder with BrandMaster.txt etc. (default: backend/backend/smartrx_data)
 
 The whole load is one transaction: a failure leaves the previous knowledge untouched.
@@ -28,7 +28,7 @@ from modules.smartrx import migrate  # noqa: E402
 from modules.smartrx import provenance, quotes  # noqa: E402
 from modules.smartrx.config import DATA_DIR, SOURCE_LOG  # noqa: E402
 from modules.smartrx.textnorm import build_moiety_map, name_key, normalize_text  # noqa: E402
-from utils.database import DATABASE_URL, _normalize_database_url  # noqa: E402
+from utils.database import DATABASE_ADMIN_URL, _normalize_database_url  # noqa: E402
 
 # Rule/class names that do not appear verbatim in SubstanceMaster.
 RULE_NAME_ALIASES = {
@@ -141,7 +141,7 @@ def main():
     args = ap.parse_args()
 
     print(f"=== SmartRx ingest | data: {DATA_DIR}")
-    conn = psycopg2.connect(_normalize_database_url(DATABASE_URL))
+    conn = psycopg2.connect(_normalize_database_url(DATABASE_ADMIN_URL))
     applied = migrate.run(conn)
     print("Migrations applied:", applied or "none (up to date)")
     cur = conn.cursor()

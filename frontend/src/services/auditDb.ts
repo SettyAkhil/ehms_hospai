@@ -1,4 +1,4 @@
-import { safeLocalStorageSetItem } from "../utils/storageQuotaManager"
+import { volatileGetItem, volatileRemoveItem, volatileSetItem } from "../lib/volatileStore"
 
 export interface AuditLog {
   id: string
@@ -246,7 +246,7 @@ export class AuditDatabase {
   }
 
   static getRawLogs(): AuditLog[] {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const raw = volatileGetItem(STORAGE_KEY)
     if (raw) {
       try {
         const parsed = JSON.parse(raw)
@@ -313,24 +313,15 @@ export class AuditDatabase {
     const defaultLogs: AuditLog[] = []
 
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(defaultLogs))
-    } catch { }
+      volatileSetItem(STORAGE_KEY, JSON.stringify(defaultLogs))
+    } catch {}
 
     return defaultLogs
   }
 
   static getLogs(): AuditLog[] {
     const rawLogs = this.getRawLogs()
-    let currentUsername = ""
-    try {
-      const curData = localStorage.getItem("hospai_current_user")
-      if (curData) {
-        const u = JSON.parse(curData)
-        if (u) currentUsername = u.name || u.user || u.profile?.name || u.profile?.username || ""
-      }
-    } catch {
-      // Ignore
-    }
+    const currentUsername = ""
 
     const now = new Date()
     const currentDetected = detectDevice()
@@ -428,7 +419,7 @@ export class AuditDatabase {
 
     if (updatedStorageNeeded) {
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(rawLogs))
+        volatileSetItem(STORAGE_KEY, JSON.stringify(rawLogs))
       } catch {
         // Ignore
       }
@@ -475,9 +466,9 @@ export class AuditDatabase {
 
     if (updated) {
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(logs))
+        volatileSetItem(STORAGE_KEY, JSON.stringify(logs))
       } catch (err) {
-        console.warn("AuditDatabase: Unable to update logout in localStorage", err)
+        console.warn("AuditDatabase: Unable to update logout in memory", err)
       }
     }
   }
@@ -560,13 +551,12 @@ export class AuditDatabase {
       if (logs.length > 30) {
         logs.splice(30)
       }
-      safeLocalStorageSetItem(STORAGE_KEY, JSON.stringify(logs))
+      volatileSetItem(STORAGE_KEY, JSON.stringify(logs))
     } catch (e) {
-      console.warn("AuditDatabase: Unable to persist log to localStorage, trimming to 10", e)
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(logs.slice(0, 10)))
+        volatileSetItem(STORAGE_KEY, JSON.stringify(logs.slice(0, 10)))
       } catch {
-        try { localStorage.removeItem(STORAGE_KEY) } catch { }
+        try { volatileRemoveItem(STORAGE_KEY) } catch {}
       }
     }
   }

@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "smartrx_pipeline"))
 
 from modules.smartrx import context as context_mod, engine, knowledge, resolver  # noqa: E402
-from test_smartrx_api import authed, client, db  # noqa: E402,F401  (fixtures)
+from test_smartrx_api import authed, client, db, owner_cursor  # noqa: E402,F401  (fixtures)
 
 import audit_retention  # noqa: E402
 
@@ -139,6 +139,16 @@ def test_metrics_are_for_reviewers_and_scoped_to_the_hospital(client, monkeypatc
 
 # ------------------------------------------------------------------ retention ------------------------------------------
 
+@pytest.fixture
+def owner_clean(owner_cursor):
+    """Retention is the owner's maintenance job, so these tests run it (and set up its rows) as the owner."""
+    for t in ("evaluation_log", "alert_override"):
+        owner_cursor.execute(f"DELETE FROM smartrx.{t} WHERE patient_id LIKE '{TAG}%'")
+    yield owner_cursor
+    for t in ("evaluation_log", "alert_override"):
+        owner_cursor.execute(f"DELETE FROM smartrx.{t} WHERE patient_id LIKE '{TAG}%'")
+
+
 def old_rows(cur):
     cur.execute("INSERT INTO smartrx.evaluation_log (patient_id, evaluated_at, mode) VALUES (%s, NOW() - interval '800 days', 'live')", (f"{TAG}-OLD",))
     cur.execute("INSERT INTO smartrx.evaluation_log (patient_id, evaluated_at, mode) VALUES (%s, NOW() - interval '10 days', 'live')", (f"{TAG}-NEW",))
@@ -150,23 +160,23 @@ def count(cur, table, patient):
     return cur.fetchone()[0]
 
 
-def test_retention_dry_run_deletes_nothing(clean):
-    old_rows(clean)
-    assert audit_retention.purge(clean, 730)["evaluation_log"] >= 1
-    assert count(clean, "evaluation_log", f"{TAG}-OLD") == 1
+def test_retention_dry_run_deletes_nothing(owner_clean):
+    old_rows(owner_clean)
+    assert audit_retention.purge(owner_clean, 730)["evaluation_log"] >= 1
+    assert count(owner_clean, "evaluation_log", f"{TAG}-OLD") == 1
 
 
-def test_retention_removes_only_old_logs_and_never_touches_overrides_by_default(clean):
-    old_rows(clean)
-    audit_retention.purge(clean, 730, apply=True)
-    assert count(clean, "evaluation_log", f"{TAG}-OLD") == 0 and count(clean, "evaluation_log", f"{TAG}-NEW") == 1
-    assert count(clean, "alert_override", f"{TAG}-OLD") == 1                     # a documented decision is kept unless asked
+def test_retention_removes_only_old_logs_and_never_touches_overrides_by_default(owner_clean):
+    old_rows(owner_clean)
+    audit_retention.purge(owner_clean, 730, apply=True)
+    assert count(owner_clean, "evaluation_log", f"{TAG}-OLD") == 0 and count(owner_clean, "evaluation_log", f"{TAG}-NEW") == 1
+    assert count(owner_clean, "alert_override", f"{TAG}-OLD") == 1                     # a documented decision is kept unless asked
 
 
-def test_overrides_are_purged_only_when_a_period_is_given_explicitly(clean):
-    old_rows(clean)
-    audit_retention.purge(clean, 730, apply=True, overrides_days=730)
-    assert count(clean, "alert_override", f"{TAG}-OLD") == 0
+def test_overrides_are_purged_only_when_a_period_is_given_explicitly(owner_clean):
+    old_rows(owner_clean)
+    audit_retention.purge(owner_clean, 730, apply=True, overrides_days=730)
+    assert count(owner_clean, "alert_override", f"{TAG}-OLD") == 0
 
 
 def test_retention_refuses_dangerously_short_periods(clean):

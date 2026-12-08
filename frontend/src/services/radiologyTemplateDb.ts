@@ -1,4 +1,4 @@
-import { safeLocalStorageSetItem, freeLocalStorageQuota } from "../utils/storageQuotaManager"
+import { volatileGetItem, volatileReadJson, volatileSetItem, volatileWriteJson } from "../lib/volatileStore"
 import { BillingDatabase } from "./billingDb"
 import { AuditDatabase } from "./auditDb"
 import * as pdfjsLib from "pdfjs-dist"
@@ -908,13 +908,7 @@ export class RadiologyTemplateDatabase {
   }
 
   private static load<T>(key: string, defaultValue: T): T {
-    try {
-      const saved = localStorage.getItem(key)
-      if (saved) return JSON.parse(saved)
-    } catch (e) {
-      console.warn(`Error reading ${key} from localStorage`, e)
-    }
-    return defaultValue
+    return volatileReadJson<T>(key, defaultValue)
   }
 
   private static save<T>(key: string, data: T): void {
@@ -928,59 +922,23 @@ export class RadiologyTemplateDatabase {
       this._cachedReports = null
     }
 
-    const saved = safeLocalStorageSetItem(key, JSON.stringify(data))
+    volatileWriteJson(key, data)
     this.notifyListeners()
-
-    if (!saved && key === STORAGE_KEY_TEMPLATES && Array.isArray(data)) {
-      try {
-        const pruned = (data as RadiologyTemplate[]).map((t, idx, arr) => {
-          const isLatest = idx === arr.length - 1
-          const fileUrl = t.originalFileDataUrl || ""
-          if (fileUrl.length > 50000 && !isLatest) {
-            return {
-              ...t,
-              originalFileDataUrl: "",
-              uploadedFileUrl: "",
-              reconstructedDocument: t.reconstructedDocument
-                ? { ...t.reconstructedDocument, originalFileDataUrl: "" }
-                : undefined,
-              originalExtractionSnapshot: undefined,
-            }
-          }
-          if (fileUrl.length > 300000 && isLatest) {
-            return {
-              ...t,
-              uploadedFileUrl: "",
-              originalExtractionSnapshot: undefined,
-            }
-          }
-          return t
-        })
-        safeLocalStorageSetItem(key, JSON.stringify(pruned))
-        this.notifyListeners()
-      } catch (err) {
-        console.warn("Template pruning error:", err)
-      }
-    }
   }
 
   // --- TESTS MANAGEMENT ---
 
   public static getTests(): RadiologyTest[] {
     let tests: RadiologyTest[] = []
-    if (typeof window !== "undefined") {
-      const raw = localStorage.getItem(STORAGE_KEY_TESTS)
-      if (raw === null) {
-        this.save(STORAGE_KEY_TESTS, DEFAULT_TESTS)
-        return DEFAULT_TESTS
-      }
-      try {
-        tests = JSON.parse(raw)
-      } catch {
-        tests = DEFAULT_TESTS
-      }
-    } else {
-      tests = this.load<RadiologyTest[]>(STORAGE_KEY_TESTS, DEFAULT_TESTS)
+    const raw = volatileGetItem(STORAGE_KEY_TESTS)
+    if (raw === null) {
+      this.save(STORAGE_KEY_TESTS, DEFAULT_TESTS)
+      return DEFAULT_TESTS
+    }
+    try {
+      tests = JSON.parse(raw)
+    } catch {
+      tests = DEFAULT_TESTS
     }
 
     let modified = false
@@ -994,10 +952,8 @@ export class RadiologyTemplateDatabase {
       }
     })
 
-    if (modified && typeof window !== "undefined") {
-      try {
-        localStorage.setItem(STORAGE_KEY_TESTS, JSON.stringify(tests))
-      } catch {}
+    if (modified) {
+      volatileSetItem(STORAGE_KEY_TESTS, JSON.stringify(tests))
     }
 
     return tests
@@ -1072,24 +1028,20 @@ export class RadiologyTemplateDatabase {
       return this._cachedTemplates
     }
     let templates: RadiologyTemplate[] = []
-    if (typeof window !== "undefined") {
-      const raw = localStorage.getItem(STORAGE_KEY_TEMPLATES)
-      if (raw === null) {
-        if (this._inMemoryTemplates && this._inMemoryTemplates.length > 0) {
-          templates = [...this._inMemoryTemplates]
-        } else {
-          this.save(STORAGE_KEY_TEMPLATES, DEFAULT_TEMPLATES)
-          return DEFAULT_TEMPLATES
-        }
+    const raw = volatileGetItem(STORAGE_KEY_TEMPLATES)
+    if (raw === null) {
+      if (this._inMemoryTemplates && this._inMemoryTemplates.length > 0) {
+        templates = [...this._inMemoryTemplates]
       } else {
-        try {
-          templates = JSON.parse(raw)
-        } catch {
-          templates = this._inMemoryTemplates || DEFAULT_TEMPLATES
-        }
+        this.save(STORAGE_KEY_TEMPLATES, DEFAULT_TEMPLATES)
+        return DEFAULT_TEMPLATES
       }
     } else {
-      templates = this.load<RadiologyTemplate[]>(STORAGE_KEY_TEMPLATES, this._inMemoryTemplates || DEFAULT_TEMPLATES)
+      try {
+        templates = JSON.parse(raw)
+      } catch {
+        templates = this._inMemoryTemplates || DEFAULT_TEMPLATES
+      }
     }
 
     // Merge with in-memory templates so any newly saved templates in memory are NEVER lost
@@ -1151,10 +1103,8 @@ export class RadiologyTemplateDatabase {
       modified = true
     }
 
-    if (modified && typeof window !== "undefined") {
-      try {
-        localStorage.setItem(STORAGE_KEY_TEMPLATES, JSON.stringify(templates))
-      } catch {}
+    if (modified) {
+      volatileSetItem(STORAGE_KEY_TEMPLATES, JSON.stringify(templates))
     }
 
     this._inMemoryTemplates = templates
@@ -1752,10 +1702,8 @@ export class RadiologyTemplateDatabase {
       }
       return true
     })
-    if (reports.length !== initialCount && typeof window !== "undefined") {
-      try {
-        localStorage.setItem(STORAGE_KEY_REPORTS, JSON.stringify(reports))
-      } catch {}
+    if (reports.length !== initialCount) {
+      volatileSetItem(STORAGE_KEY_REPORTS, JSON.stringify(reports))
     }
     this._cachedReports = reports
     return reports

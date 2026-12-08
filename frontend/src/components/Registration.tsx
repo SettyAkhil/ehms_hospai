@@ -78,6 +78,7 @@ export default function Registration({
   // Generation Audit alert state
   const [generationAlert, setGenerationAlert] = useState<{
     type: "new" | "revisit"
+    encounterId?: string
     umr: string
     opNumber: string
     name: string
@@ -163,9 +164,7 @@ export default function Registration({
     const allEncounters = db.getEncounters()
     setPatients(allPatients)
     setEncounters(allEncounters)
-    if (!selectedEncounter && allEncounters.length > 0) {
-      setSelectedEncounter(allEncounters[0])
-    }
+    setSelectedEncounter((prev) => prev || (allEncounters.length > 0 ? allEncounters[0] : null))
   }
 
   useEffect(() => {
@@ -430,8 +429,13 @@ export default function Registration({
           sex: (formData.sex as "Male" | "Female" | "Other") || "Male",
           bloodGroup: formData.bloodGroup || undefined,
           phone: finalPhone,
+          email: formData.email.trim() || undefined,
           address: formData.address.trim(),
+          emergencyName: formData.emergencyName.trim() || undefined,
+          emergencyRelationship: formData.emergencyRelationship || undefined,
+          emergencyPhone: formData.emergencyPhone.trim() || undefined,
           aadhaar: noAadhaar ? undefined : aadhaarDigits(aadhaar),
+          noAadhaarReason: noAadhaar ? noAadhaarReason.trim() || undefined : undefined,
         })
 
       if (matchedByAadhaar) toast.success(`Identified by Aadhaar as an existing patient: ${createdPatient.name} (${createdPatient.umr}). Visit created.`)
@@ -444,6 +448,7 @@ export default function Registration({
       )
       setGenerationAlert({
         type: "new",
+        encounterId: createdEncounter.id,
         umr: createdPatient.umr,
         opNumber: createdEncounter.opNumber,
         name: createdPatient.name,
@@ -528,6 +533,7 @@ export default function Registration({
     setSelectedEncounter(newEncounter)
     setGenerationAlert({
       type: "revisit",
+      encounterId: newEncounter.id,
       umr: p.umr,
       opNumber: newEncounter.opNumber,
       name: p.name,
@@ -854,7 +860,14 @@ export default function Registration({
               setBookingOpen(false)
               setActiveTab("appointment")
               refreshFromDb()
+              toast.success(
+                `Appointment booked for ${result.name} with ${result.doctor} (token ${result.token}). Redirecting to Billing...`,
+              )
+              if (onGoToBilling) {
+                onGoToBilling(result.encounterId)
+              }
             }}
+            onGoToBilling={onGoToBilling}
           />
         )}
 
@@ -913,10 +926,10 @@ export default function Registration({
               {onGoToBilling && (
                 <button
                   type="button"
-                  onClick={() => onGoToBilling(selectedEncounter?.id)}
+                  onClick={() => onGoToBilling(generationAlert.encounterId || selectedEncounter?.id)}
                   className="text-xs px-3.5 py-1.5 rounded-lg bg-white hover:bg-[#F8FAFC] border border-[#DDE2EC] text-[#334155] font-semibold transition-colors cursor-pointer"
                 >
-                  Go to billing →
+                  💳 Collect Billing →
                 </button>
               )}
               <button

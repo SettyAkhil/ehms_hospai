@@ -20,7 +20,7 @@ export const GROUP_CHILDREN: Record<string, string[]> = {
   patients: ["patients", "register", "registry", "appointments", "patient_messages"],
   outpatient: ["outpatient", "op_management", "queue", "op_nurse", "opd_procedures", "op_workflow", "journey_scan"],
   clinical: ["clinical", "chart"],
-  doctor: ["doctor_portal", "doctor_workflow", "doctors_overview", "doctor_scheduling"],
+  doctor: ["doctor_portal", "consultation", "doctor_workflow", "doctors_overview", "doctor_scheduling"],
   emergency: ["emergency", "emergency_ui", "triage"],
   inpatient: ["inpatient", "beds", "admissions", "readmission", "discharge"],
   icu: ["icu", "icu_micu", "icu_sicu", "icu_ccu", "icu_nicu", "icu_picu", "icu_ward"],

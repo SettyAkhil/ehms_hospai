@@ -162,8 +162,9 @@ export function createKvSync({ file }) {
         Connection: "keep-alive",
         "X-Accel-Buffering": "no",
       })
+      if (typeof res.flushHeaders === "function") res.flushHeaders()
       const since = Number(req.headers["last-event-id"] || u.searchParams.get("since") || 0)
-      res.write("retry: 1000\n\n")
+      res.write(": ok\n\nretry: 500\n\n")
       const missed = []
       for (const [key, e] of state) if (e.ver > since && canRead(profile, key)) missed.push({ key, ver: e.ver, v: e.v })
       missed.sort((a, b) => a.ver - b.ver)
@@ -223,6 +224,53 @@ export function createKvSync({ file }) {
       }
       save()
       return send(res, 200, { ver, applied, denied })
+    }
+
+    if (req.method === "POST" && u.pathname === "/sync-api/wipe") {
+      const roleKey = String(profile?.role_key || profile?.role || "").toUpperCase()
+      const userType = String(profile?.user_type || "").toLowerCase()
+      const isAdmin =
+        !REQUIRE_AUTH ||
+        userType === "admin" ||
+        roleKey === "ROLE_ADMIN" ||
+        roleKey === "ROLE_SUPERADMIN" ||
+        roleKey === "SUPER_ADMIN"
+      if (!isAdmin) {
+        return send(res, 403, { error: "admin access required" })
+      }
+      let body = {}
+      try {
+        body = await readBody(req)
+      } catch {
+        body = {}
+      }
+      const prefixes = Array.isArray(body?.prefixes)
+        ? body.prefixes.map((p) => String(p || "").trim()).filter(Boolean)
+        : []
+      if (prefixes.length > 0) {
+        for (const k of Array.from(state.keys())) {
+          if (prefixes.some((p) => k.startsWith(p))) {
+            state.delete(k)
+          }
+        }
+      } else {
+        state.clear()
+        ver = 0
+      }
+      epoch = Math.random().toString(36).slice(2) + Date.now().toString(36)
+      try {
+        fs.mkdirSync(path.dirname(file), { recursive: true })
+        const tmp = file + ".tmp"
+        const itemsObj = {}
+        for (const [k, entry] of state.entries()) {
+          itemsObj[k] = entry
+        }
+        fs.writeFileSync(tmp, JSON.stringify({ ver, epoch, items: itemsObj }))
+        fs.renameSync(tmp, file)
+      } catch (err) {
+        console.error("[sync] wipe failed", err.message)
+      }
+      return send(res, 200, { ok: true, ver, epoch, partial: prefixes.length > 0 })
     }
 
     return send(res, 404, { error: "not found" })

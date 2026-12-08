@@ -28,6 +28,10 @@ class PatientContext:
     liver_class: Optional[str] = None            # none | a | b | c (Child-Pugh), entered by the prescriber
     raised_enzymes: Optional[bool] = None        # liver enzymes above 3x normal, entered by the prescriber
     current_meds: list = field(default_factory=list)   # [{name, source, date}]
+    reported_symptoms: list = field(default_factory=list)       # what the patient says is wrong, in the prescriber's words
+    baseline_conditions: list = field(default_factory=list)  # ['g6pd_deficiency', 'congenital_long_qt', ...]
+    sick_day: bool = False
+    illness_flags: list = field(default_factory=list)
     egfr: Optional[float] = None
     egfr_method: Optional[str] = None
     egfr_source: Optional[str] = None          # request_egfr | request_creatinine | icu_lab_egfr | icu_lab_creatinine
@@ -43,10 +47,10 @@ class PatientContext:
     def summary(self):
         return {
             "patient_found": self.patient_found, "age_years": self.age_years, "sex": self.sex,
-            "pregnant": self.pregnant, "lactating": self.lactating, "liver_class": self.liver_class, "raised_enzymes": self.raised_enzymes, "current_medications_considered": len(self.current_meds), "egfr": self.egfr, "egfr_method": self.egfr_method,
+            "pregnant": self.pregnant, "lactating": self.lactating, "liver_class": self.liver_class, "raised_enzymes": self.raised_enzymes, "current_medications_considered": len(self.current_meds), "baseline_conditions_considered": len(self.baseline_conditions), "egfr": self.egfr, "egfr_method": self.egfr_method,
             "egfr_source": self.egfr_source, "egfr_measured_at": self.egfr_measured_at, "egfr_stale": self.egfr_stale,
             "allergies_considered": len(self.allergies), "no_known_allergy": self.no_known_allergy,
-            "unmapped_allergy_text": self.unmapped_allergy_text, "missing": self.missing,
+            "unmapped_allergy_text": self.unmapped_allergy_text, "sick_day": self.sick_day, "missing": self.missing,
         }
 
 
@@ -91,6 +95,10 @@ def _safe(cur, sql, params):
 def build(cur, kb: KnowledgeBase, payload: dict, hospital_id) -> PatientContext:
     ctx = PatientContext()
     ctx.diagnosis = payload.get("diagnosis")
+    ctx.reported_symptoms = [str(x).strip().lower() for x in (payload.get("reported_symptoms") or []) if str(x).strip()]
+    ctx.baseline_conditions = [str(c).strip().lower() for c in (payload.get("baseline_conditions") or []) if str(c).strip()]
+    ctx.sick_day = bool(payload.get("sick_day"))
+    ctx.illness_flags = [str(x).strip().lower() for x in (payload.get("illness_flags") or []) if str(x).strip()]
     patient_id = payload.get("patient_id")
     labs_in = payload.get("labs") or {}
     legacy_allergy_text = []
@@ -202,6 +210,11 @@ def build(cur, kb: KnowledgeBase, payload: dict, hospital_id) -> PatientContext:
         ctx.labs["potassium"] = parse_number(labs_in.get("potassium"))
     elif "potassium" in icu:
         ctx.labs["potassium"] = icu["potassium"][0]
+    # liver enzymes (U/L) and corrected QT (ms) have one usual unit, so a bare number is unambiguous; bilirubin is not accepted
+    # here because mg/dL and µmol/L are both common and a wrong guess would be silent.
+    for key in ("alt", "ast", "qtc_ms"):
+        if labs_in.get(key) is not None and parse_number(labs_in.get(key)) is not None:
+            ctx.labs[key] = parse_number(labs_in.get(key))
 
     # ---- allergies: structured rows + request + legacy free text, de-duplicated
     seen, entries = set(), []

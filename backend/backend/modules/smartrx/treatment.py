@@ -5,31 +5,10 @@ and nothing is ever added to a prescription from here.
 """
 import re
 
+from . import vocabulary
+
 ROLE_ORDER = {"first_line": 0, "alternative": 1, "adjunct": 2, "avoid": 3}
 
-_DIAGNOSIS_ALIASES = {
-    "htn": "hypertension",
-    "t2dm": "type 2 diabetes mellitus",
-    "dm2": "type 2 diabetes mellitus",
-    "niddm": "type 2 diabetes mellitus",
-    "t1dm": "type 1 diabetes mellitus",
-    "uti": "urinary tract infection",
-    "cap": "community acquired pneumonia",
-    "copd": "chronic obstructive pulmonary disease",
-    "ckd": "chronic kidney disease",
-    "aki": "acute kidney injury",
-    "cad": "coronary artery disease",
-    "ihd": "ischemic heart disease",
-    "acs": "acute coronary syndrome",
-    "gerd": "gastroesophageal reflux disease",
-    "urti": "upper respiratory tract infection",
-    "lrti": "lower respiratory tract infection",
-    "chf": "heart failure",
-    "hf": "heart failure",
-    "af": "atrial fibrillation",
-    "dvt": "deep vein thrombosis",
-    "tb": "tuberculosis",
-}
 
 
 def _expand_aliases(text):
@@ -37,8 +16,8 @@ def _expand_aliases(text):
     expanded = []
     for t in tokens:
         expanded.append(t)
-        if t in _DIAGNOSIS_ALIASES:
-            expanded.extend(_DIAGNOSIS_ALIASES[t].split())
+        if t in vocabulary.abbreviations():
+            expanded.extend(vocabulary.abbreviations()[t].split())
     return expanded
 
 

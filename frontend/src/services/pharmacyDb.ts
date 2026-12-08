@@ -2,6 +2,7 @@ import {
   SEED_CATEGORIES,
   SEED_SUPPLIERS,
 } from "./pharmacySeedData"
+import { volatileGetItem, volatileSetItem } from "../lib/volatileStore"
 
 export interface AppUser {
   id: string
@@ -713,77 +714,19 @@ if (typeof window !== "undefined") {
 
 export function safeStorageSetItem(key: string, value: string): void {
   if (typeof window === "undefined") return
-
-  // 1. Authoritative instant in-memory and sessionStorage fast-cache
   memoryStorageFallback[key] = value
-  try {
-    window.sessionStorage.setItem(key, value)
-  } catch {}
-
-  // 2. Direct write to primary persistent store (localStorage)
-  try {
-    window.localStorage.setItem(key, value)
-    delete unpersistedKeys[key]
-    notifyPharmacySubscribers(key)
-    return
-  } catch (err) {
-    // Quota exceeded: If this is an ephemeral notification or audit log, don't stall the system
-    if (
-      key === NOTIFICATIONS_KEY ||
-      key === DISMISSED_NOTIFICATIONS_KEY ||
-      key === READ_NOTIFICATIONS_KEY ||
-      key === AUDIT_LOGS_KEY
-    ) {
-      // Ephemeral keys can stay safely in memory and sessionStorage
-      unpersistedKeys[key] = true
-      notifyPharmacySubscribers(key)
-      return
-    }
-  }
-
-  // 3. Clean storage quota and retry for critical keys
-  try {
-    cleanupStorageQuota()
-    window.localStorage.setItem(key, value)
-    delete unpersistedKeys[key]
-    notifyPharmacySubscribers(key)
-    return
-  } catch (secondErr) {
-    unpersistedKeys[key] = true
-    console.error(`[PharmacyDb] Storage full: "${key}" is held in memory only and will be lost on reload.`)
-    notifyPharmacySubscribers(key)
-  }
+  volatileSetItem(key, value)
+  delete unpersistedKeys[key]
+  notifyPharmacySubscribers(key)
 }
 
 export function safeStorageGetItem(key: string): string | null {
   if (typeof window === "undefined") return null
-
-  // 1. A value localStorage refused (quota full) lives only in memory -- it is
-  //    the newest, so it wins until a later write persists.
-  if (unpersistedKeys[key] && memoryStorageFallback[key] !== undefined) {
-    return memoryStorageFallback[key]
+  const vVal = volatileGetItem(key)
+  if (vVal !== null && vVal !== "" && vVal !== "undefined") {
+    memoryStorageFallback[key] = vVal
+    return vVal
   }
-
-  // 2. localStorage is the source of truth, shared by every copy of this module
-  //    and every other tab, so a write from anywhere is seen on the next read.
-  try {
-    const val = window.localStorage.getItem(key)
-    if (val !== null && val !== "" && val !== "undefined") {
-      memoryStorageFallback[key] = val
-      return val
-    }
-  } catch {}
-
-  // 3. SessionStorage fallback (pure read, no disk writes during read operations)
-  try {
-    const sVal = window.sessionStorage.getItem(key)
-    if (sVal !== null && sVal !== "" && sVal !== "undefined") {
-      memoryStorageFallback[key] = sVal
-      return sVal
-    }
-  } catch {}
-
-  // 4. Last resort: this tab's memory (storage unavailable entirely).
   const mVal = memoryStorageFallback[key]
   return mVal !== undefined && mVal !== null && mVal !== "undefined" ? mVal : null
 }

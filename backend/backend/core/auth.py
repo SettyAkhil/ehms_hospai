@@ -503,6 +503,14 @@ def get_permissions(
                 # Granting a sub-item's write access implies the module itself
                 # is visible, even if the bare module key wasn't also selected.
                 permissions.add(base_permission)
+        elif ":" in entry:
+            module_name, action = entry.split(":", 1)
+            if action.strip().lower() == "read":
+                base_permission = MODULE_BASE_PERMISSION.get(module_name)
+                if base_permission:
+                    permissions.add(base_permission)
+            else:
+                permissions.update(MODULE_PERMISSION_MAP.get(module_name, set()))
         else:
             permissions.update(MODULE_PERMISSION_MAP.get(entry, set()))
 
@@ -946,7 +954,6 @@ def authenticate(
             if selected_role and not (
                 is_admin
                 or (is_doctor and selected_role in doctor_role_tokens)
-                or selected_role in ("ADMIN", "ROLE_ADMIN")
                 or selected_role == assigned_role
                 or selected_role == f"ROLE_{str(user_map.get('access_role') or '').upper()}"
                 or selected_role.replace("ROLE_", "").lower() == str(user_map.get("access_role") or "").lower()
@@ -1114,7 +1121,8 @@ def reset_hospital_admin_password(
     if not user_name:
         return {"success": False, "message": "Username is required."}
 
-    with get_connection() as conn:
+    # a platform action names the hospital but runs as none: the work is done inside that hospital
+    with get_connection(tenant=hospital_id) as conn:
         cursor = conn.cursor()
         cursor.execute(
             """
@@ -1203,43 +1211,47 @@ def create_session(
     raise RuntimeError("Failed to create session")
 
 
+def _resolve_session_row(conn, cursor, token_hash):
+    """The session, its user and hospital for a token, or None. Under row-level security the lookup goes through
+    auth_resolve_session (the single cross-tenant door), then the connection is switched to the hospital the session names,
+    so the session clean-up and last_seen statements that follow run as that hospital."""
+    try:
+        cursor.execute("SELECT public.auth_resolve_session(?) AS session_row", (token_hash,))
+        found = cursor.fetchone()
+        payload = found["session_row"] if found else None
+        row = (json.loads(payload) if isinstance(payload, str) else payload) or None
+    except Exception as exc:
+        if getattr(exc, "pgcode", None) != "42883":      # 42883: function does not exist (database set up before it)
+            raise
+        conn.rollback()
+        cursor.execute(
+            """
+            SELECT s.id as session_id, s.expires_at as expires_at, s.created_at as session_created_at, s.hospital_id as hospital_id,
+                   u.id as user_id, u.username, u.role, u.role_key, u.access_role, u.job_role, u.user_type, u.module_access,
+                   u.full_name, u.email, u.phone, u.employee_id, u.status, u.password_changed_at,
+                   h.code as hospital_code, h.status as hospital_status
+            FROM sessions s
+            JOIN users u ON s.user_id = u.id AND s.hospital_id = u.hospital_id
+            JOIN hospitals h ON s.hospital_id = h.id
+            WHERE s.token_hash = ?
+            """,
+            (token_hash,),
+        )
+        row = cursor.fetchone()
+    if row:
+        conn.set_tenant(row["hospital_id"])
+    return row
+
+
 def get_session_user(token: Optional[str]):
     if not token:
         return None
 
     token_hash = _hash_session_token(token)
-    with get_connection() as conn:
+    # tenant=None is deliberate: the session names the hospital, so none is known until it is found (see _resolve_session_row)
+    with get_connection(tenant=None) as conn:
         cursor = conn.cursor()
-        cursor.execute(
-            """
-            SELECT s.id as session_id,
-                   s.expires_at as expires_at,
-                   s.created_at as session_created_at,
-                   s.hospital_id as hospital_id,
-                   u.id as user_id,
-                   u.username,
-                   u.role,
-                   u.role_key,
-                   u.access_role,
-                   u.job_role,
-                   u.user_type,
-                   u.module_access,
-                   u.full_name,
-                   u.email,
-                   u.phone,
-                   u.employee_id,
-                   u.status,
-                   u.password_changed_at,
-                   h.code as hospital_code,
-                   h.status as hospital_status
-            FROM sessions s
-            JOIN users u ON s.user_id = u.id AND s.hospital_id = u.hospital_id
-            JOIN hospitals h ON s.hospital_id = h.id
-            WHERE s.token_hash = ?
-        """,
-            (token_hash,),
-        )
-        row = cursor.fetchone()
+        row = _resolve_session_row(conn, cursor, token_hash)
         if not row:
             return None
 
@@ -1308,9 +1320,10 @@ def delete_session(token: Optional[str]):
     if not token:
         return
     token_hash = _hash_session_token(token)
-    with get_connection() as conn:
+    # tenant=None is deliberate: a token names its session, and auth_end_session removes exactly that one row
+    with get_connection(tenant=None) as conn:
         cursor = conn.cursor()
-        cursor.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
+        cursor.execute("SELECT public.auth_end_session(?)", (token_hash,))
         conn.commit()
 
 

@@ -45,7 +45,8 @@ interface ServerSplit {
   ocr_text?: string
 }
 
-const REQUEST_TIMEOUT_MS = 5_000 // Fast 5s timeout for snappy digitisation instead of long hangs
+const REQUEST_TIMEOUT_MS = 8_000
+const FILE_REQUEST_TIMEOUT_MS = 25_000
 
 function normalizeServerSplit(
   payload: ServerSplit,
@@ -90,9 +91,10 @@ function normalizeServerSplit(
 async function postSplit(
   body: BodyInit,
   headers: Record<string, string>,
+  timeoutMs: number = REQUEST_TIMEOUT_MS,
 ): Promise<ServerSplit> {
   const controller = new AbortController()
-  const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs)
   try {
     const response = await fetch(`${API_BASE}/api/ai/prescription-parse`, {
       method: "POST",
@@ -333,7 +335,7 @@ export async function splitPrescriptionFile(
   const directPromise = tryDirectVllmSplit(file)
   const backendPromise = (async () => {
     try {
-      const payload = await postSplit(form, {})
+      const payload = await postSplit(form, {}, FILE_REQUEST_TIMEOUT_MS)
       return normalizeServerSplit(payload, "")
     } catch {
       return null

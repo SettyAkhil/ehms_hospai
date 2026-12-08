@@ -1,9 +1,12 @@
 import React, { Suspense, useEffect, useState } from "react"
 import ReactDOM from "react-dom/client"
+import { QueryClientProvider } from "@tanstack/react-query"
+import { queryClient } from "./lib/queryClient"
 import App from "./App"
 import PatientRecordPage from "./components/patientRecord/PatientRecordPage"
 import { cardTokenFromHash, patientCodeFromHash } from "./components/patientRecord/patientRecord"
 import { startServerSync } from "./lib/serverSync"
+import { installAutoCorrect } from "./lib/autocorrect/install"
 import "./index.css"
 
 // After a new version is deployed, a tab that was already open still points at the OLD
@@ -28,6 +31,9 @@ window.addEventListener("vite:preloadError", (e) => {
 // Share every browser store through the server so all users see the same live data.
 startServerSync()
 
+// Fix obvious typos in free-text boxes as the user finishes each word (Backspace undoes one).
+installAutoCorrect()
+
 // `#/patient/<code>` is the page a scanned OP card opens in its own tab (staff,
 // signed in): the patient's complete record, outside the app shell.
 // `#/card/<token>` is the same page opened from the card's QR, with no login.
@@ -51,6 +57,8 @@ function Root() {
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <Root />
+    <QueryClientProvider client={queryClient}>
+      <Root />
+    </QueryClientProvider>
   </React.StrictMode>,
 )

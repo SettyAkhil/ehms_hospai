@@ -20,7 +20,7 @@ import { handOff } from "./handoffs"
 import { opRegistrationFee, opConsultationFee } from "./opFees"
 import { apiFetch } from "../lib/api"
 import { BillingRbacManager } from "./billingRbac"
-import { safeLocalStorageSetItem } from "../utils/storageQuotaManager"
+import { volatileGetItem, volatileSetItem } from "../lib/volatileStore"
 
 import { db, DBPatient, DBOPEncounter } from "./db";
 import { getDoctorConsultationFee } from "./doctorMaster";
@@ -151,6 +151,8 @@ export interface ClaimRecord {
   dateOfService: string
 
   encounterId?: string
+
+  serverAppointmentId?: number
 
   hospitalStayId?: string
 
@@ -749,9 +751,9 @@ const BEFORE_CONSULTATION_DONE = [
  */
 function statusAfterBillingSettled(enc: { status?: string; timestamps?: { consultationEnd?: string } }, settled: boolean): string | undefined {
   const s = enc.status || ""
-  if (!settled) return s === "Doctor Assigned" || s === "Registered" ? "In Queue" : s
+  if (!settled) return s === "Doctor Assigned" ? "In Queue" : s
   if (BEFORE_CONSULTATION_DONE.includes(s) && !enc.timestamps?.consultationEnd) {
-    return s === "Doctor Assigned" || s === "Registered" ? "In Queue" : s
+    return s === "Doctor Assigned" ? "In Queue" : s
   }
   return "Billing Completed"
 }
@@ -767,9 +769,9 @@ export function newReceiptNo(): string {
   const KEY = "hospai_billing_receipt_seq_v1"
   let n = 5000
   try {
-    n = parseInt(window.localStorage.getItem(KEY) || "5000", 10) || 5000
+    n = parseInt(volatileGetItem(KEY) || "5000", 10) || 5000
     n += 1
-    window.localStorage.setItem(KEY, String(n))
+    volatileSetItem(KEY, String(n))
   } catch {
     n = Date.now() % 1000000
   }
@@ -1309,7 +1311,7 @@ export class BillingDatabase {
 
   private static load<T,>(key: string, fallback: T): T {
     try {
-      const raw = localStorage.getItem(key)
+      const raw = volatileGetItem(key)
       if (!raw) return fallback
       return JSON.parse(raw) as T
     } catch {
@@ -1322,11 +1324,7 @@ export class BillingDatabase {
       key === STORAGE_KEY_CLAIMS && Array.isArray(data)
         ? (data as ClaimRecord[]).filter((c) => !c.serverInvoiceId && !c.runningAdmissionId)
         : data
-    const serialized = JSON.stringify(toStore)
-    const saved = safeLocalStorageSetItem(key, serialized)
-    if (!saved) {
-      console.warn(`[BillingDatabase] Write to localStorage throttled for "${key}". Changes retained in memory.`)
-    }
+    volatileSetItem(key, JSON.stringify(toStore))
     this.dispatchUpdate()
   }
 
@@ -1690,9 +1688,9 @@ export class BillingDatabase {
     const derivedOp = new Set<string>()
     try {
       const opEncs = db.getEncounters()
-      const rawLab = typeof window !== "undefined" ? window.localStorage.getItem("hospai_lab_orders_v2") : null
+      const rawLab = typeof window !== "undefined" ? volatileGetItem("hospai_lab_orders_v2") : null
       const allLabOrders: any[] = rawLab ? JSON.parse(rawLab) : []
-      const rawRad = typeof window !== "undefined" ? window.localStorage.getItem(STORAGE_KEY_RAD_STUDIES) : null
+      const rawRad = typeof window !== "undefined" ? volatileGetItem(STORAGE_KEY_RAD_STUDIES) : null
       const allRadStudies: any[] = rawRad ? JSON.parse(rawRad) : []
 
       // Track all encounter IDs and items that have been consolidated
@@ -1737,7 +1735,9 @@ export class BillingDatabase {
         const hasOrders =
           allLabOrders.some((o) => matchesEncounter(o, enc)) ||
           allRadStudies.some((st) => matchesEncounter(st, enc))
-        if (!consultationDone && !alreadyBilled && !hasOrders) return
+        const hasRegFee = opRegistrationFee(enc) > 0
+        const isPreselected = this.getPreselectedClaimForBilling() === enc.id
+        if (!consultationDone && !alreadyBilled && !hasOrders && !hasRegFee && !isPreselected) return
 
         // Find associated Lab Orders
         const matchingLabOrders = allLabOrders.filter((o) => matchesEncounter(o, enc))
@@ -1778,55 +1778,73 @@ export class BillingDatabase {
             )
           }
 
-          // Merge Laboratory items
+          // Merge Laboratory items (and sync price if updated before payment)
           matchingLabOrders.forEach((ord: any) => {
-            (ord.tests || []).forEach((t: any, i: number) => {
+            const ordPaid = ord.billing?.status === "Paid"
+            ;(ord.tests || []).forEach((t: any, i: number) => {
               const itemId = `ITEM-LAB-${ord.id}-${i + 1}`
-              const exists = items.some(
+              const existingIdx = items.findIndex(
                 (it) => it.id === itemId || (it.category === "Laboratory" && it.description.toLowerCase().trim() === (t.name || "").toLowerCase().trim())
               )
-              if (!exists) {
+              const price = Number(t.price) || diagPrice(t.name || "")
+              if (existingIdx < 0) {
                 items.push({
                   id: itemId,
                   description: t.name,
                   category: "Laboratory",
                   cptCode: t.code || "80050",
                   quantity: 1,
-                  unitPrice: t.price || 0,
-                  total: t.price || 0,
+                  unitPrice: price,
+                  total: price,
                   insuranceCovered: 0,
-                  patientPayable: t.price || 0,
+                  patientPayable: price,
                   orderedBy: ord.doctorName || enc.assignedDoctor || "Attending Doctor",
                   orderedAt: ord.createdAt || new Date().toISOString(),
                 })
+              } else if (!ordPaid && price > 0 && items[existingIdx].unitPrice !== price) {
+                items[existingIdx] = {
+                  ...items[existingIdx],
+                  unitPrice: price,
+                  total: price * (items[existingIdx].quantity || 1),
+                  patientPayable: price * (items[existingIdx].quantity || 1),
+                }
               }
             })
           })
 
-          // Merge Radiology items
+          // Merge Radiology items (and sync price if updated before payment)
           matchingRadStudies.forEach((rs: any) => {
+            const radPaid = Boolean(rs.isPaid || rs.paymentStatus === "Paid")
             const itemId = `ITEM-RAD-${rs.id}`
-            const exists = items.some(
+            const existingIdx = items.findIndex(
               (it) =>
                 it.id === itemId ||
                 (((it.category as string) === "Radiology / Imaging" || (it.category as string) === "Radiology") &&
                   (it.description.toLowerCase().trim() === `${rs.study} (${rs.modality})`.toLowerCase().trim() ||
                    it.description.toLowerCase().trim() === (rs.study || "").toLowerCase().trim()))
             )
-            if (!exists) {
+            const price = Number(rs.price) || diagPrice(rs.study || "")
+            if (existingIdx < 0) {
               items.push({
                 id: itemId,
                 description: `${rs.study} (${rs.modality})`,
                 category: "Radiology / Imaging",
                 cptCode: `RAD-${rs.modality || "IMG"}`,
                 quantity: 1,
-                unitPrice: rs.price || 0,
-                total: rs.price || 0,
+                unitPrice: price,
+                total: price,
                 insuranceCovered: 0,
-                patientPayable: rs.price || 0,
+                patientPayable: price,
                 orderedBy: rs.provider || enc.assignedDoctor || "Attending Doctor",
                 orderedAt: rs.createdAt || rs.orderedAt || new Date().toISOString(),
               })
+            } else if (!radPaid && price > 0 && items[existingIdx].unitPrice !== price) {
+              items[existingIdx] = {
+                ...items[existingIdx],
+                unitPrice: price,
+                total: price * (items[existingIdx].quantity || 1),
+                patientPayable: price * (items[existingIdx].quantity || 1),
+              }
             }
           })
 
@@ -1852,7 +1870,7 @@ export class BillingDatabase {
           const paidFloor = allInvestigationsPaidInStore ? Math.max(0, invLinesTotal - keptDiscount) : 0
           const amountPaid = Math.min(netTotal, Math.max(existingClaim?.amountPaid || 0, recordedPayments, paidFloor))
           const balanceDue = Math.max(0, netTotal - amountPaid)
-          const isFullyPaid = balanceDue === 0 && netTotal > 0
+          const isFullyPaid = balanceDue === 0 && netTotal > 0 && amountPaid > 0
 
           const hasLab = items.some((it) => it.category === "Laboratory")
           const hasRad = items.some((it) => (it.category as string) === "Radiology / Imaging" || (it.category as string) === "Radiology")
@@ -1886,7 +1904,7 @@ export class BillingDatabase {
             dateOfService: OpReportsService.getEncounterDate(enc) || (enc as any).createdAt?.split("T")[0] || visitAt.split("T")[0],
             insuranceProvider: existingClaim?.insuranceProvider || "Self-Pay",
             policyNumber: existingClaim?.policyNumber || "N/A",
-            status: isFullyPaid ? "Paid" : "Draft",
+            status: isFullyPaid ? "Paid" : amountPaid > 0 && balanceDue > 0 ? "Partially Paid" : "Pending",
             attendingDoctor: enc.assignedDoctor || "Attending Doctor",
             diagnosisCodes: [enc.icd10 || enc.diagnosis || "Z01.89"],
             items,
@@ -1957,9 +1975,23 @@ export class BillingDatabase {
                 else items.unshift(regLine)
               } else if (regIdx >= 0) items.splice(regIdx, 1)
               const conIdx = items.findIndex((it) => it.id === `ITEM-CONSULT-${enc.id}`)
-              if (conIdx >= 0) items[conIdx] = { ...items[conIdx], unitPrice: consultFee, total: consultFee, patientPayable: consultFee }
-            } else {
-              items = ensureOpRegistrationItem(items, enc)
+              if (consultFee > 0 || Boolean((enc.assignedDoctor || "").trim())) {
+                const consultLine: InvoiceItem = {
+                  id: `ITEM-CONSULT-${enc.id}`,
+                  description: `Physician Consultation Fee (${enc.assignedDoctor || enc.dept || "Attending Specialist"})`,
+                  category: "Consultation",
+                  cptCode: "99205",
+                  quantity: 1,
+                  unitPrice: consultFee,
+                  total: consultFee,
+                  insuranceCovered: 0,
+                  patientPayable: consultFee,
+                  orderedBy: enc.assignedDoctor || "OP Physician",
+                  orderedAt: enc.registrationTime,
+                }
+                if (conIdx >= 0) items[conIdx] = { ...items[conIdx], ...consultLine }
+                else items.push(consultLine)
+              }
             }
           } else {
             if (regFee > 0) {
@@ -1977,19 +2009,21 @@ export class BillingDatabase {
                 orderedAt: enc.registrationTime,
               })
             }
-            items.push({
-              id: `ITEM-CONSULT-${enc.id}`,
-              description: `Physician Consultation Fee (${enc.assignedDoctor || enc.dept || "Attending Specialist"})`,
-              category: "Consultation",
-              cptCode: "99205",
-              quantity: 1,
-              unitPrice: consultFee,
-              total: consultFee,
-              insuranceCovered: 0,
-              patientPayable: consultFee,
-              orderedBy: enc.assignedDoctor || "OP Physician",
-              orderedAt: enc.registrationTime,
-            })
+            if (consultFee > 0 || Boolean((enc.assignedDoctor || "").trim())) {
+              items.push({
+                id: `ITEM-CONSULT-${enc.id}`,
+                description: `Physician Consultation Fee (${enc.assignedDoctor || enc.dept || "Attending Specialist"})`,
+                category: "Consultation",
+                cptCode: "99205",
+                quantity: 1,
+                unitPrice: consultFee,
+                total: consultFee,
+                insuranceCovered: 0,
+                patientPayable: consultFee,
+                orderedBy: enc.assignedDoctor || "OP Physician",
+                orderedAt: enc.registrationTime,
+              })
+            }
           }
 
           const subtotal = items.reduce((s, it) => s + (it.total || 0), 0)
@@ -1998,13 +2032,17 @@ export class BillingDatabase {
           const keptDiscount = Math.max(0, Number(existing?.discount) || 0)
           const netTotal = Math.max(0, subtotal - keptDiscount)
           const recordedPayments = (existing?.payments || []).reduce((sum, p) => sum + (p.amount || 0), 0)
-          const hasPendingInvestigations = existing?.status === "Pending" || existing?.status === "Partially Paid"
-          const wasFullySettled = !hasPendingInvestigations && (existing?.status === "Paid" || (existing !== null && (existing.balanceDue || 0) <= 0 && (existing.amountPaid || 0) > 0))
-          const amountPaid = wasFullySettled
-            ? netTotal
-            : Math.min(netTotal, Math.max(existing?.amountPaid || 0, recordedPayments || (isRegPaid ? netTotal : 0)))
-          const balanceDue = wasFullySettled ? 0 : Math.max(0, netTotal - amountPaid)
-          const isFullyPaid = balanceDue === 0 && subtotal > 0
+          const legacyRegPaidAmount =
+            isRegPaid && recordedPayments === 0
+              ? Math.min(netTotal, Number(enc.billing?.total) || Number(enc.billing?.registrationFee) || 0)
+              : 0
+          const paidFromHistory =
+            recordedPayments > 0
+              ? recordedPayments
+              : Math.max(existing?.amountPaid || 0, legacyRegPaidAmount)
+          const amountPaid = Math.min(netTotal, paidFromHistory)
+          const balanceDue = Math.max(0, netTotal - amountPaid)
+          const isFullyPaid = balanceDue === 0 && netTotal > 0 && amountPaid > 0
 
           const visitIso = (() => {
             try {
@@ -2033,7 +2071,7 @@ export class BillingDatabase {
             dateOfService: OpReportsService.getEncounterDate(enc) || (enc as any).createdAt?.split("T")[0] || visitAt.split("T")[0],
             insuranceProvider: "Self-Pay",
             policyNumber: "N/A",
-            status: isFullyPaid ? "Paid" : "Draft",
+            status: isFullyPaid ? "Paid" : amountPaid > 0 && balanceDue > 0 ? "Partially Paid" : "Pending",
             attendingDoctor: enc.assignedDoctor || "OP Physician",
             diagnosisCodes: [enc.icd10 || "Z00.00"],
             items,
@@ -2274,15 +2312,33 @@ export class BillingDatabase {
       return kept
     })()
     if (server.length) {
+      const encs = (() => { try { return db.getEncounters() } catch { return [] } })()
+      const derivedByKey = new Map<string, string>()
+      for (const c of claims) {
+        if (derivedOp.has(c.id) && c.encounterId) {
+          derivedByKey.set(`${String(c.patientId || "").toUpperCase()}|${c.dateOfService}`, c.encounterId)
+        }
+      }
+      const enrichedServer = server.map((sc) => {
+        if (sc.department !== "Outpatient") return sc
+        const matchedEnc = sc.serverAppointmentId != null
+          ? encs.find((e) => (e as any).dbAppointmentId === sc.serverAppointmentId)
+          : undefined
+        const resolvedEncId =
+          matchedEnc?.id ||
+          derivedByKey.get(`${String(sc.patientId || "").toUpperCase()}|${sc.dateOfService}`) ||
+          sc.encounterId
+        return resolvedEncId && resolvedEncId !== sc.encounterId ? { ...sc, encounterId: resolvedEncId } : sc
+      })
       const serverOp = new Set(
-        server
+        enrichedServer
           .filter((c) => c.department === "Outpatient")
           .map((c) => `${String(c.patientId || "").toUpperCase()}|${c.dateOfService}`),
       )
       claims = claims.filter(
         (c) => !(derivedOp.has(c.id) && serverOp.has(`${String(c.patientId || "").toUpperCase()}|${c.dateOfService}`)),
       )
-      claims = [...claims, ...server]
+      claims = [...claims, ...enrichedServer]
     }
 
     // Authoritative Settlement & Deduplication Reconciliation
@@ -2544,7 +2600,7 @@ export class BillingDatabase {
 
     // Permanently evict pruned duplicate claims from localStorage so they never reappear
     try {
-      const rawStored = typeof window !== "undefined" ? window.localStorage.getItem(STORAGE_KEY_CLAIMS) : null
+      const rawStored = typeof window !== "undefined" ? volatileGetItem(STORAGE_KEY_CLAIMS) : null
       if (rawStored) {
         const storedClaims = JSON.parse(rawStored)
         if (Array.isArray(storedClaims) && storedClaims.length > claims.length) {
@@ -3843,9 +3899,16 @@ export class BillingDatabase {
       if (dup) return { claim, payment: dup }
     }
     const discount = Math.round(Math.max(0, Number(payment.discount) || 0))
-    const roundedPatientPortion = Math.round(claim.patientPortion || claim.totalAmount || 0)
     const roundedAmountPaid = Math.round(claim.amountPaid || 0)
-    const outstandingNow = Math.max(0, roundedPatientPortion - roundedAmountPaid)
+    const effectivePatientPortion =
+      claim.patientPortion != null && claim.patientPortion > 0
+        ? claim.patientPortion
+        : Math.max(0, (claim.totalAmount || 0) - (claim.insurancePortion || 0))
+    const computedOutstanding = Math.max(0, effectivePatientPortion - roundedAmountPaid)
+    const outstandingNow =
+      computedOutstanding > 0
+        ? computedOutstanding
+        : Math.max(0, Number(claim.balanceDue) || 0)
     if (discount > 0 && claim.serverInvoiceId) {
       throw new Error("A discount cannot be added to this bill at the counter: it lives on the server invoice.")
     }
@@ -3854,19 +3917,26 @@ export class BillingDatabase {
     }
     const payAmt = Math.round(Number(payment.amount) || 0)
     // Payment can never exceed what is still owed (checked here on the bill, and again by the server under a row lock).
-    if (!(payAmt > 0)) throw new Error("Payment amount must be greater than zero.")
-    if (payAmt > outstandingNow - discount) {
+    const isZeroSettlement =
+      outstandingNow === 0 &&
+      (claim.status === "Pending" || claim.status === "Partially Paid") &&
+      payment.amount === 0
+    if (!(payment.amount > 0) && !isZeroSettlement) {
+      throw new Error("Payment amount must be greater than zero.")
+    }
+    if (payment.amount > outstandingNow - discount + 0.005) {
       throw new Error(
         `Payment ₹${payAmt.toLocaleString("en-IN")} is more than the outstanding balance ₹${Math.max(0, outstandingNow - discount).toLocaleString("en-IN")}. It may already have been collected at another desk.`,
       )
     }
+    const basePortion = Math.max(effectivePatientPortion, (claim.amountPaid || 0) + outstandingNow)
     if (discount > 0) {
       claim.discount = Math.round((claim.discount || 0) + discount)
       claim.totalAmount = Math.max(0, Math.round(claim.totalAmount || 0) - discount)
-      claim.patientPortion = Math.max(0, roundedPatientPortion - discount)
+      claim.patientPortion = Math.max(0, Math.round(basePortion) - discount)
     } else {
       claim.totalAmount = Math.round(claim.totalAmount || 0)
-      claim.patientPortion = roundedPatientPortion
+      claim.patientPortion = Math.round(basePortion)
     }
     const newAmountPaid = roundedAmountPaid + payAmt
     const newBalanceDue = Math.max(0, claim.patientPortion - newAmountPaid)
@@ -3957,7 +4027,7 @@ export class BillingDatabase {
       })
     }
 
-    if (claim.serverInvoiceId) {
+    if (claim.serverInvoiceId && payment.amount > 0) {
       // A server bill: show the payment now, make it real on the server (so
       // every desk sees it), then re-sync. If the server refuses, the next
       // sync puts the bill back as it really is and the counter is told.
@@ -4017,7 +4087,7 @@ export class BillingDatabase {
       // 1. Sync Laboratory Orders (hospai_lab_orders_v2)
       try {
         if (typeof window !== "undefined") {
-          const rawOrders = window.localStorage.getItem("hospai_lab_orders_v2")
+          const rawOrders = volatileGetItem("hospai_lab_orders_v2")
           if (rawOrders) {
             const parsed = JSON.parse(rawOrders)
             let labChanged = false
@@ -4068,7 +4138,7 @@ export class BillingDatabase {
               return o
             })
             if (labChanged) {
-              window.localStorage.setItem("hospai_lab_orders_v2", JSON.stringify(updatedLab))
+              volatileSetItem("hospai_lab_orders_v2", JSON.stringify(updatedLab))
               try {
                 new BroadcastChannel("hospai_lab_orders").postMessage("changed")
               } catch {}
@@ -4271,7 +4341,7 @@ export class BillingDatabase {
       // Also sync to LabOrderDatabase (hospai_lab_orders_v2)
       try {
         if (typeof window !== "undefined") {
-          const rawOrders = window.localStorage.getItem("hospai_lab_orders_v2");
+          const rawOrders = volatileGetItem("hospai_lab_orders_v2");
           if (rawOrders) {
             const parsed = JSON.parse(rawOrders);
             let hasOrderChanged = false;
@@ -4313,7 +4383,7 @@ export class BillingDatabase {
               return o;
             });
             if (hasOrderChanged) {
-              window.localStorage.setItem("hospai_lab_orders_v2", JSON.stringify(updated));
+              volatileSetItem("hospai_lab_orders_v2", JSON.stringify(updated));
               try {
                 new BroadcastChannel("hospai_lab_orders").postMessage("changed");
               } catch {}
@@ -4393,7 +4463,7 @@ export class BillingDatabase {
         // Also add to hospai_lab_orders_v2 so it shows in Lab Worklist if no existing order exists
         try {
           if (typeof window !== "undefined") {
-            const rawOrders = window.localStorage.getItem("hospai_lab_orders_v2");
+            const rawOrders = volatileGetItem("hospai_lab_orders_v2");
             const parsed = rawOrders ? JSON.parse(rawOrders) : [];
             const alreadyExists = parsed.some((o: any) =>
               (resolvedEncounterId && o.encounterId?.toLowerCase() === resolvedEncounterId.toLowerCase()) ||
@@ -4454,7 +4524,7 @@ export class BillingDatabase {
                   },
                 ],
               };
-              window.localStorage.setItem("hospai_lab_orders_v2", JSON.stringify([newOrderObj, ...parsed]));
+              volatileSetItem("hospai_lab_orders_v2", JSON.stringify([newOrderObj, ...parsed]));
               try {
                 new BroadcastChannel("hospai_lab_orders").postMessage("changed");
               } catch {}
@@ -4726,7 +4796,7 @@ export class BillingDatabase {
     const extraLabTestNames: string[] = [];
     try {
       if (typeof window !== "undefined") {
-        const rawOrders = window.localStorage.getItem("hospai_lab_orders_v2");
+        const rawOrders = volatileGetItem("hospai_lab_orders_v2");
         if (rawOrders) {
           const parsed = JSON.parse(rawOrders);
           parsed.forEach((o: any) => {
@@ -5905,7 +5975,7 @@ export class BillingDatabase {
       // Ensure Lab Order in hospai_lab_orders_v2 holds the consolidated invoiceNo
       if (payload.labOrder && typeof window !== "undefined") {
         try {
-          const rawOrders = window.localStorage.getItem("hospai_lab_orders_v2")
+          const rawOrders = volatileGetItem("hospai_lab_orders_v2")
           if (rawOrders) {
             const parsed = JSON.parse(rawOrders)
             let updatedLab = false
@@ -5923,7 +5993,7 @@ export class BillingDatabase {
               return o
             })
             if (updatedLab) {
-              window.localStorage.setItem("hospai_lab_orders_v2", JSON.stringify(nextOrders))
+              volatileSetItem("hospai_lab_orders_v2", JSON.stringify(nextOrders))
             }
           }
         } catch {}
@@ -7409,7 +7479,7 @@ export class BillingDatabase {
     // Ingest paid lab orders from hospai_lab_orders_v2
     try {
       if (typeof window !== "undefined") {
-        const rawOrders = window.localStorage.getItem("hospai_lab_orders_v2")
+        const rawOrders = volatileGetItem("hospai_lab_orders_v2")
         if (rawOrders) {
           const parsed = JSON.parse(rawOrders)
           parsed.forEach((order: any) => {

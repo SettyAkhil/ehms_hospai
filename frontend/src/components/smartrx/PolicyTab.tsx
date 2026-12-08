@@ -1,14 +1,46 @@
 import React, { useState } from "react"
-import { deleteFormulary, listFormulary, setAntibioticPolicy, setFormulary } from "../../services/smartrxAdmin"
+import {
+  deleteFormulary,
+  listDrugClasses,
+  listFormulary,
+  setAntibioticPolicy,
+  setClassDuplicatePolicy,
+  setFormulary,
+  type DrugClassPolicyRow,
+} from "../../services/smartrxAdmin"
 import { Badge, Button, Card, Field, Notice, humanize, inputCls, useCall } from "./ui"
 
 const STATUS_TONE = { formulary: "good", restricted: "caution", non_formulary: "bad" } as const
 
 export default function PolicyTab() {
   const list = useCall(listFormulary)
+  const classes = useCall(listDrugClasses)
   const [form, setForm] = useState({ drug: "", status: "restricted", note: "", alternative: "" })
   const [policy, setPolicy] = useState({ drug: "", tier: "reserve", restricted_to: "" })
+  const [savingClass, setSavingClass] = useState<string | null>(null)
   const [msg, setMsg] = useState<{ tone: "good" | "bad"; text: string } | null>(null)
+
+  const toggleClassDuplicate = async (
+    row: DrugClassPolicyRow,
+    patch: { alert_on_duplicate?: boolean; duplicate_severity?: "critical" | "warning" | "info" },
+  ) => {
+    setSavingClass(row.class_code)
+    const r = await setClassDuplicatePolicy(row.class_code, {
+      alert_on_duplicate: patch.alert_on_duplicate ?? row.alert_on_duplicate,
+      duplicate_severity: patch.duplicate_severity ?? row.duplicate_severity,
+      duplicate_note: row.duplicate_note,
+    })
+    setSavingClass(null)
+    if (r.ok) {
+      setMsg({
+        tone: "good",
+        text: `${row.class_name}: same-class duplicate alert ${(patch.alert_on_duplicate ?? row.alert_on_duplicate) ? "enabled" : "disabled"}.`,
+      })
+      void classes.reload()
+    } else {
+      setMsg({ tone: "bad", text: r.message })
+    }
+  }
 
   const saveFormulary = async () => {
     const r = await setFormulary(form.drug.trim(), form.status, form.note, form.alternative)
@@ -59,6 +91,42 @@ export default function PolicyTab() {
           <Field label="Restricted to / approval needed from"><input className={inputCls} value={policy.restricted_to} onChange={(e) => setPolicy({ ...policy, restricted_to: e.target.value })} aria-label="Restricted to" /></Field>
         </div>
         <div className="mt-2"><Button kind="primary" disabled={policy.drug.trim().length < 2} onClick={savePolicy}>Save</Button></div>
+      </Card>
+      <Card
+        title="Same-class duplicate therapy alerts"
+        aside={<span className="text-[11px] text-[#64748B]">Only checked classes alert (e.g. keep Antiplatelets off for Aspirin + Clopidogrel)</span>}
+      >
+        {classes.error && <Notice tone="bad">{classes.error}</Notice>}
+        <ul className="divide-y divide-[#F1F5F9]">
+          {classes.data?.items.map((c) => (
+            <li key={c.class_code} className="flex flex-wrap items-center gap-2 py-1.5 text-[12px]">
+              <label className="flex items-center gap-2 min-w-[14rem] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={c.alert_on_duplicate}
+                  disabled={savingClass === c.class_code || c.status !== "approved"}
+                  onChange={(e) => void toggleClassDuplicate(c, { alert_on_duplicate: e.target.checked })}
+                />
+                <span className="font-semibold text-[#0F172A]">{c.class_name}</span>
+              </label>
+              <Badge tone={c.status === "approved" ? "good" : "neutral"}>{c.status}</Badge>
+              <span className="text-[11px] text-[#64748B]">{c.member_count} drugs</span>
+              <select
+                className="h-7 border border-[#CBD5E1] bg-white px-1.5 text-[11.5px]"
+                value={c.duplicate_severity}
+                disabled={savingClass === c.class_code || !c.alert_on_duplicate}
+                onChange={(e) =>
+                  void toggleClassDuplicate(c, { duplicate_severity: e.target.value as "critical" | "warning" | "info" })
+                }
+                aria-label={`${c.class_name} severity`}
+              >
+                <option value="warning">Warning</option>
+                <option value="critical">Critical</option>
+                <option value="info">Info</option>
+              </select>
+            </li>
+          ))}
+        </ul>
       </Card>
     </div>
   )

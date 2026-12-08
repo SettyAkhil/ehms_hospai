@@ -4,12 +4,13 @@ import ApprovalsTab from "./ApprovalsTab"
 import FindTab, { type CitationDraft } from "./FindTab"
 import KnowledgeTab from "./KnowledgeTab"
 import OverviewTab from "./OverviewTab"
+import PilotGovernanceTab from "./PilotGovernanceTab"
 import PolicyTab from "./PolicyTab"
 import PreviewTab from "./PreviewTab"
 import SubmitTab from "./SubmitTab"
 import { Badge, Notice, useCall } from "./ui"
 
-type Tab = "overview" | "find" | "submit" | "approvals" | "knowledge" | "policy" | "preview"
+type Tab = "overview" | "find" | "submit" | "approvals" | "knowledge" | "policy" | "preview" | "pilot"
 const TABS: { key: Tab; label: string }[] = [
   { key: "overview", label: "Monitoring" },
   { key: "find", label: "Find in guidelines" },
@@ -18,6 +19,7 @@ const TABS: { key: Tab; label: string }[] = [
   { key: "knowledge", label: "Rules in use" },
   { key: "policy", label: "Formulary & antibiotic policy" },
   { key: "preview", label: "Preview draft rules" },
+  { key: "pilot", label: "Antibiogram & Shadow Pilot" },
 ]
 
 /**
@@ -62,6 +64,7 @@ export default function SmartRxAdmin() {
           {tab === "knowledge" && <KnowledgeTab refreshKey={refresh} />}
           {tab === "policy" && <PolicyTab />}
           {tab === "preview" && <PreviewTab />}
+          {tab === "pilot" && <PilotGovernanceTab />}
         </div>
       </main>
     </div>

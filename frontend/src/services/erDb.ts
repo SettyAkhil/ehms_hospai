@@ -6,6 +6,7 @@
 import { db } from "./db"
 import { BedDatabase } from "./bedDb"
 import { getDoctorMaster } from "./doctorMaster"
+import { volatileReadJson, volatileWriteJson } from "../lib/volatileStore"
 import { LLM_API_KEY, LLM_CHAT_URL, llmModel } from "../lib/llm"
 
 export interface ErPatientMedicalProfile {
@@ -543,134 +544,11 @@ const ER_STORAGE_KEY_CATEGORIES = "hospai_er_categories_v8"
 
 export class ErDatabase {
   private static load<T,>(key: string, fallback: T): T {
-    try {
-      if (typeof window === "undefined") return fallback
-
-      const data = window.localStorage.getItem(key)
-
-      if (!data) {
-        // If v8 is missing, check if v7 or v6 has user-created visits
-
-        if (key === ER_STORAGE_KEY_VISITS) {
-          const oldV =
-            window.localStorage.getItem("hospai_er_visits_v7") ||
-            window.localStorage.getItem("hospai_er_visits_v6")
-
-          if (oldV) {
-            try {
-              const oldVisits: ErVisitRecord[] = JSON.parse(oldV)
-
-              const fallbackVisits = fallback as unknown as ErVisitRecord[]
-
-              const fallbackIds = new Set(fallbackVisits.map((v) => v.id))
-
-              const userVisits = oldVisits.filter((v) => !fallbackIds.has(v.id))
-
-              const merged = [...fallbackVisits, ...userVisits]
-
-              window.localStorage.setItem(key, JSON.stringify(merged))
-
-              return merged as unknown as T
-            } catch {}
-          }
-        }
-
-        window.localStorage.setItem(key, JSON.stringify(fallback))
-
-        return fallback
-      }
-
-      const parsed = JSON.parse(data)
-
-      // Ensure valid visit records & deduplicate active visits
-      if (key === ER_STORAGE_KEY_VISITS && Array.isArray(parsed)) {
-        let filtered = parsed.filter((v: any) => v && v.id)
-
-        // Deduplicate duplicate visits for the same patient (never allow duplicate active visits)
-        const activeVisits = filtered.filter(
-          (v: any) => v && v.status !== "closed" && v.status !== "discharged"
-        )
-        const toRemoveIds = new Set<string>()
-        const seenActivePatients: any[] = []
-
-        for (const v of activeVisits) {
-          const vPid = (v.patient_id || v.patient?.patient_id || "").trim().toUpperCase()
-          const vName = (v.patient_name || v.patient?.name || "").trim().toLowerCase()
-          const vLast = (v.patient_last_name || v.patient?.last_name || "").trim().toLowerCase()
-          const vPhone = (v.patient_phone || v.patient?.phone || "").replace(/\D/g, "")
-
-          const duplicateOf = seenActivePatients.find((prev) => {
-            const prevPid = (prev.patient_id || prev.patient?.patient_id || "").trim().toUpperCase()
-            const prevName = (prev.patient_name || prev.patient?.name || "").trim().toLowerCase()
-            const prevLast = (prev.patient_last_name || prev.patient?.last_name || "").trim().toLowerCase()
-            const prevPhone = (prev.patient_phone || prev.patient?.phone || "").replace(/\D/g, "")
-
-            // 1. Same UHID
-            if (vPid && prevPid && vPid === prevPid) return true
-            // 2. Same Phone (10 digits)
-            if (vPhone && prevPhone && vPhone.length >= 10 && vPhone === prevPhone) return true
-            // 3. Same full name
-            if (vName && prevName && vName === prevName) {
-              if (vLast && prevLast && vLast === prevLast) return true
-              if (!vLast || !prevLast) return true
-            }
-            return false
-          })
-
-          if (duplicateOf) {
-            // Rank them: decide which one to keep
-            // Prefer triaged visits with specific bed over default/placeholder B1 Resuscitation
-            const vIsBetter = (v.status === "triaged" && v.triage_category && !v.triage_category.includes("Resuscitation"))
-            const prevIsBetter = (duplicateOf.status === "triaged" && duplicateOf.triage_category && !duplicateOf.triage_category.includes("Resuscitation"))
-
-            if (vIsBetter && !prevIsBetter) {
-              // Mark prev for removal, keep v
-              toRemoveIds.add(String(duplicateOf.id))
-              if (duplicateOf.visit_no) toRemoveIds.add(String(duplicateOf.visit_no))
-              const idx = seenActivePatients.indexOf(duplicateOf)
-              if (idx >= 0) seenActivePatients[idx] = v
-            } else {
-              // Keep prev, mark v for removal
-              toRemoveIds.add(String(v.id))
-              if (v.visit_no) toRemoveIds.add(String(v.visit_no))
-            }
-          } else {
-            seenActivePatients.push(v)
-          }
-        }
-
-        if (toRemoveIds.size > 0) {
-          filtered = filtered.filter((v: any) => !toRemoveIds.has(String(v.id)) && (!v.visit_no || !toRemoveIds.has(String(v.visit_no))))
-        }
-
-        if (filtered.length !== parsed.length) {
-          window.localStorage.setItem(key, JSON.stringify(filtered))
-        }
-        return filtered as unknown as T
-      }
-
-      if (key === ER_STORAGE_KEY_PATIENTS && Array.isArray(parsed)) {
-        const filtered = parsed.filter((p: any) => p && p.patient_id)
-        if (filtered.length !== parsed.length) {
-          window.localStorage.setItem(key, JSON.stringify(filtered))
-        }
-        return filtered as unknown as T
-      }
-
-      return parsed
-    } catch {
-      return fallback
-    }
+    return volatileReadJson<T>(key, fallback)
   }
 
   private static save<T,>(key: string, data: T): void {
-    try {
-      if (typeof window !== "undefined" && window.localStorage) {
-        window.localStorage.setItem(key, JSON.stringify(data))
-      }
-    } catch (e) {
-      console.error("ErDatabase save error:", e)
-    }
+    volatileWriteJson(key, data)
   }
 
   // Patients
@@ -2078,12 +1956,10 @@ export class ErDatabase {
 
     er_bed_request_id?: number
   }) {
-    if (typeof window === "undefined" || !window.localStorage) return
+    if (typeof window === "undefined") return
 
     try {
-      const key = "hospai_bed_transfer_notifications_v3"
-
-      const existing = JSON.parse(window.localStorage.getItem(key) || "[]")
+      const existing = BedDatabase.getTransferNotifications()
 
       const isIcu =
         notifData.target_destination.toLowerCase().includes("icu") ||
@@ -2138,18 +2014,7 @@ export class ErDatabase {
 
       existing.unshift(newNotif)
 
-      window.localStorage.setItem(key, JSON.stringify(existing))
-
-      window.dispatchEvent(
-        new CustomEvent("bed:transfer_notification_updated", {
-          detail: {
-            count: existing.filter(
-              (n: any) => !n.is_read && n.status !== "dismissed",
-            ).length,
-            notifications: existing,
-          },
-        }),
-      )
+      BedDatabase.saveTransferNotifications(existing)
 
       window.dispatchEvent(
         new CustomEvent("bed:new_transfer_alert", {

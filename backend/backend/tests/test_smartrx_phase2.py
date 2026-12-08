@@ -7,7 +7,7 @@ default (approved-only) snapshot stays silent.
 import pytest
 
 from modules.smartrx import dosing, knowledge
-from test_smartrx_api import authed, client, db, run  # noqa: F401  (fixtures)
+from test_smartrx_api import authed, client, db, run, as_hospital, owner_cursor  # noqa: F401  (fixtures)
 
 
 def test_dose_parsing():
@@ -121,9 +121,22 @@ def test_methotrexate_daily_dosing_is_flagged(draft_db):
     assert not checks_of(drun(draft_db, [{**base, "frequency": "weekly"}], patient_age=45), "dose")
 
 
-def test_combination_products_are_not_dose_checked_against_one_ingredient(draft_db):
+def test_a_combination_product_is_never_summed_from_a_weakly_matched_product(draft_db):
+    # "Augmentin 625" is matched to the 250 mg + 125 mg product by brand prefix only (the catalogue lists 625 as 500 + 125 under another name).
+    # Using that product's strengths would understate the dose, so the product is reported as not confirmed instead.
     item = {"medicine": "Augmentin 625", "strength": "625mg", "dosage": "5 tablets", "frequency": "QID"}
-    assert not checks_of(drun(draft_db, [item], patient_age=30), "dose")
+    result = drun(draft_db, [item], patient_age=30)
+    assert not [a for a in checks_of(result, "dose") if "Combined Daily Dose" in a["title"]]
+    assert any("combined daily dose not checked" in n for n in result["coverage"]["rules_not_evaluated"])
+
+
+def test_a_confirmed_combination_product_uses_each_ingredients_own_strength(draft_db):
+    # the exact catalogue name is trusted: 5 tablets four times a day is 20 tablets of 500 mg amoxicillin, not 20 x 625
+    item = {"medicine": "Augmentin DUO 500 mg + 125 mg oral tablet", "dosage": "5 tablets", "frequency": "QID"}
+    found = [a for a in checks_of(drun(draft_db, [item], patient_age=30), "dose") if "Combined Daily Dose" in a["title"]]
+    assert found and found[0]["estimated_mg"] == 20 * 500
+    usual = {"medicine": "Augmentin DUO 500 mg + 125 mg oral tablet", "dosage": "1 tablet", "frequency": "TDS"}
+    assert not checks_of(drun(draft_db, [usual], patient_age=30), "dose")
 
 
 def test_pregnancy_and_lactation_knowledge(draft_db):
@@ -154,20 +167,23 @@ SENTINEL_HOSPITAL = 987654
 
 
 @pytest.fixture
-def hospital_rows(db):
+def hospital_rows(db, owner_cursor):
     cur, _ = db
     yield SENTINEL_HOSPITAL
-    cur.execute("DELETE FROM smartrx.antibiotic_policy WHERE hospital_id = %s", (SENTINEL_HOSPITAL,))
-    cur.execute("DELETE FROM smartrx.hospital_formulary WHERE hospital_id = %s", (SENTINEL_HOSPITAL,))
+    as_hospital(cur, 1)
+    owner_cursor.execute("DELETE FROM smartrx.antibiotic_policy WHERE hospital_id = %s", (SENTINEL_HOSPITAL,))
+    owner_cursor.execute("DELETE FROM smartrx.hospital_formulary WHERE hospital_id = %s", (SENTINEL_HOSPITAL,))
 
 
-def test_hospital_overrides_are_scoped_to_that_hospital(db, hospital_rows):
+def test_hospital_overrides_are_scoped_to_that_hospital(db, hospital_rows, owner_cursor):
     cur, kb = db
-    cur.execute("""INSERT INTO smartrx.antibiotic_policy (hospital_id, moiety_identifier, tier, restricted_to, status, provenance)
+    owner_cursor.execute("""INSERT INTO smartrx.antibiotic_policy (hospital_id, moiety_identifier, tier, restricted_to, status, provenance)
                    VALUES (%s, %s, 'reserve', 'ID consultant', 'approved', 'hospital_policy')""", (SENTINEL_HOSPITAL, kb.moiety_for_name("meropenem")))
-    cur.execute("""INSERT INTO smartrx.hospital_formulary (hospital_id, moiety_identifier, status, alternative)
+    owner_cursor.execute("""INSERT INTO smartrx.hospital_formulary (hospital_id, moiety_identifier, status, alternative)
                    VALUES (%s, %s, 'non_formulary', 'Omeprazole')""", (SENTINEL_HOSPITAL, kb.moiety_for_name("pantoprazole")))
+    as_hospital(cur, SENTINEL_HOSPITAL)                       # the evaluation acts for that hospital
     mine = run(db, ["Meropenem 1g", "Pantoprazole 40mg"], hospital_id=SENTINEL_HOSPITAL)
+    as_hospital(cur, 1)
     assert any("ID consultant" in a["message"] for a in checks_of(mine, "stewardship"))
     form = checks_of(mine, "formulary")
     assert form and "Omeprazole" in form[0]["recommendation"] and form[0]["is_blocking"] is False

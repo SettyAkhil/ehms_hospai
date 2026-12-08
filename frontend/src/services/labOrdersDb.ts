@@ -13,6 +13,7 @@ import { findTestDefinition } from "../components/laboratory/labCatalogueSchema"
 import { isRadiologyTest } from "../utils/testClassifier"
 import { BillingDatabase } from "./billingDb"
 import { DiagnosticTariffDatabase } from "./diagnosticTariffDb"
+import { volatileGetItem, volatileRemoveItem, volatileSetItem } from "../lib/volatileStore"
 import { apiFetch } from "../lib/api"
 import { handOff } from "./handoffs"
 
@@ -249,7 +250,7 @@ function readOrders(): LabOrder[] {
   if (cachedOrders) return cachedOrders
 
   try {
-    const raw = window.localStorage.getItem(ORDERS_KEY)
+    const raw = volatileGetItem(ORDERS_KEY)
     if (!raw) {
       cachedOrders = []
       return cachedOrders
@@ -351,9 +352,7 @@ function readOrders(): LabOrder[] {
     })
 
     if (mutated) {
-      try {
-        window.localStorage.setItem(ORDERS_KEY, JSON.stringify(sanitized))
-      } catch {}
+      volatileSetItem(ORDERS_KEY, JSON.stringify(sanitized))
     }
 
     const deduped: LabOrder[] = []
@@ -411,13 +410,8 @@ function readOrders(): LabOrder[] {
 }
 
 function writeOrders(orders: LabOrder[]): void {
-  if (typeof window === "undefined") return
   cachedOrders = orders
-  try {
-    window.localStorage.setItem(ORDERS_KEY, JSON.stringify(orders))
-  } catch (err) {
-    console.error("Lab orders: could not persist", err)
-  }
+  volatileSetItem(ORDERS_KEY, JSON.stringify(orders))
 }
 
 /**
@@ -455,13 +449,10 @@ export class LabOrderDatabase {
   }
 
   static resetToCleanDemoData(): void {
-    if (typeof window === "undefined") return
-    window.localStorage.setItem(ORDERS_KEY, "[]")
+    volatileSetItem(ORDERS_KEY, "[]")
     cachedOrders = null
-    try {
-      window.localStorage.removeItem("hospai_lab_orders_v1")
-      window.localStorage.removeItem("hospai_billing_lab_orders_v1")
-    } catch {}
+    volatileRemoveItem("hospai_lab_orders_v1")
+    volatileRemoveItem("hospai_billing_lab_orders_v1")
     notify()
   }
 

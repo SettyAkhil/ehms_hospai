@@ -30,6 +30,11 @@ class KnowledgeBase:
     policy: dict = field(default_factory=dict)            # moiety -> global antibiotic policy row
     treatment_options: list = field(default_factory=list) # approved, cited diagnosis -> medicine listings
     hepatic_rules: dict = field(default_factory=dict)     # moiety -> [rule]
+    cascades: list = field(default_factory=list)          # prescribing cascade rules (UC-2.1)
+    baseline_rules: dict = field(default_factory=dict)    # condition_code -> [rule] (UC-7)
+    sick_day_rules: list = field(default_factory=list)    # sick-day hold/adjust/do-not-omit rules
+    maintenance_do_not_omit: list = field(default_factory=list)  # critical maintenance drugs
+    excipient_rules: list = field(default_factory=list)   # excipient-condition rules (e.g. aspartame in PKU)
     loaded_at: float = 0.0
 
     def moiety_for_name(self, text):
@@ -61,9 +66,23 @@ def _load(cur, version, statuses=None) -> KnowledgeBase:
             kb.moiety_name[moiety] = name
 
     statuses = list(statuses or ACTIVE_STATUSES)
-    cur.execute("SELECT class_code, class_name, status FROM smartrx.drug_class WHERE status = ANY(%s)", (statuses,))
-    for code, name, status in cur.fetchall():
-        kb.classes[code] = {"name": name, "status": status, "members": set()}
+    cur.execute(
+        """SELECT class_code, class_name, status,
+                  COALESCE(alert_on_duplicate, FALSE),
+                  COALESCE(duplicate_severity, 'warning'),
+                  duplicate_note
+           FROM smartrx.drug_class WHERE status = ANY(%s)""",
+        (statuses,),
+    )
+    for code, name, status, alert_on_dup, dup_sev, dup_note in cur.fetchall():
+        kb.classes[code] = {
+            "name": name,
+            "status": status,
+            "members": set(),
+            "alert_on_duplicate": bool(alert_on_dup),
+            "duplicate_severity": dup_sev or "warning",
+            "duplicate_note": dup_note,
+        }
     cur.execute("SELECT class_code, moiety_identifier FROM smartrx.drug_class_member")
     for code, moiety in cur.fetchall():
         if code in kb.classes:
@@ -108,8 +127,10 @@ def _attach_jurisdiction(cur, kb):
     cur.execute("SELECT source_id, jurisdiction, source_name FROM smartrx.guideline_source")
     info = {sid: (j, name) for sid, j, name in cur.fetchall()}
     jur = {sid: v[0] for sid, v in info.items()}
-    rows = list(kb.rules) + list(kb.cross) + list(kb.interactions) + list(kb.repro) + list(kb.policy.values()) + list(kb.treatment_options)
+    rows = list(kb.rules) + list(kb.cross) + list(kb.interactions) + list(kb.repro) + list(kb.policy.values()) + list(kb.treatment_options) + list(kb.cascades)
     for lst in kb.hepatic_rules.values():
+        rows.extend(lst)
+    for lst in kb.baseline_rules.values():
         rows.extend(lst)
     for o in kb.treatment_options:
         o["source_name"] = info.get(o.get("source_id"), (None, None))[1]
@@ -177,6 +198,29 @@ def _load_phase2(cur, kb, statuses):
     for (rid, moiety, condition, severity, message, rec, source, status, prov, sid, spage) in cur.fetchall():
         kb.hepatic_rules.setdefault(moiety, []).append({"id": rid, "condition": condition, "severity": severity, "message": message, "recommendation": rec,
                                                         "source": source, "status": status, "provenance": prov, "source_id": sid, "source_page": spage})
+
+    cur.execute("""SELECT id, trigger_kind, trigger_ref, cascade_kind, cascade_ref, adverse_effect, severity, message, recommendation, source, status, provenance, source_id, source_page
+                   FROM smartrx.prescribing_cascade WHERE status = ANY(%s) AND (provenance <> 'unsourced' OR %s) ORDER BY id""", (statuses, ALLOW_UNSOURCED))
+    for (cid, tkind, tref, ckind, cref, effect, severity, message, rec, source, status, prov, sid, spage) in cur.fetchall():
+        tmoieties = _members(kb, tkind, tref)
+        cmoieties = _members(kb, ckind, cref)
+        if tmoieties and cmoieties:
+            kb.cascades.append({
+                "id": cid, "triggers": tmoieties, "cascades": cmoieties, "adverse_effect": effect,
+                "severity": severity, "message": message, "recommendation": rec, "source": source,
+                "status": status, "provenance": prov, "source_id": sid, "source_page": spage,
+            })
+
+    cur.execute("""SELECT id, condition_code, condition_name, target_kind, target_ref, severity, message, recommendation, source, status, provenance, source_id, source_page
+                   FROM smartrx.baseline_condition WHERE status = ANY(%s) AND (provenance <> 'unsourced' OR %s) ORDER BY id""", (statuses, ALLOW_UNSOURCED))
+    for (bid, code, cname, tkind, tref, severity, message, rec, source, status, prov, sid, spage) in cur.fetchall():
+        members = _members(kb, tkind, tref)
+        if members:
+            kb.baseline_rules.setdefault(code.lower(), []).append({
+                "id": bid, "condition_code": code.lower(), "condition_name": cname, "moieties": members,
+                "severity": severity, "message": message, "recommendation": rec, "source": source,
+                "status": status, "provenance": prov, "source_id": sid, "source_page": spage,
+            })
 
 
 def get_knowledge(cur, include_draft=False) -> KnowledgeBase:

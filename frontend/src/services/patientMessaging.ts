@@ -1,4 +1,5 @@
 import { API_BASE } from "../lib/constants"
+import { volatileGetItem, volatileSetItem } from "../lib/volatileStore"
 import { HospitalContacts, helplineLine } from "./hospitalContacts"
 import { getCsrfToken, getHospitalCode } from "../lib/api"
 import type { DBOPEncounter } from "./db"
@@ -224,7 +225,7 @@ export function getMessagingSettings(): MessagingSettings {
   const contacts = HospitalContacts.list()
   const helpline = contacts.length ? helplineLine(contacts, 2) : ""
   try {
-    const raw = window.localStorage.getItem(SETTINGS_KEY)
+    const raw = volatileGetItem(SETTINGS_KEY)
     if (!raw) return { ...DEFAULT_SETTINGS, helpline, rules: {} }
     const parsed = JSON.parse(raw) as Partial<MessagingSettings>
     return { ...DEFAULT_SETTINGS, ...parsed, helpline, rules: parsed.rules || {} }
@@ -235,7 +236,7 @@ export function getMessagingSettings(): MessagingSettings {
 
 export function saveMessagingSettings(settings: MessagingSettings) {
   try {
-    window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings))
+    volatileSetItem(SETTINGS_KEY, JSON.stringify(settings))
   } catch {
     /* quota: the defaults still work */
   }

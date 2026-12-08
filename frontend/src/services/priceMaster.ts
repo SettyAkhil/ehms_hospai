@@ -58,6 +58,8 @@ export const CHARGE_CATEGORIES = [
 const listeners = new Set<() => void>()
 let version = 0
 
+import { volatileGetItem, volatileSetItem } from "../lib/volatileStore"
+
 function empty(): PriceState {
   return { fee: {}, bed: {}, service: {}, custom: [], bedTypes: [], hidden: [] }
 }
@@ -66,7 +68,7 @@ let _priceCache: { raw: string | null; state: PriceState } | null = null
 
 function load(): PriceState {
   try {
-    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(KEY) : null
+    const raw = volatileGetItem(KEY)
     if (_priceCache && _priceCache.raw === raw) {
       return _priceCache.state
     }
@@ -86,7 +88,7 @@ function load(): PriceState {
 
 function save(s: PriceState) {
   try {
-    localStorage.setItem(KEY, JSON.stringify(s))
+    volatileSetItem(KEY, JSON.stringify(s))
   } catch {
     /* quota / private mode */
   }

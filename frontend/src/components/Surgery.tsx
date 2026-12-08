@@ -11,7 +11,6 @@ import OrLiveBoardView from "./surgery/OrLiveBoardView";
 import PatientJourneyKanbanView from "./surgery/PatientJourneyKanbanView";
 import LiveIntraOpMonitorView from "./surgery/LiveIntraOpMonitorView";
 import PacuRecoveryView from "./surgery/PacuRecoveryView";
-import { getDoctorMaster } from "../services/doctorMaster";
 import WardPostOpCareView from "./surgery/WardPostOpCareView";
 import ScheduleSurgeryModal from "./surgery/ScheduleSurgeryModal";
 import { StatEmergencyModal } from "./surgery/StatEmergencyModal";

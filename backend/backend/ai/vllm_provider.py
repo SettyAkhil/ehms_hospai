@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import threading
+import time
 
 import requests
 
@@ -48,19 +49,19 @@ def _headers():
     return headers
 
 
-def _served_models():
-    response = requests.get(f"{VLLM_BASE_URL}/models", headers=_headers(), timeout=5)
+def _served_models(timeout=5):
+    response = requests.get(f"{VLLM_BASE_URL}/models", headers=_headers(), timeout=timeout)
     response.raise_for_status()
     return [m.get("id") for m in response.json().get("data") or [] if m.get("id")]
 
 
-def _model(refresh=False):
+def _model(refresh=False, timeout=None):
     """VLLM_MODEL if the server serves it, else whatever the server does serve."""
     global _resolved_model
     with _model_lock:
         if _resolved_model and not refresh:
             return _resolved_model
-        served = _served_models()
+        served = _served_models(timeout=min(5, timeout) if timeout else 5)
         if not served:
             raise RuntimeError(f"vLLM at {VLLM_BASE_URL} is serving no model")
         if VLLM_MODEL and VLLM_MODEL in served:
@@ -75,7 +76,8 @@ def _model(refresh=False):
         return _resolved_model
 
 
-def _chat_completion(messages, temperature=0.1, max_tokens=2048, json_mode=False):
+def _chat_completion(messages, temperature=0.1, max_tokens=2048, json_mode=False, timeout=None):
+    """`timeout` (seconds) bounds this call, including looking up the served model; None keeps the long default for batch work."""
     payload = {
         "messages": messages,
         "temperature": temperature,
@@ -84,12 +86,12 @@ def _chat_completion(messages, temperature=0.1, max_tokens=2048, json_mode=False
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
     for attempt in (0, 1):
-        payload["model"] = _model(refresh=attempt == 1)
+        payload["model"] = _model(refresh=attempt == 1, timeout=timeout)
         response = requests.post(
             f"{VLLM_BASE_URL}/chat/completions",
             json=payload,
             headers=_headers(),
-            timeout=VLLM_TIMEOUT_SECONDS,
+            timeout=timeout or VLLM_TIMEOUT_SECONDS,
         )
         # 404 = the model was swapped out since we resolved it; re-ask once.
         if response.status_code == 404 and attempt == 0:
@@ -207,6 +209,28 @@ class VLLMLLMProvider:
             max_tokens=max_tokens,
             json_mode=json_mode,
         )
+
+
+_configured_cache = {"value": None, "at": 0.0}
+
+
+def is_configured(max_age_seconds: float = 30.0) -> bool:
+    """Is a model being served? Cached briefly (shorter after a "no"): this is a network call and routes ask it on every request."""
+    now = time.monotonic()
+    cached = _configured_cache["value"]
+    if cached is not None and now - _configured_cache["at"] < (max_age_seconds if cached else 10.0):
+        return cached
+    try:
+        value = bool(_served_models(timeout=2))
+    except Exception:
+        value = False
+    _configured_cache.update(value=value, at=now)
+    return value
+
+
+def generate_text(prompt: str, max_tokens: int = 2048, timeout=None):
+    """One plain-text completion. `timeout` (seconds) bounds the call; None keeps the long default."""
+    return _chat_completion([{"role": "user", "content": prompt}], temperature=0.1, max_tokens=max_tokens, timeout=timeout)
 
 
 class VLLMOCRProvider:

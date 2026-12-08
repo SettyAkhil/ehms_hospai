@@ -3,7 +3,11 @@
 Each function returns alerts only; none can block. Anything that could not be evaluated is reported through the
 ``notes`` collector so the response says what was NOT checked.
 """
+import hashlib
+import re
+
 from . import dosing
+from .textnorm import normalize_text
 from .knowledge import KnowledgeBase
 
 _RANK = {"critical": 0, "warning": 1, "info": 2}
@@ -69,6 +73,80 @@ def interactions(kb: KnowledgeBase, lines, current):
 
 # ---- dose limits ----------------------------------------------------------------------------------------
 
+def _product_confirmed(res):
+    """True only when the catalogue product is certainly the one prescribed: an exact name match, or every strength the doctor typed
+    appears in the matched product's name. "Augmentin 625" matching the 250 + 125 product by brand prefix is NOT confirmed, and its
+    strengths must not be used: they would understate the dose."""
+    if not res.matched or res.ambiguous or not res.brand:
+        return False
+    if res.method == "brand_exact":
+        return True
+    compact = normalize_text(res.brand).replace(" ", "")
+    return bool(res.strengths) and all(x in compact for x in res.strengths)
+
+
+def _units_per_day(item, res):
+    """Tablets (or other units) per day for a combination product, or None. The dose may not be written in mg: that cannot be split."""
+    if dosing.mg_per_unit(item.get("dosage")) is not None:
+        return None
+    est = dosing.estimate("1 mg", item.get("dosage"), item.get("frequency"), ())
+    return est.daily_mg
+
+
+def _combined_daily(kb: KnowledgeBase, ctx, lines, notes, already):
+    """One ingredient on several lines (two paracetamol products, or paracetamol plus a paracetamol combination): the daily doses add up.
+
+    A combination product counts only when every ingredient's strength can be read from its catalogue name with certainty;
+    otherwise it is reported as not summed. Nothing is guessed.
+    """
+    if ctx.age_years is None:
+        return []
+    pop = "child" if ctx.age_years < 18 else "adult"
+    contributions = {}      # moiety -> [(line name, daily mg or None, is_combination)]
+    for idx, item, res, ing in lines:
+        if not ing:
+            continue
+        if len(ing) == 1:
+            est = dosing.estimate(item.get("strength"), item.get("dosage"), item.get("frequency"), res.strengths)
+            contributions.setdefault(next(iter(ing)), []).append((item["name"], est.daily_mg, False))
+            continue
+        labels = {m: kb.moiety_label(m) for m in ing}
+        if not any(kb.dose_limits.get(m) for m in ing):
+            continue
+        strengths = dosing.ingredient_strengths_mg(res.generic, labels.values()) if _product_confirmed(res) else None
+        per_day = _units_per_day(item, res) if strengths else None
+        for m, label in labels.items():
+            if strengths and per_day is not None and label.lower() in strengths:
+                contributions.setdefault(m, []).append((item["name"], strengths[label.lower()] * per_day, True))
+            else:
+                contributions.setdefault(m, []).append((item["name"], None, True))
+    out = []
+    for m, group in contributions.items():
+        limits = [l for l in (kb.dose_limits.get(m) or []) if l["population"] == pop and l["max_daily_mg"] is not None]
+        if not limits:
+            continue
+        label = kb.moiety_label(m)
+        has_combo = any(c for _, _, c in group)
+        if len(group) < 2 and not has_combo:
+            continue
+        missing = [n for n, mg, _ in group if mg is None]
+        if missing:
+            notes.add(f"{label}: combined daily dose not checked ({', '.join(sorted(set(missing)))}: exact product, strength or dose could not be confirmed for this ingredient)")
+            continue
+        if len(group) < 2 and not any(c for _, _, c in group):
+            continue
+        total = sum(mg for _, mg, _ in group)
+        for l in limits:
+            if total > l["max_daily_mg"] + 1e-9 and m not in already:
+                names = ", ".join(n for n, _, _ in group)
+                out.append(_alert(f"dose-combined-{m}", "dose", "critical" if total / l["max_daily_mg"] >= 2 else "warning",
+                                  f"Combined Daily Dose Above Usual Maximum: {label}",
+                                  f"{len(group)} line(s) contain {label} ({names}); together about {total:g} mg/day, above the usual maximum of {l['max_daily_mg']:g} mg/day. {l['note'] or ''}".strip(),
+                                  "Keep one product, or reduce the doses so the total stays within the maximum.", l["source"], names, **_p(l),
+                                  estimated_mg=total, limit_mg=l["max_daily_mg"]))
+    return out
+
+
 def dose_limits(kb: KnowledgeBase, ctx, lines, notes):
     alerts = []
     child = ctx.age_years is not None and ctx.age_years < 18
@@ -122,6 +200,8 @@ def dose_limits(kb: KnowledgeBase, ctx, lines, notes):
                                              f"Estimated {per_kg:.1f} mg/kg/day for {ctx.weight_kg:g} kg exceeds the usual maximum of {l['max_mg_per_kg_day']:g} mg/kg/day.{ass}",
                                              "Recalculate the dose for the child's weight.", l["source"], name, **_p(l),
                                              estimated_mg_per_kg=round(per_kg, 1), limit_mg_per_kg=l["max_mg_per_kg_day"]))
+    already = {next(iter(l[3])) for l in lines if len(l[3]) == 1 and any(a["id"] == f"dose-daily-{l[0]}" for a in alerts)}
+    alerts.extend(_combined_daily(kb, ctx, lines, notes, already))
     return alerts
 
 
@@ -239,4 +319,247 @@ def policy_and_formulary(cur, kb: KnowledgeBase, hospital_id, lines, stewardship
                                      (note or f"{kb.moiety_label(m)} is {'not on' if status == 'non_formulary' else 'restricted in'} this hospital's formulary."),
                                      (f"Consider: {alt}" if alt else "Check availability or approval requirements with the pharmacy."),
                                      "Hospital formulary", name))
+    return alerts
+
+
+# ---- same-class duplicate therapy (UC-1.2) --------------------------------------------------------------
+
+def _classes_for_moieties(kb: KnowledgeBase, moieties):
+    out = set()
+    for m in moieties:
+        out.update(kb.moiety_classes.get(m, ()))
+    return out
+
+
+def same_class_duplicates(kb: KnowledgeBase, lines, current):
+    """Alert only for drug classes explicitly marked by a clinician (alert_on_duplicate = True).
+
+    Skips pairs that already share an exact active moiety (those are caught by duplicate-therapy checks).
+    """
+    alerts = []
+    pools = [(("rx", i), it["name"], ing, "this prescription") for i, it, _, ing in lines if ing] + \
+            [(("cm", k), name, ing, src) for k, (name, ing, src) in enumerate(current) if ing]
+    seen = set()
+    for x in range(len(pools)):
+        kx, nx, ix, sx = pools[x]
+        cx = _classes_for_moieties(kb, ix)
+        if not cx:
+            continue
+        for y in range(x + 1, len(pools)):
+            ky, ny, iy, sy = pools[y]
+            if kx[0] == "cm" and ky[0] == "cm":
+                continue
+            if ix & iy:
+                continue  # same exact ingredient is already handled by duplicate-therapy checks
+            cy = _classes_for_moieties(kb, iy)
+            shared = sorted(c for c in (cx & cy) if kb.classes.get(c, {}).get("alert_on_duplicate"))
+            for code in shared:
+                dedup_key = (kx, ky, code)
+                if dedup_key in seen:
+                    continue
+                seen.add(dedup_key)
+                cls = kb.classes[code]
+                other = sy if kx[0] == "rx" else sx
+                where = f" ('{ny if kx[0] == 'rx' else nx}' is a {other}.)" if other != "this prescription" else ""
+                note = f" {cls['duplicate_note']}" if cls.get("duplicate_note") else ""
+                alerts.append(_alert(
+                    f"same-class-{kx[0]}{kx[1]}-{ky[0]}{ky[1]}-{code}",
+                    "same_class_duplicate",
+                    cls.get("duplicate_severity") or "warning",
+                    f"Same-Class Duplicate: {cls['name']}",
+                    f"'{nx}' and '{ny}' both belong to the {cls['name']} drug class.{where}{note}",
+                    "Review whether dual therapy in this class is intentional; discontinue one agent to avoid additive toxicity.",
+                    "SmartRx Hospital Formulary & Class Policy",
+                    f"{nx}, {ny}",
+                    status=cls.get("status", "approved"),
+                    drug_class=code,
+                ))
+    return alerts
+
+
+# ---- prescribing cascades (UC-2.1) & congenital / baseline conditions (UC-7) ---------------------------
+
+def _significant_words(text):
+    words = {w for w in re.findall(r"[a-z]{4,}", (text or "").lower())}
+    return words | {w[:-1] for w in words if w.endswith("s")}
+
+
+def symptom_fits(symptom, effect):
+    """True when the patient's words share at least half of the significant words of the reviewed adverse-effect wording.
+
+    Word overlap only: a different word for the same thing ("swollen ankles" for "pedal edema") is not recognised, and the
+    check never claims more than it matched.
+    """
+    effect_words = _significant_words(effect)
+    if not effect_words:
+        return False
+    base = {w for w in effect_words if not w.endswith("s") or w[:-1] not in effect_words}
+    return len(base & _significant_words(symptom)) >= max(1, (len(base) + 1) // 2)
+
+
+def prescribing_cascades(kb: KnowledgeBase, lines, current, symptoms=()):
+    """Flag when a newly prescribed drug is commonly used to treat an adverse effect of an active or co-prescribed drug."""
+    alerts, seen = [], set()
+    active_sources = [(name, ing, src) for name, ing, src in current if ing] + \
+                     [(it["name"], ing, "this prescription") for _, it, _, ing in lines if ing]
+    for idx, it, _, c_ing in lines:
+        if not c_ing:
+            continue
+        for rule in kb.cascades:
+            if not (rule["cascades"] & c_ing):
+                continue
+            for t_name, t_ing, t_src in active_sources:
+                if t_name.strip().lower() == it["name"].strip().lower() and t_src == "this prescription":
+                    continue
+                if rule["triggers"] & t_ing:
+                    key = (idx, rule["id"], t_name.lower())
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    where = f" ({t_src})" if t_src != "this prescription" else ""
+                    reported = next((x for x in symptoms if symptom_fits(x, rule["adverse_effect"])), None)
+                    fits = f" The patient reports '{reported}', which fits." if reported else ""
+                    alerts.append(_alert(
+                        f"cascade-{rule['id']}-{idx}",
+                        "prescribing_cascade",
+                        rule["severity"],
+                        f"Possible Prescribing Cascade: {it['name']} for {rule['adverse_effect']}",
+                        f"'{it['name']}' may be treating {rule['adverse_effect']} caused by '{t_name}'{where}. {fits} {rule['message']}".replace("  ", " ").strip(),
+                        rule["recommendation"] or f"Consider adjusting or replacing '{t_name}' instead of adding '{it['name']}'.",
+                        rule["source"] or "SmartRx Prescribing Cascade Rules",
+                        f"{it['name']}, {t_name}",
+                        **_p(rule),
+                        symptom_reported=bool(reported),
+                    ))
+    return alerts
+
+
+def drug_side_effect_review(kb: KnowledgeBase, lines, current, symptoms):
+    """A symptom the patient reports fits a known side effect of a medicine they take: look at the cause before adding a treatment."""
+    if not symptoms:
+        return []
+    alerts, seen = [], set()
+    taken = [(name, ing, src) for name, ing, src in current if ing] + [(it["name"], ing, "this prescription") for _, it, _, ing in lines if ing]
+    for rule in kb.cascades:
+        for symptom in symptoms:
+            if not symptom_fits(symptom, rule["adverse_effect"]):
+                continue
+            for t_name, t_ing, t_src in taken:
+                key = (rule["id"], t_name.lower(), symptom)
+                if rule["triggers"] & t_ing and key not in seen:
+                    seen.add(key)
+                    where = f" ({t_src})" if t_src != "this prescription" else ""
+                    alerts.append(_alert(
+                        f"side-effect-{rule['id']}-{hashlib.sha1(repr(key).encode()).hexdigest()[:8]}", "prescribing_cascade", "info",
+                        f"Could '{symptom}' Be A Side Effect Of {t_name}?",
+                        f"The patient reports '{symptom}'. {rule['adverse_effect'].capitalize()} is a known effect of '{t_name}'{where}. {rule['message']}".strip(),
+                        rule["recommendation"] or f"Consider whether '{t_name}' is the cause before prescribing a medicine for the symptom.",
+                        rule["source"] or "SmartRx Prescribing Cascade Rules", t_name, **_p(rule), symptom_reported=True))
+    return alerts
+
+
+def baseline_conditions(kb: KnowledgeBase, ctx, lines):
+    """Flag drugs contraindicated or needing caution for congenital / baseline conditions (e.g. G6PD, Long QT)."""
+    alerts = []
+    conds = [c.lower() for c in (getattr(ctx, "baseline_conditions", None) or [])]
+    if not conds:
+        return alerts
+    for idx, it, _, ing in lines:
+        if not ing:
+            continue
+        for code in conds:
+            for rule in kb.baseline_rules.get(code, ()):
+                if rule["moieties"] & ing:
+                    alerts.append(_alert(
+                        f"baseline-{rule['id']}-{idx}",
+                        "baseline_condition",
+                        rule["severity"],
+                        f"Baseline Condition Alert ({rule['condition_name']}): {it['name']}",
+                        rule["message"],
+                        rule["recommendation"] or "Choose an alternative safe for this baseline condition.",
+                        rule["source"] or "SmartRx Baseline Condition Rules",
+                        it["name"],
+                        **_p(rule),
+                        condition_code=code,
+                    ))
+    return alerts
+
+
+# ---- Phase 5: sick-day rules, "do not omit" maintenance drugs, and excipient checks --------------------
+
+def sick_day_and_maintenance(kb: KnowledgeBase, ctx, lines, current):
+    """Flag sick-day dose/hold rules during acute illness and warn if critical maintenance drugs are omitted."""
+    alerts = []
+    if getattr(ctx, "sick_day", False):
+        flags = set(getattr(ctx, "illness_flags", None) or ())
+        for idx, it, _, ing in lines:
+            if not ing:
+                continue
+            for rule in kb.sick_day_rules:
+                if not (rule["moieties"] & ing):
+                    continue
+                req = {c.strip().lower() for c in (rule.get("triggers") or ()) if c.strip()}
+                if req and flags and not (req & flags):
+                    continue
+                alerts.append(_alert(
+                    f"sick-day-{rule['id']}-{idx}",
+                    "sick_day",
+                    rule.get("severity") or "warning",
+                    f"Sick-Day Guidance ({rule.get('action', 'review').replace('_', ' ').title()}): {it['name']}",
+                    rule["message"],
+                    rule.get("recommendation") or "Confirm sick-day plan with the patient and document when to resume.",
+                    rule.get("source") or "SmartRx Sick-Day Rules",
+                    it["name"],
+                    action=rule.get("action"),
+                    **_p(rule),
+                ))
+
+    prescribed_moieties = {m for _, _, _, ing in lines for m in ing}
+    for rule in kb.maintenance_do_not_omit:
+        for med_name, cing, med_source in current:
+            if (rule["moieties"] & cing) and not (rule["moieties"] & prescribed_moieties):
+                alerts.append(_alert(
+                    f"do-not-omit-{rule['id']}-{med_name[:24]}",
+                    "do_not_omit",
+                    rule.get("severity") or "warning",
+                    f"Do-Not-Omit Maintenance Medicine: {med_name}",
+                    f"Patient is on '{med_name}' ({med_source}), which is a critical maintenance medicine not listed on this prescription. {rule['message']}".strip(),
+                    rule.get("recommendation") or "Confirm whether this maintenance medicine is being continued separately or intentionally stopped.",
+                    rule.get("source") or "SmartRx Maintenance Continuity Rules",
+                    med_name,
+                    **_p(rule),
+                ))
+    return alerts
+
+
+def excipient_alerts(kb: KnowledgeBase, ctx, lines, notes):
+    """Check prescribed items against excipient-sensitive baseline conditions (e.g. aspartame in PKU)."""
+    alerts = []
+    conds = {c.lower() for c in (getattr(ctx, "baseline_conditions", None) or [])}
+    if not conds or not kb.excipient_rules:
+        return alerts
+    relevant = [r for r in kb.excipient_rules if r["condition_code"].lower() in conds]
+    if not relevant:
+        return alerts
+    for idx, it, _, _ in lines:
+        item_ex = {e.lower() for e in (it.get("excipients") or ())}
+        if not item_ex:
+            ex_names = ", ".join(sorted({r["excipient"] for r in relevant}))
+            notes.add(f"{it['name']}: excipient content ({ex_names}) is not on record in the catalogue, so excipient safety was not checked")
+            continue
+        for rule in relevant:
+            if rule["excipient"].lower() in item_ex:
+                alerts.append(_alert(
+                    f"excipient-{rule['id']}-{idx}",
+                    "excipient",
+                    rule.get("severity") or "critical",
+                    f"Excipient Alert ({rule['excipient']} in {rule['condition_name']}): {it['name']}",
+                    rule["message"],
+                    rule.get("recommendation") or f"Choose a formulation free of {rule['excipient']}.",
+                    rule.get("source") or "SmartRx Excipient Safety Rules",
+                    it["name"],
+                    excipient=rule["excipient"],
+                    condition_code=rule["condition_code"],
+                    **_p(rule),
+                ))
     return alerts

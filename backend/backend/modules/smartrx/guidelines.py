@@ -5,10 +5,45 @@ Snippets mark matches with [[ ]] (never HTML), so a screen can highlight them wi
 import re
 
 from . import quotes
+from . import vocabulary
 
 _JURISDICTION_ORDER = "CASE s.jurisdiction WHEN 'India' THEN 0 WHEN 'WHO' THEN 1 WHEN 'International' THEN 2 WHEN 'US' THEN 3 ELSE 4 END"
 MAX_QUERY = 200
 MAX_PAGE_CHARS = 30000
+
+_OPERATORS = re.compile(r'"|(^|\s)-\w|\bor\b', re.I)   # quoted phrase, -excluded word, or "or"
+
+
+def _terms(query):
+    """Meaningful words of what the doctor typed, with common abbreviations spelled out (HTN -> hypertension)."""
+    out = []
+    for tok in re.findall(r"[a-z0-9][a-z0-9/+\-]*", (query or "").lower()):
+        tok = tok.strip("-/+")
+        if not tok or tok in vocabulary.noise() or tok.isdigit():
+            continue
+        out.extend(vocabulary.abbreviations().get(tok, tok).split())
+    seen, kept = set(), []
+    for t in out:
+        if t not in seen and t not in vocabulary.noise() and len(t) > 1:
+            seen.add(t)
+            kept.append(t)
+    return kept
+
+
+def prepare_queries(query):
+    """(strict, relaxed): every word must match first; if nothing does, any of the key words may (best matches rank first).
+
+    A query that already uses search operators ("quotes", or, -minus) is passed through untouched.
+    """
+    q = (query or "").strip()[:MAX_QUERY]
+    if _OPERATORS.search(q):
+        return q, None
+    terms = _terms(q)
+    if not terms:
+        return q, None
+    strict = " ".join(terms)
+    relaxed = " or ".join(terms[:8]) if len(terms) > 1 else None
+    return strict, relaxed
 
 
 def _clean_query(query):
@@ -16,17 +51,12 @@ def _clean_query(query):
     return q if re.search(r"[A-Za-z0-9]", q) else ""
 
 
-def search(cur, query, jurisdictions=None, sources=None, exclude_ocr=False, limit=10):
-    """Passages matching `query`, Indian sources first. websearch syntax: "quoted phrase", or, -excluded."""
-    q = _clean_query(query)
-    if not q:
-        return []
-    limit = max(1, min(int(limit), 50))
+def _run_search(cur, q, jurisdictions, sources, exclude_ocr, limit, terms=None):
     cur.execute(f"""
         SELECT p.source_id, s.source_name, s.jurisdiction, p.page, p.method, d.hash_matches_log,
                ts_headline('english', p.text, websearch_to_tsquery('english', %(q)s),
                            'StartSel=[[, StopSel=]], MaxFragments=2, MaxWords=40, MinWords=12, FragmentDelimiter= ... '),
-               ts_rank_cd(p.tsv, websearch_to_tsquery('english', %(q)s)) AS rank
+               ts_rank_cd(p.tsv, websearch_to_tsquery('english', %(q)s), 1) AS rank
         FROM smartrx.guideline_passage p
         JOIN smartrx.guideline_source s ON s.source_id = p.source_id
         JOIN smartrx.guideline_document d ON d.source_id = p.source_id
@@ -34,12 +64,35 @@ def search(cur, query, jurisdictions=None, sources=None, exclude_ocr=False, limi
           AND (%(j)s::text[] IS NULL OR s.jurisdiction = ANY(%(j)s))
           AND (%(s)s::text[] IS NULL OR p.source_id = ANY(%(s)s))
           AND (NOT %(x)s OR p.method <> 'ocr')
-        ORDER BY {_JURISDICTION_ORDER}, rank DESC, p.source_id, p.page
-        LIMIT %(n)s""", {"q": q, "j": jurisdictions, "s": sources, "x": exclude_ocr, "n": limit})
+        ORDER BY (s.source_name ~* '{vocabulary.non_allopathic_pattern()}'), {_JURISDICTION_ORDER},
+                 -- pages that contain more of the doctor's key words come first, whole-guideline matches next
+                 (SELECT count(*) FROM unnest(%(t)s::text[]) w WHERE p.tsv @@ plainto_tsquery('english', w)) DESC,
+                 rank DESC, p.source_id, p.page
+        LIMIT %(n)s""", {"q": q, "j": jurisdictions, "s": sources, "x": exclude_ocr, "n": limit, "t": terms or []})
     return [{"source_id": sid, "source_name": name, "jurisdiction": jur, "page": page, "method": method,
              "verifiable": method in quotes.VERIFIABLE_METHODS and hash_ok is not False,
              "snippet": " ".join((snippet or "").split()), "rank": round(float(rank), 4)}
             for sid, name, jur, page, method, hash_ok, snippet, rank in cur.fetchall()]
+
+
+def search(cur, query, jurisdictions=None, sources=None, exclude_ocr=False, limit=10):
+    """Passages matching `query`, Indian sources first, other medical systems (Siddha, AYUSH...) last.
+
+    Abbreviations are spelled out and filler words dropped, so a clinical note ("k/c/o HTN, DM, fever x 3 days") still finds guidelines:
+    all words must match first, and only if that finds nothing is any of the key words accepted.
+    """
+    if not _clean_query(query):
+        return []
+    limit = max(1, min(int(limit), 50))
+    strict, relaxed = prepare_queries(query)
+    terms = _terms(query)[:8]
+    rows = _run_search(cur, strict, jurisdictions, sources, exclude_ocr, limit, terms) if re.search(r"[A-Za-z0-9]", strict or "") else []
+    if rows or not relaxed:
+        return rows
+    rows = _run_search(cur, relaxed, jurisdictions, sources, exclude_ocr, limit, terms)
+    for r in rows:
+        r["match"] = "partial"      # not every word matched: the screen can say so
+    return rows
 
 
 def list_sources(cur, q=None, jurisdiction=None, limit=300):

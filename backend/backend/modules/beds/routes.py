@@ -39,16 +39,56 @@ MAX_BULK_BEDS = 200
 @require_permissions("beds.read")
 def beds_list():
     hospital_id = current_hospital_id()
-    beds = list_beds(hospital_id)
-    total = len(beds)
-    occupied = sum(1 for bed in beds if bed["status"] == "Occupied")
-    maintenance = sum(1 for bed in beds if bed["status"] == "Maintenance")
-    available = total - occupied - maintenance
+    all_beds = list_beds(hospital_id)
+    total_all = len(all_beds)
+    occupied = sum(1 for bed in all_beds if bed["status"] == "Occupied")
+    maintenance = sum(1 for bed in all_beds if bed["status"] == "Maintenance")
+    available = total_all - occupied - maintenance
+
+    search = (request.args.get("search") or "").strip().lower()
+    ward = (request.args.get("ward") or "").strip().lower()
+    status_filter = (request.args.get("status") or "").strip().lower()
+
+    filtered = all_beds
+    if ward and ward != "all":
+        filtered = [b for b in filtered if (b.get("ward") or "").lower() == ward]
+    if status_filter and status_filter != "all":
+        filtered = [b for b in filtered if (b.get("status") or "").lower() == status_filter]
+    if search:
+        filtered = [
+            b
+            for b in filtered
+            if search in str(b.get("bed_no") or "").lower()
+            or search in str(b.get("room_no") or "").lower()
+            or search in str(b.get("ward") or "").lower()
+            or search in str(b.get("patient_name") or "").lower()
+            or search in str(b.get("patient_umr") or "").lower()
+        ]
+
+    total_filtered = len(filtered)
+    page_raw = request.args.get("page")
+    limit_raw = request.args.get("limit")
+    if page_raw is not None or limit_raw is not None:
+        try:
+            page = max(1, int(page_raw or 1))
+            limit = max(1, min(200, int(limit_raw or 25)))
+        except (TypeError, ValueError):
+            page, limit = 1, 25
+        start = (page - 1) * limit
+        paged_beds = filtered[start : start + limit]
+    else:
+        page = 1
+        limit = total_filtered or 25
+        paged_beds = filtered
+
     return jsonify(
         {
-            "beds": beds,
+            "beds": paged_beds,
+            "total": total_filtered,
+            "page": page,
+            "limit": limit,
             "summary": {
-                "total": total,
+                "total": total_all,
                 "available": available,
                 "occupied": occupied,
                 "maintenance": maintenance,
@@ -210,7 +250,21 @@ def beds_update(bed_id):
     if not fields:
         return jsonify({"error": "Nothing to update"}), 400
 
-    updated = update_bed(bed_id, hospital_id, **fields)
+    expected_version = payload.get("version")
+    try:
+        updated = update_bed(bed_id, hospital_id, expected_version=expected_version, **fields)
+    except ValueError as exc:
+        if str(exc) == "conflict":
+            return (
+                jsonify(
+                    {
+                        "error": "Bed record was modified by another user. Refresh and try again.",
+                        "code": "VERSION_CONFLICT",
+                    }
+                ),
+                409,
+            )
+        raise
     if not updated:
         return jsonify({"error": "Bed not found"}), 404
 

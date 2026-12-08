@@ -7,8 +7,28 @@ import {
   saveDictationLanguage,
   savedDictationLanguage,
   transcribeBlob,
+  vocabulary,
   type DictationLanguage,
 } from "../../services/dictation"
+
+function pickBestTranscript(result: any): string {
+  const count = Math.min(result?.length || 1, 3)
+  let best = String(result?.[0]?.transcript || "")
+  if (count <= 1) return best
+  const vocab = vocabulary()
+  if (!vocab.size) return best
+  let bestHits = -1
+  for (let k = 0; k < count; k++) {
+    const candidate = String(result?.[k]?.transcript || "")
+    const words = candidate.toLowerCase().split(/\s+/).filter((w) => w.length >= 3)
+    const hits = words.reduce((acc, w) => acc + (vocab.has(w) ? 1 : 0), 0)
+    if (hits > bestHits) {
+      bestHits = hits
+      best = candidate
+    }
+  }
+  return best
+}
 
 /**
  * One microphone for every free-text box. Speech goes to the hospital server (Whisper, primed with the hospital's drug
@@ -19,6 +39,8 @@ import {
 export function VoiceMic({
   onText,
   onInterim,
+  onSessionStart,
+  onReplaceSession,
   onError,
   disabled,
   compact,
@@ -28,6 +50,10 @@ export function VoiceMic({
   onText: (text: string) => void
   /** What is being heard right now (not final). */
   onInterim?: (text: string) => void
+  /** Called right when a new dictation session begins. */
+  onSessionStart?: () => void
+  /** Replaces the whole current dictation session text (e.g. when server Whisper refines the live preview). */
+  onReplaceSession?: (text: string) => void
   /** When given, problems are reported here instead of being printed next to the button. */
   onError?: (message: string) => void
   disabled?: boolean
@@ -51,8 +77,13 @@ export function VoiceMic({
   onTextRef.current = onText
   const onInterimRef = useRef(onInterim)
   onInterimRef.current = onInterim
+  const onSessionStartRef = useRef(onSessionStart)
+  onSessionStartRef.current = onSessionStart
+  const onReplaceSessionRef = useRef(onReplaceSession)
+  onReplaceSessionRef.current = onReplaceSession
   const onErrorRef = useRef(onError)
   onErrorRef.current = onError
+  const previewFinalRef = useRef("")
 
   const finish = useCallback(() => {
     activeRef.current = false
@@ -73,12 +104,14 @@ export function VoiceMic({
 
   useEffect(() => () => finish(), [finish])
 
-  const startBrowser = () => {
+  const startBrowser = (previewOnly = false) => {
     const Ctor = browserRecognition()
     if (!Ctor) {
-      setError("Voice typing needs Chrome or Edge, or the hospital speech server. It is not available in this browser.")
-      activeRef.current = false
-      setState("idle")
+      if (!previewOnly) {
+        setError("Voice typing needs Chrome or Edge, or the hospital speech server. It is not available in this browser.")
+        activeRef.current = false
+        setState("idle")
+      }
       return
     }
     const rec = new Ctor()
@@ -86,21 +119,32 @@ export function VoiceMic({
     rec.lang = lang.locale
     rec.continuous = true
     rec.interimResults = true
-    rec.maxAlternatives = 1
+    rec.maxAlternatives = 3
     rec.onresult = (e: any) => {
       let interim = ""
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const r = e.results[i]
         if (r.isFinal) {
-          const cleaned = cleanDictation(r[0].transcript)
-          if (cleaned) onTextRef.current(cleaned)
-        } else interim += r[0].transcript
+          const cleaned = cleanDictation(pickBestTranscript(r))
+          if (cleaned) {
+            if (previewOnly) {
+              previewFinalRef.current = previewFinalRef.current ? `${previewFinalRef.current} ${cleaned}` : cleaned
+            } else {
+              onTextRef.current(cleaned)
+            }
+          }
+        } else {
+          interim += r[0].transcript
+        }
       }
-      onInterimRef.current?.(interim)
+      const live = previewOnly
+        ? [previewFinalRef.current, interim].filter(Boolean).join(" ").trim()
+        : interim
+      onInterimRef.current?.(live)
     }
     rec.onerror = (e: any) => {
       const code = String(e?.error || "")
-      if (code === "no-speech" || code === "aborted") return // normal: keep listening
+      if (code === "no-speech" || code === "aborted" || previewOnly) return // normal: keep listening or let server handle it
       activeRef.current = false
       setError(
         code === "not-allowed" || code === "service-not-allowed"
@@ -122,45 +166,69 @@ export function VoiceMic({
           /* fall through to idle */
         }
       }
-      onInterimRef.current?.("")
-      setState("idle")
+      if (!previewOnly) {
+        onInterimRef.current?.("")
+        setState("idle")
+      }
     }
     try {
       rec.start()
-      setState("listening")
+      if (!previewOnly) setState("listening")
     } catch {
-      activeRef.current = false
-      setError("Could not start voice typing. Try again.")
-      setState("idle")
+      if (!previewOnly) {
+        activeRef.current = false
+        setError("Could not start voice typing. Try again.")
+        setState("idle")
+      }
     }
   }
 
   const startServer = async () => {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
+      previewFinalRef.current = ""
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+      })
       const recorder = new MediaRecorder(stream)
       mediaRef.current = recorder
       chunksRef.current = []
       recorder.ondataavailable = (e) => e.data.size > 0 && chunksRef.current.push(e.data)
       recorder.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop())
+        const fallbackPreview = cleanDictation(previewFinalRef.current)
         const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" })
         if (blob.size < 1500) {
+          if (fallbackPreview) {
+            if (onReplaceSessionRef.current) onReplaceSessionRef.current(fallbackPreview)
+            else onTextRef.current(fallbackPreview)
+          }
           setState("idle")
           return
         }
         setState("transcribing")
         try {
           const text = cleanDictation(await transcribeBlob(blob, lang.whisper))
-          if (text) onTextRef.current(text)
-          else setError("Nothing could be understood in that recording.")
+          const finalOut = text || fallbackPreview
+          if (finalOut) {
+            if (onReplaceSessionRef.current) onReplaceSessionRef.current(finalOut)
+            else onTextRef.current(finalOut)
+          } else {
+            setError("Nothing could be understood in that recording.")
+          }
         } catch (e) {
-          setError(e instanceof Error ? e.message : "The recording could not be transcribed.")
+          if (fallbackPreview) {
+            if (onReplaceSessionRef.current) onReplaceSessionRef.current(fallbackPreview)
+            else onTextRef.current(fallbackPreview)
+          } else {
+            setError(e instanceof Error ? e.message : "The recording could not be transcribed.")
+          }
         }
         setState("idle")
       }
       recorder.start()
       setState("listening")
+      // Run browser recognition alongside Whisper so spoken words stream live into the field while speaking.
+      startBrowser(true)
       // a dictation is a few sentences: stop by itself after five minutes
       timerRef.current = window.setTimeout(() => finish(), 5 * 60_000)
     } catch {
@@ -179,6 +247,7 @@ export function VoiceMic({
     setError("")
     setState("starting")
     activeRef.current = true
+    onSessionStartRef.current?.()
     const [status] = await Promise.all([engineStatus(), import("../../services/dictationVocab").then((m) => m.loadHospitalVocabulary()).catch(() => undefined)])
     if (!activeRef.current) return
     if (status.server) {
@@ -186,7 +255,7 @@ export function VoiceMic({
       await startServer()
     } else {
       setEngine("browser")
-      startBrowser()
+      startBrowser(false)
     }
   }
 

@@ -9,7 +9,7 @@ from flask import Blueprint, g, jsonify, request
 from shared.audit import log_audit_event
 from shared.hospital import current_hospital_id
 from shared.session_auth import require_session
-from utils.database import get_connection
+from utils.database import get_connection, tables_exist
 
 notices_bp = Blueprint("notices", __name__)
 _ready = False
@@ -17,12 +17,15 @@ RETENTION_DAYS = 3  # handled notices
 PENDING_RETENTION_DAYS = 14  # a patient still waiting is not forgotten after three days
 
 
-def _ensure_table():
+def _ensure_table(owner=False):
     global _ready
     if _ready:
         return
-    with get_connection() as conn:
+    with get_connection(admin=owner) as conn:
         cur = conn.cursor()
+        if not owner and tables_exist(cur, "transfer_notices"):
+            _ready = True      # created at startup by init_database; the runtime role cannot alter tables
+            return
         cur.execute(
             """
             CREATE TABLE IF NOT EXISTS transfer_notices (

@@ -9,6 +9,7 @@ import { opRegistrationFee, opConsultationFee } from "./opFees"
 import { PriceMaster } from "./priceMaster"
 import { getDoctorConsultationFee, getDoctorMaster } from "./doctorMaster"
 import { apiFetch } from "../lib/api"
+import { volatileGetItem, volatileSetItem } from "../lib/volatileStore"
 
 export interface DBPatient {
   umr: string // Primary Key: e.g. UMR10001
@@ -27,9 +28,19 @@ export interface DBPatient {
 
   phone: string
 
+  email?: string
+
   address: string
 
   bloodGroup: string
+
+  emergencyName?: string
+
+  emergencyRelationship?: string
+
+  emergencyPhone?: string
+
+  noAadhaarReason?: string
 
   createdAt: string
 
@@ -282,115 +293,23 @@ export interface DBCallEvent {
   timestamp: string
 }
 
-// ─── Emergency Storage Eviction & Quota Recovery ──────────────────────────────
-const dbMemoryFallback: Record<string, string> = {}
+// ─── Volatile RAM-Only Store (No PHI/PII in browser localStorage) ─────────────
+const dbMemoryStore: Record<string, string> = {}
 
 export function emergencyDbStorageEviction(): void {
-  if (typeof window === "undefined" || !window.localStorage) return
-  try {
-    const todayStr = new Date().toISOString().split("T")[0]
-    const keysToRemove: string[] = []
-    for (let i = 0; i < window.localStorage.length; i++) {
-      const k = window.localStorage.key(i)
-      if (!k) continue
-      // 1. Purge all multi-day ICU flowsheets (except today's active note)
-      if (k.startsWith("icu.flowsheet.") && !k.endsWith(todayStr)) {
-        keysToRemove.push(k)
-      }
-      // 2. Remove OCR & preview temporary caches
-      if (
-        k.startsWith("hospai_ocr_") ||
-        k.startsWith("receipt_preview_") ||
-        k.startsWith("temp_") ||
-        k.includes("_scratch")
-      ) {
-        keysToRemove.push(k)
-      }
-    }
-    keysToRemove.forEach((k) => {
-      try {
-        window.localStorage.removeItem(k)
-      } catch {}
-    })
-
-    // 3. Trim audit logs down to 20
-    try {
-      const auditRaw = window.localStorage.getItem("hospai_audit_logs_v1")
-      if (auditRaw) {
-        const logs = JSON.parse(auditRaw)
-        if (Array.isArray(logs) && logs.length > 20) {
-          window.localStorage.setItem("hospai_audit_logs_v1", JSON.stringify(logs.slice(0, 20)))
-        }
-      }
-    } catch {
-      try { window.localStorage.removeItem("hospai_audit_logs_v1") } catch {}
-    }
-  } catch (e) {
-    console.warn("[HospitalDatabase] Storage eviction warning:", e)
-  }
+  /* No-op: patient/encounter data lives strictly in volatile RAM, never localStorage. */
 }
 
 export function aggressiveDbStorageEviction(): void {
-  if (typeof window === "undefined" || !window.localStorage) return
-  try {
-    const keysToRemove: string[] = []
-    for (let i = 0; i < window.localStorage.length; i++) {
-      const k = window.localStorage.key(i)
-      if (!k) continue
-      if (
-        k.startsWith("icu.flowsheet.") ||
-        k === "hospai_audit_logs_v1" ||
-        k.startsWith("hospai_notif") ||
-        k.includes("notifications")
-      ) {
-        keysToRemove.push(k)
-      }
-    }
-    keysToRemove.forEach((k) => {
-      try { window.localStorage.removeItem(k) } catch {}
-    })
-  } catch {}
+  /* No-op: patient/encounter data lives strictly in volatile RAM, never localStorage. */
 }
 
 export function safeDbSetItem(key: string, value: string): void {
-  if (typeof window === "undefined") return
-  // Always update memory fallback so in-session patient/encounter state is 100% preserved
-  dbMemoryFallback[key] = value
-
-  // Fast path: try saving directly to localStorage
-  try {
-    localStorage.setItem(key, value)
-    return
-  } catch (err: any) {
-    console.warn(`[HospitalDatabase] Quota exceeded on "${key}". Performing emergency eviction...`)
-  }
-
-  // Pass 1: Prune bloated ICU flowsheets & trim audit logs
-  try {
-    emergencyDbStorageEviction()
-    localStorage.setItem(key, value)
-    return
-  } catch (secondErr: any) {
-    console.warn(`[HospitalDatabase] Second setItem attempt on "${key}" failed. Aggressive eviction...`)
-  }
-
-  // Pass 2: Aggressive eviction
-  try {
-    aggressiveDbStorageEviction()
-    localStorage.setItem(key, value)
-    return
-  } catch (finalErr: any) {
-    console.warn(`[HospitalDatabase] Critical: localStorage full for "${key}". Falling back to in-memory store.`)
-  }
+  volatileSetItem(key, value)
 }
 
 export function safeDbGetItem(key: string): string | null {
-  if (typeof window === "undefined") return dbMemoryFallback[key] || null
-  try {
-    const val = localStorage.getItem(key)
-    if (val !== null) return val
-  } catch {}
-  return dbMemoryFallback[key] || null
+  return volatileGetItem(key)
 }
 
 class HospitalDatabase {
@@ -402,6 +321,12 @@ class HospitalDatabase {
 
   private init() {
     if (typeof window === "undefined") return
+
+    window.addEventListener("storage", (e) => {
+      if (e.key && e.key.startsWith("hospai_db_")) {
+        this.notify()
+      }
+    })
 
     // A new install starts empty: every patient and visit is a real one.
     if (!safeDbGetItem(STORAGE_KEYS.PATIENTS)) {
@@ -423,7 +348,7 @@ class HospitalDatabase {
     // Drop sample records older builds seeded, and deduplicate
 
     try {
-      const pData = localStorage.getItem(STORAGE_KEYS.PATIENTS)
+      const pData = safeDbGetItem(STORAGE_KEYS.PATIENTS)
 
       if (pData) {
         const parsed: DBPatient[] = JSON.parse(pData)
@@ -438,13 +363,13 @@ class HospitalDatabase {
           return true
         })
         if (dedupedPatients.length !== parsed.length) {
-          localStorage.setItem(STORAGE_KEYS.PATIENTS, JSON.stringify(dedupedPatients))
+          safeDbSetItem(STORAGE_KEYS.PATIENTS, JSON.stringify(dedupedPatients))
         }
       }
 
       // Clean up duplicate encounters
 
-      const eData = localStorage.getItem(STORAGE_KEYS.ENCOUNTERS)
+      const eData = safeDbGetItem(STORAGE_KEYS.ENCOUNTERS)
 
       if (eData) {
         const parsedE: DBOPEncounter[] = JSON.parse(eData)
@@ -497,7 +422,7 @@ class HospitalDatabase {
         }
 
         if (filteredE.length !== parsedE.length || encMigrated) {
-          localStorage.setItem(
+          safeDbSetItem(
             STORAGE_KEYS.ENCOUNTERS,
             JSON.stringify(filteredE),
           )
@@ -689,7 +614,7 @@ class HospitalDatabase {
       const list = this.getPatients()
       const u = (p.umr || "").trim().toUpperCase()
       if (u && !list.some((existing) => (existing.umr || "").trim().toUpperCase() === u)) {
-        localStorage.setItem(STORAGE_KEYS.PATIENTS, JSON.stringify([p, ...list]))
+        safeDbSetItem(STORAGE_KEYS.PATIENTS, JSON.stringify([p, ...list]))
         this.notify()
       }
     } catch {}
@@ -897,9 +822,19 @@ class HospitalDatabase {
 
     phone: string
 
+    email?: string
+
     address?: string
 
     bloodGroup?: string
+
+    emergencyName?: string
+
+    emergencyRelationship?: string
+
+    emergencyPhone?: string
+
+    noAadhaarReason?: string
 
     dept?: string
 
@@ -971,9 +906,19 @@ class HospitalDatabase {
 
       phone: data.phone || "",
 
+      email: data.email || undefined,
+
       address: data.address || "",
 
       bloodGroup: data.bloodGroup || "",
+
+      emergencyName: data.emergencyName || undefined,
+
+      emergencyRelationship: data.emergencyRelationship || undefined,
+
+      emergencyPhone: data.emergencyPhone || undefined,
+
+      noAadhaarReason: data.noAadhaarReason || undefined,
 
       createdAt: nowIso,
 
@@ -1108,8 +1053,13 @@ class HospitalDatabase {
     age: number
     sex?: "Male" | "Female" | "Other"
     phone: string
+    email?: string
     address?: string
     bloodGroup?: string
+    emergencyName?: string
+    emergencyRelationship?: string
+    emergencyPhone?: string
+    noAadhaarReason?: string
     dept?: string
     chiefComplaint?: string
     /** Aadhaar number (digits): sent to the server only, never kept in the browser. */
@@ -1434,7 +1384,7 @@ class HospitalDatabase {
    */
   public getCallHistory(): DBCallEvent[] {
     try {
-      const data = localStorage.getItem(STORAGE_KEYS.CALL_HISTORY)
+      const data = safeDbGetItem(STORAGE_KEYS.CALL_HISTORY)
       if (!data) return []
       return JSON.parse(data)
     } catch {
@@ -1464,7 +1414,7 @@ class HospitalDatabase {
           (h) => !(h.encounterId === event.encounterId && h.eventType === event.eventType),
         ),
       ].slice(0, 50)
-      localStorage.setItem(STORAGE_KEYS.CALL_HISTORY, JSON.stringify(updated))
+      safeDbSetItem(STORAGE_KEYS.CALL_HISTORY, JSON.stringify(updated))
       this.notify()
       return newEvent
     } catch {

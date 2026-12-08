@@ -422,114 +422,114 @@ export default function DoctorAvailabilityDashboard() {
         </div>
 
         {/* ── Key Metrics Cards ── */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3 mt-5 pt-4 border-t border-[#F1F5F9]">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 mt-3 pt-3 border-t border-[#F1F5F9]">
           <button
             type="button"
             onClick={() => setStatusFilter("all")}
-            className={`p-3 rounded-lg border text-left transition-all cursor-pointer ${
+            className={`px-3 py-2 rounded-none border text-left transition-all cursor-pointer ${
               statusFilter === "all"
                 ? "border-blue-600 bg-blue-50/40 shadow-xs"
                 : "border-[#E2E8F0] bg-white hover:border-slate-300"
             }`}
           >
-            <div className="text-[11px] font-bold text-slate-500 uppercase">Total Doctors</div>
-            <div className="text-[20px] font-black text-slate-900 mt-0.5">{stats.total}</div>
+            <div className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wide">Total Doctors</div>
+            <div className="text-[17px] font-black text-slate-900 leading-tight mt-0.5">{stats.total}</div>
           </button>
 
           <button
             type="button"
             onClick={() => setStatusFilter("available")}
-            className={`p-3 rounded-lg border text-left transition-all cursor-pointer ${
+            className={`px-3 py-2 rounded-none border text-left transition-all cursor-pointer ${
               statusFilter === "available"
                 ? "border-emerald-600 bg-emerald-50/50 shadow-xs"
                 : "border-[#E2E8F0] bg-white hover:border-emerald-300"
             }`}
           >
-            <div className="text-[11px] font-bold text-emerald-700 uppercase flex items-center gap-1.5">
+            <div className="text-[10.5px] font-bold text-emerald-700 uppercase tracking-wide flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-emerald-500" />
               Available
             </div>
-            <div className="text-[20px] font-black text-emerald-700 mt-0.5">{stats.available}</div>
+            <div className="text-[17px] font-black text-emerald-700 leading-tight mt-0.5">{stats.available}</div>
           </button>
 
           <button
             type="button"
             onClick={() => setStatusFilter("busy")}
-            className={`p-3 rounded-lg border text-left transition-all cursor-pointer ${
+            className={`px-3 py-2 rounded-none border text-left transition-all cursor-pointer ${
               statusFilter === "busy"
                 ? "border-amber-600 bg-amber-50/50 shadow-xs"
                 : "border-[#E2E8F0] bg-white hover:border-amber-300"
             }`}
           >
-            <div className="text-[11px] font-bold text-amber-700 uppercase flex items-center gap-1.5">
-              <Flame size={12} />
+            <div className="text-[10.5px] font-bold text-amber-700 uppercase tracking-wide flex items-center gap-1.5">
+              <Flame size={11} />
               Busy (Full)
             </div>
-            <div className="text-[20px] font-black text-amber-700 mt-0.5">{stats.busy}</div>
+            <div className="text-[17px] font-black text-amber-700 leading-tight mt-0.5">{stats.busy}</div>
           </button>
 
           <button
             type="button"
             onClick={() => setStatusFilter("offline")}
-            className={`p-3 rounded-lg border text-left transition-all cursor-pointer ${
+            className={`px-3 py-2 rounded-none border text-left transition-all cursor-pointer ${
               statusFilter === "offline"
                 ? "border-slate-500 bg-slate-100 shadow-xs"
                 : "border-[#E2E8F0] bg-white hover:border-slate-300"
             }`}
           >
-            <div className="text-[11px] font-bold text-slate-600 uppercase flex items-center gap-1.5">
-              <UserX size={12} />
+            <div className="text-[10.5px] font-bold text-slate-600 uppercase tracking-wide flex items-center gap-1.5">
+              <UserX size={11} />
               Offline
             </div>
-            <div className="text-[20px] font-black text-slate-700 mt-0.5">{stats.offline}</div>
+            <div className="text-[17px] font-black text-slate-700 leading-tight mt-0.5">{stats.offline}</div>
           </button>
 
           <button
             type="button"
             onClick={() => setStatusFilter("on_leave")}
-            className={`p-3 rounded-lg border text-left transition-all cursor-pointer ${
+            className={`px-3 py-2 rounded-none border text-left transition-all cursor-pointer ${
               statusFilter === "on_leave"
                 ? "border-purple-600 bg-purple-50/50 shadow-xs"
                 : "border-[#E2E8F0] bg-white hover:border-purple-300"
             }`}
           >
-            <div className="text-[11px] font-bold text-purple-700 uppercase flex items-center gap-1.5">
-              <Calendar size={12} />
+            <div className="text-[10.5px] font-bold text-purple-700 uppercase tracking-wide flex items-center gap-1.5">
+              <Calendar size={11} />
               On Leave
             </div>
-            <div className="text-[20px] font-black text-purple-700 mt-0.5">{stats.on_leave}</div>
+            <div className="text-[17px] font-black text-purple-700 leading-tight mt-0.5">{stats.on_leave}</div>
           </button>
 
           <button
             type="button"
             onClick={() => setStatusFilter("off_duty")}
-            className={`p-3 rounded-lg border text-left transition-all cursor-pointer ${
+            className={`px-3 py-2 rounded-none border text-left transition-all cursor-pointer ${
               statusFilter === "off_duty"
                 ? "border-blue-600 bg-blue-50/50 shadow-xs"
                 : "border-[#E2E8F0] bg-white hover:border-blue-300"
             }`}
           >
-            <div className="text-[11px] font-bold text-blue-700 uppercase flex items-center gap-1.5">
-              <Moon size={12} />
+            <div className="text-[10.5px] font-bold text-blue-700 uppercase tracking-wide flex items-center gap-1.5">
+              <Moon size={11} />
               Off Duty
             </div>
-            <div className="text-[20px] font-black text-blue-700 mt-0.5">{stats.off_duty}</div>
+            <div className="text-[17px] font-black text-blue-700 leading-tight mt-0.5">{stats.off_duty}</div>
           </button>
 
           <button
             type="button"
             onClick={() => setStatusFilter("unavailable")}
-            className={`p-3 rounded-lg border text-left transition-all cursor-pointer ${
+            className={`px-3 py-2 rounded-none border text-left transition-all cursor-pointer ${
               statusFilter === "unavailable"
                 ? "border-rose-600 bg-rose-50/50 shadow-xs"
                 : "border-[#E2E8F0] bg-white hover:border-rose-300"
             }`}
           >
-            <div className="text-[11px] font-bold text-rose-700 uppercase flex items-center gap-1.5">
-              <AlertCircle size={12} />
+            <div className="text-[10.5px] font-bold text-rose-700 uppercase tracking-wide flex items-center gap-1.5">
+              <AlertCircle size={11} />
               Unavailable
             </div>
-            <div className="text-[20px] font-black text-rose-700 mt-0.5">{stats.unavailable}</div>
+            <div className="text-[17px] font-black text-rose-700 leading-tight mt-0.5">{stats.unavailable}</div>
           </button>
         </div>
       </div>

@@ -202,23 +202,34 @@ export function AppointmentBookingModal({
   const [selectedDoctorName, setSelectedDoctorName] = useState<string>("")
 
   const doctorsForSelectedDept = doctorsForSpecialty(selectedSpecialty)
+  const verifiedRosterInDept = allRosterDoctors.filter(
+    (d) => d.specialty === selectedSpecialty && d.verified,
+  )
   const unavailableDoctorsInDept = allRosterDoctors
     .filter((d) => d.specialty === selectedSpecialty)
     .map((d) => ({ doc: d, avail: availabilityOf(d) }))
     .filter(({ avail }) => !avail.bookable)
 
   useEffect(() => {
-    if (doctorsForSelectedDept.length > 0) {
+    if (allSpecialties.length > 0 && !allSpecialties.includes(selectedSpecialty)) {
+      setSelectedSpecialty(allSpecialties[0])
+    }
+  }, [allSpecialties.join("|")])
+
+  useEffect(() => {
+    const candidates =
+      doctorsForSelectedDept.length > 0 ? doctorsForSelectedDept : verifiedRosterInDept
+    if (candidates.length > 0) {
       const normInitial = normalizeDoctorName(initialEncounter?.assignedDoctor)
       const match =
-        doctorsForSelectedDept.find(
+        candidates.find(
           (d) => normalizeDoctorName(d.name) === normInitial,
-        ) || doctorsForSelectedDept[0]
+        ) || candidates[0]
       setSelectedDoctorName(match.name)
     } else {
       setSelectedDoctorName("")
     }
-  }, [selectedSpecialty])
+  }, [selectedSpecialty, allRosterDoctors.length])
 
   const [result, setResult] = useState<{
     dept: string
@@ -357,7 +368,10 @@ export function AppointmentBookingModal({
             </button>
             <button
               type="button"
-              onClick={() => setBookingMode("ai")}
+              onClick={() => {
+                setBookingMode("ai")
+                setResult(null)
+              }}
               className={`px-3 py-1 text-[12px] font-bold rounded-none transition-colors cursor-pointer ${
                 bookingMode === "ai"
                   ? "bg-[#1B4FD8] text-white"
@@ -492,27 +506,43 @@ export function AppointmentBookingModal({
                     onChange={(e) => setSelectedDoctorName(e.target.value)}
                     className="w-full h-10 bg-white border border-[#DDE2EC] rounded-none px-3 text-[13px] font-semibold focus:outline-none focus:border-[#1B4FD8] cursor-pointer"
                   >
-                    {doctorsForSelectedDept.length === 0 && (
-                      <option value="">No bookable doctors in {selectedSpecialty}</option>
+                    {doctorsForSelectedDept.length === 0 && verifiedRosterInDept.length === 0 && (
+                      <option value="">No verified doctors in {selectedSpecialty}</option>
                     )}
                     {doctorsForSelectedDept.map((doc) => (
                       <option key={doc.id} value={doc.name}>
-                        {doc.name} ({doc.qualification}) — {doc.room} [
-                        {doc.section}]
+                        {doc.name} ({doc.qualification}) — {doc.room} [{doc.section}]
                       </option>
                     ))}
                     {unavailableDoctorsInDept.map(({ doc, avail }) => (
-                      <option key={doc.id} value={doc.name} disabled>
-                        {doc.name} — Unavailable ({avail.label})
+                      <option
+                        key={doc.id}
+                        value={doc.name}
+                        disabled={!doc.verified}
+                      >
+                        {doc.name} ({doc.qualification}) — {doc.verified ? `Scheduled (${avail.label})` : `Unverified (${avail.label})`}
                       </option>
                     ))}
                   </select>
                 </div>
               </div>
 
+              <div>
+                <label className="block text-[12px] font-semibold text-gray-700 mb-1">
+                  Chief Complaint / Symptoms
+                </label>
+                <textarea
+                  rows={2}
+                  value={complaint}
+                  onChange={(e) => setComplaint(e.target.value)}
+                  className="w-full bg-white border border-[#DDE2EC] rounded-none p-2.5 text-[13px] focus:outline-none focus:border-[#1B4FD8]"
+                  placeholder="Enter patient symptoms or reason for consultation (e.g. fever, chest pain, cough)..."
+                />
+              </div>
+
               {unavailableDoctorsInDept.length > 0 && (
                 <div className="bg-amber-50 border border-amber-200 px-3 py-2 text-[11.5px] text-amber-900">
-                  <span className="font-semibold">Unavailable in {selectedSpecialty}:</span>{" "}
+                  <span className="font-semibold">Schedule Note ({selectedSpecialty}):</span>{" "}
                   {unavailableDoctorsInDept
                     .map(({ doc, avail }) => `${doc.name} (${avail.label})`)
                     .join(" · ")}
@@ -520,23 +550,33 @@ export function AppointmentBookingModal({
               )}
 
               {/* Selected Doctor Summary Pill */}
-              {selectedDoctorName && (
-                <div className="bg-white p-3 border border-blue-200 rounded-none flex items-center justify-between">
-                  <div>
-                    <div className="text-[13px] font-bold text-gray-900">
-                      {selectedDoctorName}
+              {selectedDoctorName && (() => {
+                const docObj = getDoctorByName(selectedDoctorName)
+                const docAvail = docObj ? availabilityOf(docObj) : null
+                return (
+                  <div className="bg-white p-3 border border-blue-200 rounded-none flex items-center justify-between">
+                    <div>
+                      <div className="text-[13px] font-bold text-gray-900">
+                        {selectedDoctorName}
+                      </div>
+                      <div className="text-[11.5px] text-[#64748B]">
+                        {docObj?.qualification} •{" "}
+                        {docObj?.room} (
+                        {docObj?.section} Consultant)
+                      </div>
                     </div>
-                    <div className="text-[11.5px] text-[#64748B]">
-                      {getDoctorByName(selectedDoctorName)?.qualification} •{" "}
-                      {getDoctorByName(selectedDoctorName)?.room} (
-                      {getDoctorByName(selectedDoctorName)?.section} Consultant)
-                    </div>
+                    <span
+                      className={`text-[11px] font-bold px-2.5 py-1 rounded-none border ${
+                        docAvail?.bookable
+                          ? "bg-[#DCFCE7] text-[#15803D] border-emerald-200"
+                          : "bg-amber-50 text-amber-800 border-amber-200"
+                      }`}
+                    >
+                      {docAvail?.bookable ? "Available for Booking" : `${docAvail?.label || "Scheduled"} (Booking Allowed)`}
+                    </span>
                   </div>
-                  <span className="bg-[#DCFCE7] text-[#15803D] text-[11px] font-bold px-2.5 py-1 rounded-none border border-emerald-200">
-                    Available for Booking
-                  </span>
-                </div>
-              )}
+                )
+              })()}
             </div>
           )}
 
@@ -865,8 +905,13 @@ export default function Appointments({
       consultationFee: booked.consultationFee,
     })
     toast.success(
-      `Appointment booked for ${booked.name} with ${booked.doctor} (token ${booked.token}). Consultation fee is pending in Billing.`,
+      `Appointment booked for ${booked.name} with ${booked.doctor} (token ${booked.token}). Redirecting to Billing to collect fee...`,
     )
+    setIsModalOpen(false)
+    setTargetEncounter(null)
+    if (onGoToBilling) {
+      onGoToBilling(booked.encounterId)
+    }
   }
 
   return (

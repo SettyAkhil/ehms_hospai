@@ -126,67 +126,34 @@ export function computeItemStatus(
   return "In Stock"
 }
 
+import { volatileReadJson, volatileWriteJson } from "../lib/volatileStore"
+
 function readItems(): LabInventoryItem[] {
-  if (typeof window === "undefined") return []
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY_ITEMS)
-    if (!raw) return []
-    const parsed = JSON.parse(raw) as LabInventoryItem[]
-    // Recalculate status dynamically against current date
-    return parsed.map((item) => ({
-      ...item,
-      status: computeItemStatus(item.quantity, item.minimumStock, item.expiryDate),
-    }))
-  } catch {
-    return []
-  }
+  const parsed = volatileReadJson<LabInventoryItem[]>(STORAGE_KEY_ITEMS, [])
+  return parsed.map((item) => ({
+    ...item,
+    status: computeItemStatus(item.quantity, item.minimumStock, item.expiryDate),
+  }))
 }
 
 function writeItems(items: LabInventoryItem[]): void {
-  if (typeof window === "undefined") return
-  try {
-    window.localStorage.setItem(STORAGE_KEY_ITEMS, JSON.stringify(items))
-  } catch (err) {
-    console.error("Lab inventory: failed to write items", err)
-  }
+  volatileWriteJson(STORAGE_KEY_ITEMS, items)
 }
 
 function readTransactions(): LabStockTransaction[] {
-  if (typeof window === "undefined") return []
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY_TRANSACTIONS)
-    return raw ? (JSON.parse(raw) as LabStockTransaction[]) : []
-  } catch {
-    return []
-  }
+  return volatileReadJson<LabStockTransaction[]>(STORAGE_KEY_TRANSACTIONS, [])
 }
 
 function writeTransactions(txs: LabStockTransaction[]): void {
-  if (typeof window === "undefined") return
-  try {
-    window.localStorage.setItem(STORAGE_KEY_TRANSACTIONS, JSON.stringify(txs))
-  } catch (err) {
-    console.error("Lab inventory: failed to write transactions", err)
-  }
+  volatileWriteJson(STORAGE_KEY_TRANSACTIONS, txs)
 }
 
 function readSuppliers(): LabSupplier[] {
-  if (typeof window === "undefined") return []
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY_SUPPLIERS)
-    return raw ? (JSON.parse(raw) as LabSupplier[]) : []
-  } catch {
-    return []
-  }
+  return volatileReadJson<LabSupplier[]>(STORAGE_KEY_SUPPLIERS, [])
 }
 
 function writeSuppliers(suppliers: LabSupplier[]): void {
-  if (typeof window === "undefined") return
-  try {
-    window.localStorage.setItem(STORAGE_KEY_SUPPLIERS, JSON.stringify(suppliers))
-  } catch (err) {
-    console.error("Lab inventory: failed to write suppliers", err)
-  }
+  volatileWriteJson(STORAGE_KEY_SUPPLIERS, suppliers)
 }
 
 export class LabInventoryDatabase {

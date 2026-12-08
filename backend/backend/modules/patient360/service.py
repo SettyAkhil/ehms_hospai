@@ -525,13 +525,23 @@ def record_opt_out_by_phone(phone, channel="whatsapp", source="inbound_stop_repl
     if not digits:
         return 0
     last10 = digits[-10:]
-    with get_connection() as conn:
+    # A number names no hospital, so finding who is on it is the one cross-hospital step (identifiers only, through a narrow database
+    # function). The withdrawal itself is then recorded inside each hospital, as that hospital.
+    with get_connection(tenant=None) as conn:
         cur = conn.cursor()
-        matches = _all(cur, f"SELECT p.hospital_id, p.patient_id FROM patients p WHERE {CANONICAL} AND RIGHT(regexp_replace(COALESCE(p.phone, ''), '[^0-9]', '', 'g'), 10) = ?", (last10,))
-        for m in matches:
-            cur.execute("INSERT INTO communication_authorizations (hospital_id, patient_id, channel, purpose, status, source, note, recorded_by) "
-                        "VALUES (?, ?, ?, 'all', 'withdrawn', ?, 'Patient replied STOP', 'patient')", (m["hospital_id"], m["patient_id"], channel, source))
-        conn.commit()
+        cur.execute("SELECT public.system_canonical_patients_by_phone(?) AS matches", (last10,))
+        found = cur.fetchone()["matches"]
+    matches = json.loads(found) if isinstance(found, str) else (found or [])
+    by_hospital = {}
+    for m in matches:
+        by_hospital.setdefault(int(m["hospital_id"]), []).append(m["patient_id"])
+    for hospital_id, patient_ids in by_hospital.items():
+        with get_connection(tenant=hospital_id) as conn:
+            cur = conn.cursor()
+            for patient_id in patient_ids:
+                cur.execute("INSERT INTO communication_authorizations (hospital_id, patient_id, channel, purpose, status, source, note, recorded_by) "
+                            "VALUES (?, ?, ?, 'all', 'withdrawn', ?, 'Patient replied STOP', 'patient')", (hospital_id, patient_id, channel, source))
+            conn.commit()
     return len(matches)
 
 

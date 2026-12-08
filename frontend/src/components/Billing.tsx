@@ -1,6 +1,7 @@
-import React, { useState, useEffect, useMemo } from "react"
+import React, { useState, useEffect, useMemo, useRef } from "react"
 import { PriceMaster } from "../services/priceMaster"
 import { DiagnosticTariffDatabase } from "../services/diagnosticTariffDb"
+import { BedDatabase } from "../services/bedDb"
 import { getServiceCatalogue, getOrderableTests } from "./DoctorWorkflow"
 import {
   BillingDatabase,
@@ -227,12 +228,12 @@ export const isClaimFullySettled = (c: ClaimRecord): boolean => {
   if (isInsured(c)) {
     return c.tpa?.settledAt !== undefined || c.status === "Paid" || claimStage(c) === "Settled"
   }
-  return c.status === "Paid" || ((c.balanceDue || 0) <= 0 && c.status !== "Pending" && c.status !== "Partially Paid")
+  return c.status === "Paid" || ((c.balanceDue || 0) <= 0 && ((c.amountPaid || 0) > 0 || (c.payments || []).length > 0))
 }
 
 export const isClaimPendingDue = (c: ClaimRecord): boolean => {
   if (isClaimFullySettled(c)) return false
-  return (c.balanceDue || 0) > 0 || c.status === "Pending" || c.status === "Partially Paid"
+  return (c.balanceDue || 0) > 0 || c.status === "Pending" || c.status === "Partially Paid" || c.status === "Draft"
 }
 
 export default function Billing({
@@ -302,6 +303,7 @@ export default function Billing({
   // ── Selected Patient / Bill for POS Settlement ──────────────────────────────
   const [selectedClaimId, setSelectedClaimId] = useState<string | null>(null)
   const [userDeselected, setUserDeselected] = useState(false)
+  const selectedEncounterRef = useRef<string | null>(null)
 
   useEffect(() => {
     setStatusFilter("unpaid")
@@ -426,8 +428,7 @@ export default function Billing({
 
   // ── Data Refresh & Synchronization ──────────────────────────────────────────
   const refreshData = () => {
-    // An ER visit's running bill reaches the counter only after the ER desk sends it.
-    const allClaims = BillingDatabase.getClaims().filter((c) => c.erSentToBilling !== false)
+    const allClaims = BillingDatabase.getClaims()
     setClaims(allClaims)
     const allPayments = BillingDatabase.getAllPayments()
     setPaymentsList(allPayments)
@@ -435,6 +436,8 @@ export default function Billing({
 
   useEffect(() => {
     refreshData()
+    BillingDatabase.syncClaimsWithBackend()
+    BedDatabase.syncWithBackend().then(() => refreshData()).catch(() => {})
     const unsub = BillingDatabase.onUpdate(refreshData)
     // A payment on a server bill is shown at once and confirmed by the server;
     // if the server refuses it, the bill reverts on the next sync -- say why.
@@ -473,7 +476,7 @@ export default function Billing({
           setSplitDigitalAmount(Math.ceil(bal / 2))
           setTransactionRef(`TXN-${Date.now().toString().slice(-6)}`)
           setDeptFilter("All")
-          setStatusFilter("unpaid")
+          setStatusFilter(isClaimPendingDue(found) ? "unpaid" : isClaimFullySettled(found) ? "settled" : "all")
           return
         }
       }
@@ -666,9 +669,19 @@ export default function Billing({
       // Functional update: a bill preselected in this same render (a deep
       // link from the dashboard, ER or registration) must win over the
       // "first in queue" default, which only sees the previous state.
-      setSelectedClaimId((prev) =>
-        prev && filteredClaims.some((c) => c.id === prev) ? prev : filteredClaims[0].id,
-      )
+      setSelectedClaimId((prev) => {
+        if (prev && filteredClaims.some((c) => c.id === prev)) {
+          const match = filteredClaims.find((c) => c.id === prev)
+          if (match?.encounterId) selectedEncounterRef.current = match.encounterId
+          return prev
+        }
+        const byEnc = selectedEncounterRef.current
+          ? filteredClaims.find((c) => c.encounterId && c.encounterId === selectedEncounterRef.current)
+          : undefined
+        if (byEnc) return byEnc.id
+        selectedEncounterRef.current = filteredClaims[0].encounterId || null
+        return filteredClaims[0].id
+      })
     } else {
       setSelectedClaimId(null)
     }

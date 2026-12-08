@@ -92,10 +92,12 @@ function ensureCrossTab() {
   })
 }
 
+import { volatileGetItem, volatileSetItem } from "../lib/volatileStore"
+
 function read(): PatientNotification[] {
   if (typeof window === "undefined") return []
   try {
-    const raw = window.localStorage.getItem(OUTBOX_KEY)
+    const raw = volatileGetItem(OUTBOX_KEY)
     return raw ? (JSON.parse(raw) as PatientNotification[]) : []
   } catch {
     return []
@@ -104,27 +106,9 @@ function read(): PatientNotification[] {
 
 function write(all: PatientNotification[]) {
   try {
-    window.localStorage.setItem(OUTBOX_KEY, JSON.stringify(all))
+    volatileSetItem(OUTBOX_KEY, JSON.stringify(all))
   } catch {
-    // Over quota: the queued PDFs are the only large thing in here, so drop
-    // them rather than the record of what was sent. A message whose PDF was
-    // dropped can still be resent from the screen it came from.
-    try {
-      const slim = all.map((n) =>
-        n.documentBase64
-          ? {
-              ...n,
-              documentBase64: undefined,
-              error: `${n.error || "Not sent"} -- the PDF could not be kept for a retry; resend it from the original screen.`,
-            }
-          : n,
-      )
-      window.localStorage.setItem(OUTBOX_KEY, JSON.stringify(slim))
-    } catch {
-      // A full quota must not break the clinical action that triggered the
-      // message -- the patient still gets called, the record just is not kept.
-      return
-    }
+    return
   }
   listeners.forEach((fn) => fn())
   ensureCrossTab()

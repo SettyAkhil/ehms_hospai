@@ -10,7 +10,6 @@ from utils.database import (
     _to_sql_params,
     get_admin_role as db_get_admin_role,
     get_connection,
-    update_admin_role as db_update_admin_role,
 )
 
 admin_access_required = require_permissions("admin.use")
@@ -59,7 +58,56 @@ def ensure_permission_requests_table():
             "WHERE status = 'PENDING'"
         )
         conn.commit()
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS access_notifications (
+                id BIGSERIAL PRIMARY KEY,
+                hospital_id INTEGER NOT NULL,
+                audience TEXT NOT NULL,              -- 'ADMIN' (all admins) or 'USER'
+                recipient_user_id INTEGER,           -- set when audience = 'USER'
+                recipient_username TEXT,
+                kind TEXT NOT NULL,                  -- REQUESTED | APPROVED | REJECTED
+                title TEXT NOT NULL,
+                message TEXT NOT NULL,
+                request_id BIGINT,
+                is_read BOOLEAN NOT NULL DEFAULT FALSE,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        cur.execute(
+            "CREATE INDEX IF NOT EXISTS ix_access_notif_lookup "
+            "ON access_notifications (hospital_id, audience, is_read, created_at DESC)"
+        )
+        conn.commit()
     _table_ready = True
+
+
+def _add_notification(cur, hospital_id, audience, kind, title, message, request_id,
+                      recipient_user_id=None, recipient_username=None):
+    """Insert a notification using the caller's cursor so it commits with the request change."""
+    cur.execute(
+        _to_sql_params(
+            "INSERT INTO access_notifications "
+            "(hospital_id, audience, recipient_user_id, recipient_username, kind, title, message, request_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+        ),
+        (hospital_id, audience, recipient_user_id, recipient_username, kind, title, message, request_id),
+    )
+
+
+def _notification_row(row) -> dict:
+    d = dict(row)
+    return {
+        "id": d["id"],
+        "audience": d["audience"],
+        "kind": d["kind"],
+        "title": d["title"],
+        "message": d["message"],
+        "requestId": d.get("request_id"),
+        "isRead": bool(d.get("is_read")),
+        "createdAt": d["created_at"].isoformat() if d.get("created_at") else None,
+    }
 
 
 def resolve_grants_for_module(module_key: str) -> list[str]:
@@ -202,6 +250,13 @@ def register_permission_request_routes(bp):
                     ),
                 )
                 created_row = cur.fetchone()
+                _add_notification(
+                    cur, hospital_id, "ADMIN", "REQUESTED",
+                    "Access request",
+                    f"{employee_name} ({assigned_role}) requested access to "
+                    f"{requested_label or requested_module}: {reason[:140]}",
+                    dict(created_row)["id"],
+                )
                 conn.commit()
             except Exception as exc:
                 conn.rollback()
@@ -362,6 +417,25 @@ def register_permission_request_routes(bp):
                     )
                     affected_users.append(u_id)
 
+                # Persist the role template in the SAME transaction so the Roles page,
+                # the Access page and every user in the role can never disagree.
+                cur.execute(
+                    _to_sql_params(
+                        "UPDATE hospital_roles SET allowed_modules = ?, updated_at = CURRENT_TIMESTAMP "
+                        "WHERE hospital_id = ? AND role_key = ?"
+                    ),
+                    (json.dumps(updated_role_mods), hospital_id, role_key),
+                )
+                if cur.rowcount == 0:
+                    # System-catalogue role not yet customised: create its row.
+                    cur.execute(
+                        _to_sql_params(
+                            "INSERT INTO hospital_roles (hospital_id, role_key, role_name, description, allowed_modules, status, is_system) "
+                            "VALUES (?, ?, ?, ?, ?, 'active', FALSE)"
+                        ),
+                        (hospital_id, role_key, (existing_role or {}).get("name") or role_key, "", json.dumps(updated_role_mods)),
+                    )
+
             reviewer_name = str(admin_user.get("full_name") or admin_user.get("username") or "Admin").strip()
             cur.execute(
                 _to_sql_params(
@@ -380,15 +454,24 @@ def register_permission_request_routes(bp):
                 (scope, admin_user.get("id"), reviewer_name, req_id, hospital_id),
             )
             updated_row = cur.fetchone()
-            conn.commit()
 
-        # Persist role-wide update via existing db_update_admin_role after commit
-        if scope == "ROLE_WIDE":
-            role_key = str(req_data["assigned_role"]).strip()
-            existing_role = db_get_admin_role(role_key, hospital_id)
-            role_mods = existing_role.get("allowedModules", []) if existing_role else []
-            updated_role_mods = _merge_modules(role_mods, grants_to_add)
-            db_update_admin_role(role_key, {"allowedModules": updated_role_mods}, hospital_id)
+            label = req_data.get("requested_module_label") or req_data["requested_module"]
+            _add_notification(
+                cur, hospital_id, "USER", "APPROVED", "Access approved",
+                f"Your request for {label} was approved by {reviewer_name}"
+                + (" for your whole role." if scope == "ROLE_WIDE" else ".")
+                + " Access is active now.",
+                req_id, req_data.get("employee_user_id"), req_data["employee_username"],
+            )
+            # The admin-side "new request" notice is handled once someone has acted on it.
+            cur.execute(
+                _to_sql_params(
+                    "UPDATE access_notifications SET is_read = TRUE "
+                    "WHERE hospital_id = ? AND audience = 'ADMIN' AND request_id = ?"
+                ),
+                (hospital_id, req_id),
+            )
+            conn.commit()
 
         updated_obj = _row_to_request(updated_row)
         log_audit_event(
@@ -409,6 +492,67 @@ def register_permission_request_routes(bp):
             "grantsAdded": grants_to_add,
             "affectedUsers": len(affected_users),
         })
+
+    def _list_notifications(where_sql: str, params: tuple):
+        with get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                _to_sql_params(
+                    f"SELECT * FROM access_notifications WHERE {where_sql} ORDER BY created_at DESC, id DESC LIMIT 30"
+                ),
+                params,
+            )
+            rows = [_notification_row(r) for r in cur.fetchall()]
+        return jsonify({
+            "success": True,
+            "notifications": rows,
+            "unreadCount": sum(1 for r in rows if not r["isRead"]),
+        })
+
+    def _mark_notifications(where_sql: str, params: tuple):
+        payload = request.get_json(silent=True) or {}
+        ids = [int(i) for i in (payload.get("ids") or []) if str(i).isdigit()]
+        sql = f"UPDATE access_notifications SET is_read = TRUE WHERE {where_sql}"
+        if ids:
+            sql += " AND id IN (" + ",".join("?" * len(ids)) + ")"
+            params = params + tuple(ids)
+        with get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(_to_sql_params(sql), params)
+            conn.commit()
+        return jsonify({"success": True})
+
+    @bp.get("/api/admin/access-notifications")
+    @admin_access_required
+    def admin_access_notifications():
+        ensure_permission_requests_table()
+        return _list_notifications("hospital_id = ? AND audience = 'ADMIN'", (current_hospital_id(),))
+
+    @bp.post("/api/admin/access-notifications/read")
+    @admin_access_required
+    def admin_access_notifications_read():
+        ensure_permission_requests_table()
+        return _mark_notifications("hospital_id = ? AND audience = 'ADMIN'", (current_hospital_id(),))
+
+    @bp.get("/api/access-notifications/my")
+    @require_session
+    def my_access_notifications():
+        ensure_permission_requests_table()
+        user = g.current_user
+        return _list_notifications(
+            "hospital_id = ? AND audience = 'USER' AND (recipient_user_id = ? OR LOWER(recipient_username) = LOWER(?))",
+            (current_hospital_id(), user.get("id"), str(user.get("username") or "")),
+        )
+
+    @bp.post("/api/access-notifications/my/read")
+    @require_session
+    def my_access_notifications_read():
+        ensure_permission_requests_table()
+        user = g.current_user
+        return _mark_notifications(
+            "hospital_id = ? AND audience = 'USER' AND (recipient_user_id = ? OR LOWER(recipient_username) = LOWER(?))",
+            (current_hospital_id(), user.get("id"), str(user.get("username") or "")),
+        )
 
     @bp.post("/api/admin/permission-requests/<int:req_id>/reject")
     @admin_access_required
@@ -461,6 +605,19 @@ def register_permission_request_routes(bp):
                 (rejection_reason, admin_user.get("id"), reviewer_name, req_id, hospital_id),
             )
             updated_row = cur.fetchone()
+            label = req_data.get("requested_module_label") or req_data["requested_module"]
+            _add_notification(
+                cur, hospital_id, "USER", "REJECTED", "Access request rejected",
+                f"Your request for {label} was rejected by {reviewer_name}: {rejection_reason}",
+                req_id, req_data.get("employee_user_id"), req_data["employee_username"],
+            )
+            cur.execute(
+                _to_sql_params(
+                    "UPDATE access_notifications SET is_read = TRUE "
+                    "WHERE hospital_id = ? AND audience = 'ADMIN' AND request_id = ?"
+                ),
+                (hospital_id, req_id),
+            )
             conn.commit()
 
         updated_obj = _row_to_request(updated_row)

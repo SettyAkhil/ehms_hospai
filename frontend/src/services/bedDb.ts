@@ -7,6 +7,8 @@ import { API_BASE } from "../lib/constants"
 
 import { ErDatabase } from "./erDb"
 
+const PENDING_ALLOCATION_KEY = "hospai_pending_bed_allocation_v1"
+
 export type BedStatus = "Available" | "Occupied" | "Maintenance"
 
 export interface BedRecord {
@@ -152,105 +154,62 @@ export interface PendingBedAllocation {
   timestamp: string
 }
 
-const STORAGE_KEY = "hospai_inpatient_beds_v9"
+import { apiFetch } from "../lib/api"
 
-const DISCHARGED_STORAGE_KEY = "hospai_discharged_patients_v3"
-
-const NOTIFICATIONS_STORAGE_KEY = "hospai_bed_transfer_notifications_v3"
-
-const PENDING_ALLOCATION_KEY = "hospai_pending_bed_allocation_v2"
-
-const INITIAL_TRANSFER_NOTIFICATIONS: BedTransferNotification[] = []
-
-const INITIAL_BEDS: BedRecord[] = []
-
-const INITIAL_DISCHARGED: DischargedPatientRecord[] = []
+// Volatile RAM-only stores (no PHI/PII in browser localStorage; clears on tab close)
+let memoryBeds: BedRecord[] = []
+let memoryDischarged: DischargedPatientRecord[] = []
+let memoryTransferNotifications: BedTransferNotification[] = []
 
 export class BedDatabase {
   static load(): BedRecord[] {
-    if (typeof window === "undefined" || !window.localStorage)
-      return []
-
-    try {
-      const stored = window.localStorage.getItem(STORAGE_KEY)
-
-      if (!stored) {
-        return []
-      }
-
-      const parsed: BedRecord[] = JSON.parse(stored)
-      return Array.isArray(parsed) ? parsed : []
-    } catch {
-      return []
-    }
+    return memoryBeds
   }
 
   public static save(beds: BedRecord[]): void {
-    if (typeof window === "undefined" || !window.localStorage) return
-
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(beds))
-      window.dispatchEvent(new CustomEvent("hospai_beds_updated", { detail: beds }))
-    } catch (e) {
-      console.error("Failed to save beds to localStorage", e)
+    memoryBeds = Array.isArray(beds) ? beds : []
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("hospai_beds_updated", { detail: memoryBeds }))
     }
   }
 
-  static async syncWithBackend(): Promise<BedRecord[]> {
+  static async syncWithBackend(params?: {
+    page?: number
+    limit?: number
+    search?: string
+    ward?: string
+    status?: string
+  }): Promise<BedRecord[]> {
     if (typeof window === "undefined") return []
     try {
-      const res = await fetch(`${API_BASE}/api/beds`, {
-        headers: { "Content-Type": "application/json" },
-      })
-      if (res.ok) {
-        const data = await res.json()
-        if (data && Array.isArray(data.beds)) {
-          this.save(data.beds)
-          return data.beds
-        }
+      const qs = new URLSearchParams()
+      if (params?.page) qs.set("page", String(params.page))
+      if (params?.limit) qs.set("limit", String(params.limit))
+      if (params?.search) qs.set("search", params.search)
+      if (params?.ward) qs.set("ward", params.ward)
+      if (params?.status) qs.set("status", params.status)
+      const query = qs.toString()
+      const data = await apiFetch<{ beds?: BedRecord[] }>(
+        `/api/beds${query ? `?${query}` : ""}`,
+      )
+      if (data && Array.isArray(data.beds)) {
+        this.save(data.beds)
+        return data.beds
       }
     } catch {}
     return this.load()
   }
 
   static getDischargedPatients(): DischargedPatientRecord[] {
-    if (typeof window === "undefined" || !window.localStorage)
-      return INITIAL_DISCHARGED
-
-    try {
-      const stored = window.localStorage.getItem(DISCHARGED_STORAGE_KEY)
-
-      if (!stored) {
-        this.saveDischarged(INITIAL_DISCHARGED)
-
-        return INITIAL_DISCHARGED
-      }
-
-      const parsed: DischargedPatientRecord[] = JSON.parse(stored)
-      const currentIds = new Set(parsed.map((p) => p.id))
-      const missing = INITIAL_DISCHARGED.filter((p) => !currentIds.has(p.id))
-      const merged = missing.length > 0 ? [...parsed, ...missing] : parsed
-      if (missing.length > 0) {
-        this.saveDischarged(merged)
-      }
-      return merged.sort((a, b) => {
-        const timeB = new Date(b.dischargeDate || 0).getTime()
-        const timeA = new Date(a.dischargeDate || 0).getTime()
-        return timeB - timeA || (b.id || "").localeCompare(a.id || "")
-      })
-    } catch {
-      return INITIAL_DISCHARGED
-    }
+    return [...memoryDischarged].sort((a, b) => {
+      const timeB = new Date(b.dischargeDate || 0).getTime()
+      const timeA = new Date(a.dischargeDate || 0).getTime()
+      return timeB - timeA || (b.id || "").localeCompare(a.id || "")
+    })
   }
 
   static saveDischarged(list: DischargedPatientRecord[]): void {
-    if (typeof window === "undefined" || !window.localStorage) return
-
-    try {
-      window.localStorage.setItem(DISCHARGED_STORAGE_KEY, JSON.stringify(list))
-    } catch (e) {
-      console.error("Failed to save discharged patients to localStorage", e)
-    }
+    memoryDischarged = Array.isArray(list) ? list : []
   }
 
   static getBeds(): BedRecord[] {
@@ -928,38 +887,21 @@ export class BedDatabase {
   // ── Transfer Notifications System ──────────────────────────────────
 
   static getTransferNotifications(): BedTransferNotification[] {
-    if (typeof window === "undefined") return INITIAL_TRANSFER_NOTIFICATIONS
-
-    try {
-      const stored = window.localStorage.getItem(NOTIFICATIONS_STORAGE_KEY)
-
-      if (!stored) {
-        this.saveTransferNotifications(INITIAL_TRANSFER_NOTIFICATIONS)
-
-        return INITIAL_TRANSFER_NOTIFICATIONS
-      }
-
-      return JSON.parse(stored)
-    } catch {
-      return INITIAL_TRANSFER_NOTIFICATIONS
-    }
+    return memoryTransferNotifications
   }
 
   static saveTransferNotifications(list: BedTransferNotification[]): void {
+    memoryTransferNotifications = Array.isArray(list) ? list : []
     if (typeof window === "undefined") return
 
     try {
-      window.localStorage.setItem(
-        NOTIFICATIONS_STORAGE_KEY,
-        JSON.stringify(list),
-      )
-
       window.dispatchEvent(
         new CustomEvent("bed:transfer_notification_updated", {
           detail: {
-            count: list.filter((n) => !n.is_read && n.status !== "dismissed")
-              .length,
-            notifications: list,
+            count: memoryTransferNotifications.filter(
+              (n) => !n.is_read && n.status !== "dismissed",
+            ).length,
+            notifications: memoryTransferNotifications,
           },
         }),
       )

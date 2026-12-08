@@ -3,7 +3,7 @@ import re
 from flask import abort, g, jsonify, make_response, request
 from werkzeug.exceptions import BadRequest
 
-from utils.database import get_hospital_by_code, resolve_hospital_id
+from utils.database import get_hospital_by_code, resolve_hospital_id, set_current_tenant
 
 
 def validate_hospital_code(value: str) -> str:
@@ -18,6 +18,12 @@ def validate_hospital_code(value: str) -> str:
 
 
 def request_hospital_id() -> int:
+    hospital_id = _request_hospital_id()
+    set_current_tenant(hospital_id)         # the hospital this request addresses is the tenant of its database work
+    return hospital_id
+
+
+def _request_hospital_id() -> int:
     requested_code = request.headers.get("X-Hospital-Code", "")
     try:
         code = validate_hospital_code(requested_code) if requested_code else None
@@ -37,7 +43,9 @@ def request_hospital_id() -> int:
 
 def current_hospital_id() -> int:
     user = getattr(g, "current_user", None) or {}
-    return int(user.get("hospital_id") or request_hospital_id())
+    hospital_id = int(user.get("hospital_id") or request_hospital_id())
+    set_current_tenant(hospital_id)
+    return hospital_id
 
 
 def normalize_department_name(value):

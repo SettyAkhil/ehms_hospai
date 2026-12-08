@@ -8,7 +8,7 @@ import { IpCare } from "../../services/ipCare"
 import { getOrderableTests } from "../DoctorWorkflow"
 import { PriceMaster } from "../../services/priceMaster"
 import { DiagnosticTariffDatabase } from "../../services/diagnosticTariffDb"
-import { Users } from "lucide-react"
+import { Bed, CalendarClock, ChevronRight, ClipboardList, Droplet, FlaskConical, History, HeartPulse, PanelLeftClose, PanelLeftOpen, Pill, Stethoscope, Users } from "lucide-react"
 import toast from "react-hot-toast"
 import ConsultationCharges from "./ConsultationCharges"
 import DoctorAvailabilityBar from "./DoctorAvailabilityBar"
@@ -46,7 +46,6 @@ import {
   PrescriptionSplit,
 } from "../../lib/prescriptionAI"
 import { cleanDictation } from "../../services/dictation"
-import { apiFetch } from "../../lib/api"
 import {
   createLiveVoiceSampler,
   LiveVoiceSampler,
@@ -90,9 +89,11 @@ import { TONE, gradient } from "./doctorTheme"
 
 import PrescriptionWhiteboard from "./PrescriptionWhiteboard"
 import SmartRxPanel from "./SmartRxPanel"
+import SmartRxClinicalReport from "./smartrx/SmartRxClinicalReport"
 import GuidelineReference from "./GuidelineReference"
+import { useBaselineConditions } from "../../hooks/useBaselineConditions"
 import TreatmentOptions from "./TreatmentOptions"
-import { useSmartRx } from "../../hooks/useSmartRx"
+import { useSmartRx, type SmartRxState } from "../../hooks/useSmartRx"
 import {
   addAllergy,
   allergyTexts,
@@ -209,6 +210,10 @@ export default function DoctorPortal({
   onSwitchDoctor,
   initialView,
   roleTitle,
+  launch,
+  onLaunchConsumed,
+  focused = false,
+  onExit,
 }: {
   doctor: DoctorAccount
   onOpenErVisit?: (visitId: number) => void
@@ -218,6 +223,12 @@ export default function DoctorPortal({
   /** Open straight on the admitted patients (a notification about an admission lands here). */
   initialView?: "ip"
   roleTitle?: string
+  /** Opens this visit straight away (from the My Patients page); "voice" also starts the consultation. */
+  launch?: { encounterId: string; step: "patient" | "voice" | "sheet" } | null
+  onLaunchConsumed?: () => void
+  /** The dedicated consultation page: one patient, no queue or board, with a way back to My Patients. */
+  focused?: boolean
+  onExit?: () => void
 }) {
   const [doctor, setDoctor] = useState<DoctorAccount>(initialDoctor)
   useEffect(() => {
@@ -257,6 +268,7 @@ export default function DoctorPortal({
     null,
   )
   const [inboxTab, setInboxTab] = useState<InboxTab>("queue")
+  const [patientsBarOpen, setPatientsBarOpen] = useState(true)
   // Result of taking an unclaimed patient -- shown in the inbox, not a blocking alert().
   const [inboxNotice, setInboxNotice] = useState<{ ok: boolean ;text: string } | null>(null)
 
@@ -536,10 +548,15 @@ export default function DoctorPortal({
     setDispatchResult(null)
   }, [])
 
+  const leaveBoard = () => (focused && onExit ? onExit() : setView("live"))
+
   const openPatient = (
     notification: DoctorNotification,
     landOn: PortalTab = "patient",
   ) => {
+    if (landOn === "sheet") {
+      setPatientsBarOpen(false)
+    }
     setSelectedEncounterId(notification.encounterId)
     DoctorPortalDatabase.markRead([notification.id])
     resetSheet()
@@ -624,8 +641,30 @@ export default function DoctorPortal({
         consultationStart: existingEnc?.timestamps?.consultationStart || nowTime,
       },
     })
+    setPatientsBarOpen(false)
     setTab("voice")
   }
+
+  // Arriving from My Patients: open that visit, and for Start Consultation begin it once it is selected.
+  const [pendingStart, setPendingStart] = useState<string | null>(null)
+  useEffect(() => {
+    if (!launch) return
+    const notification = DoctorPortalDatabase.getNotifications(doctor.id, true).find((n) => n.encounterId === launch.encounterId)
+    if (notification) {
+      if (!notifications.some((n) => n.encounterId === launch.encounterId)) setInboxTab("finished")
+      openPatient(notification, launch.step === "sheet" ? "sheet" : "patient")
+      if (launch.step === "voice") setPendingStart(launch.encounterId)
+    }
+    onLaunchConsumed?.()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [launch?.encounterId, launch?.step])
+  useEffect(() => {
+    if (pendingStart && selected?.encounterId === pendingStart) {
+      setPendingStart(null)
+      startConsultation()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingStart, selected?.encounterId])
 
   // ── Attachments ───────────────────────────────────────────────────────────
 
@@ -816,10 +855,13 @@ function rescueShortFormMedications(
     setError(null)
     setSplitting(true)
 
-    // Watchdog safety timeout: never let splitting hang beyond 10 seconds
-    const watchdog = setTimeout(() => {
-      setSplitting(false)
-    }, 10_000)
+    // Watchdog safety timeout: allow up to 25s for image/whiteboard OCR, 12s for text
+    const watchdog = setTimeout(
+      () => {
+        setSplitting(false)
+      },
+      source === "upload" || source === "write" ? 25_000 : 12_000,
+    )
 
     try {
       let result: PrescriptionSplit
@@ -947,6 +989,7 @@ function rescueShortFormMedications(
     [selected?.umr, selected?.encounterId, selected?.age, selected?.sex, diagnosis, allergies, noKnownAllergy, details], // eslint-disable-line react-hooks/exhaustive-deps
   )
   const smartRx = useSmartRx(smartRxPatient, medications)
+  const baselineConditions = useBaselineConditions()
   const [acks, setAcks] = useState<Acknowledgements>({})
   const [ackBusy, setAckBusy] = useState<string | null>(null)
   const [ackError, setAckError] = useState<string | null>(null)
@@ -1023,8 +1066,9 @@ function rescueShortFormMedications(
       const outcome = await smartRx.evaluateNow(smartRxPatient, override?.medications ?? medications)
       const waiting = unacknowledgedCriticals(outcome ?? undefined, acks)
       if (waiting.length) {
+        setRefDrawer("safety")
         setError(
-          `Acknowledge the ${waiting.length} critical medication safety alert${waiting.length > 1 ? "s" : ""} (with a reason) before sending. They are listed under Medicines.`,
+          `Acknowledge the ${waiting.length} critical medication safety alert${waiting.length > 1 ? "s" : ""} (with a reason) before sending. They are in the Clinical Safety Check panel.`,
         )
         return
       }
@@ -1032,8 +1076,13 @@ function rescueShortFormMedications(
     await handleDispatch(targets, override)
   }
 
-  const safetyPanel = (
-    <>
+  // The clinical safety check and the national guidelines live in a side drawer the doctor opens when they want them,
+  // instead of filling the prescription page. A launcher bar with the alert count stays on the page, and a blocked
+  // send (an unacknowledged critical alert) opens the drawer by itself.
+  const [refDrawer, setRefDrawer] = useState<null | "safety" | "guidelines">(null)
+  useEffect(() => setRefDrawer(null), [selectedEncounterId])
+
+  const safetyCheck = (
     <SmartRxPanel
       state={smartRx.state}
       acks={acks}
@@ -1041,20 +1090,102 @@ function rescueShortFormMedications(
       busyAlertId={ackBusy}
       error={ackError}
       stale={smartRx.state.status === "ready" && !smartRx.isCurrent}
-      allergies={{
-        entries: allergies,
-        noKnownAllergy,
-        busy: allergyBusy,
-        error: allergyError,
-        onAdd: handleAddAllergy,
-        onRemove: handleRemoveAllergy,
-        onNoKnownAllergy: setNoKnownAllergy,
-      }}
-      details={{ sex: selected?.sex, age: selected && Number.isFinite(selected.age) ? selected.age : undefined, values: details, onChange: setDetails }}
+      diagnosis={diagnosis}
+      doctorId={doctor?.name}
+      patientInfo={
+        selected
+          ? {
+              patientId: selected.umr,
+              patientName: selected.name,
+              age: Number.isFinite(selected.age) ? selected.age : undefined,
+              sex: selected.sex,
+              diagnosis: diagnosis || undefined,
+              weightKg: details.weightKg,
+              allergies: allergies.map((a) => a.text),
+              creatinineMgDl: details.creatinineMgDl,
+              liverStatus: details.liverDisease ? details.liverDisease : undefined,
+              pregnant: details.pregnant,
+              lactating: details.lactating,
+            }
+          : undefined
+      }
+      medicationsMeta={medications.map((m) => ({
+        name: m.name,
+        strength: m.strength,
+        dosage: m.dosage,
+        frequency: m.frequency,
+        route: m.route,
+        duration: m.duration,
+      }))}
+      details={{ sex: selected?.sex, age: selected && Number.isFinite(selected.age) ? selected.age : undefined, values: details, onChange: setDetails, baselineOptions: baselineConditions.options, baselineStatus: baselineConditions.status }}
     />
-    <TreatmentOptions query={diagnosis} />
-    <GuidelineReference query={diagnosis} />
-    </>
+  )
+
+  const guidelines = (
+    <div className="space-y-2.5">
+      <TreatmentOptions query={diagnosis} />
+      <GuidelineReference query={diagnosis} medicines={medications.map((m) => m.name)} />
+    </div>
+  )
+
+  const smartRxOutcome = smartRx.state.outcome
+  const alertCount = smartRxOutcome?.kind === "ok" ? smartRxOutcome.result.alerts.length : 0
+  const criticalWaiting = unacknowledgedCriticals(smartRxOutcome ?? undefined, acks).length
+  const checkLabel =
+    smartRx.state.status === "loading"
+      ? { text: "Checking…", cls: "bg-[#DBEAFE] text-[#1E40AF]" }
+      : smartRxOutcome?.kind === "unavailable"
+        ? { text: "Did not run", cls: "bg-[#FEE2E2] text-[#991B1B]" }
+        : criticalWaiting
+          ? { text: `${criticalWaiting} critical to acknowledge`, cls: "bg-[#DC2626] text-white" }
+          : alertCount
+            ? { text: `${alertCount} alert${alertCount > 1 ? "s" : ""}`, cls: "bg-[#D97706] text-white" }
+            : smartRxOutcome?.kind === "ok"
+              ? { text: "No alerts", cls: "bg-[#DCFCE7] text-[#166534]" }
+              : { text: "Add medicines", cls: "bg-[#F1F5F9] text-[#475569]" }
+
+  const safetyPanel = (
+    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5">
+      <button
+        type="button"
+        onClick={() => setRefDrawer("safety")}
+        className="inline-flex items-center gap-2 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-1.5 text-[12px] font-bold text-[#1E3A8A] hover:bg-[#DBEAFE] cursor-pointer"
+      >
+        Clinical Safety Check
+        <span className={`rounded-full px-2 py-0.5 text-[10.5px] font-bold ${checkLabel.cls}`}>{checkLabel.text}</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => setRefDrawer("guidelines")}
+        className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#334155] hover:bg-[#F8FAFC] cursor-pointer"
+      >
+        National Guidelines
+      </button>
+    </div>
+  )
+
+  const referenceDrawer = refDrawer && (
+    <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-label="Safety check and guidelines">
+      <button type="button" aria-label="Close" className="flex-1 bg-black/30 cursor-default" onClick={() => setRefDrawer(null)} />
+      <aside className="w-full max-w-[560px] bg-white shadow-2xl flex flex-col">
+        <header className="flex items-center justify-between gap-2 border-b border-[#E2E8F0] px-4 py-3">
+          <div className="flex gap-1 rounded-lg bg-[#F1F5F9] p-1">
+            {([["safety", "Clinical Safety Check"], ["guidelines", "National Guidelines"]] as const).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setRefDrawer(key)}
+                className={`rounded-md px-3 py-1.5 text-[12px] font-semibold cursor-pointer ${refDrawer === key ? "bg-white text-[#0F172A] shadow-sm" : "text-[#64748B]"}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <button type="button" onClick={() => setRefDrawer(null)} className="text-[13px] font-semibold text-[#475569] hover:text-[#0F172A] cursor-pointer">Close ✕</button>
+        </header>
+        <div className="flex-1 overflow-y-auto p-4">{refDrawer === "safety" ? safetyCheck : guidelines}</div>
+      </aside>
+    </div>
   )
 
   const canDispatch = pending.pharmacy || pending.lab
@@ -1170,7 +1301,7 @@ function rescueShortFormMedications(
       })
       resetSheet()
       setSelectedEncounterId(null)
-      setView("live")
+      leaveBoard()
       setInboxTab("finished")
     }
   }
@@ -1208,6 +1339,7 @@ function rescueShortFormMedications(
 
   return (
     <div className="flex-1 flex flex-col lg:h-full bg-[#F0F2F5] lg:overflow-hidden">
+      {referenceDrawer}
       {isSuperAdmin && onBackToOverview && (
         <div className="bg-[#0F172A] text-white px-4 lg:px-6 py-2 flex items-center justify-between border-b border-slate-700 shrink-0">
           <div className="flex items-center gap-2.5">
@@ -1227,8 +1359,14 @@ function rescueShortFormMedications(
           </button>
         </div>
       )}
-      {!isSuperAdmin && <DoctorAvailabilityBar />}
-      <PortalHeader
+      {focused && onExit && (
+        <div className="bg-white border-b border-[#DDE2EC] px-4 lg:px-6 py-2.5 flex items-center justify-between shrink-0">
+          <button type="button" onClick={onExit} className="text-[13px] font-semibold text-[#1B4FD8] hover:underline cursor-pointer">← Back to My Patients</button>
+          <span className="text-[13px] font-bold text-[#0F172A]">Consultation</span>
+          <span className="w-32" />
+        </div>
+      )}
+      {!focused && <PortalHeader
         doctor={doctor}
         roleTitle={roleTitle}
         isSuperAdmin={isSuperAdmin}
@@ -1257,12 +1395,12 @@ function rescueShortFormMedications(
             }
           }
         }}
-      />
+      />}
 
       {/* Below lg the inbox stacks above the workspace (capped height) and the
         page scrolls as one column instead of squeezing the workspace. */}
       <div className="flex-1 flex flex-col lg:flex-row lg:min-h-0">
-        {view !== "ip" && <PatientInbox
+        {view !== "ip" && !focused && <PatientInbox
           notifications={notifications}
           unassigned={unassigned}
           finished={finished}
@@ -1275,6 +1413,8 @@ function rescueShortFormMedications(
           onSelect={openPatient}
           onMarkAllRead={() => DoctorPortalDatabase.markAllRead(doctor.id)}
           now={now}
+          isOpen={patientsBarOpen}
+          onToggleOpen={() => setPatientsBarOpen((v) => !v)}
         />}
 
         <div className="flex-1 flex flex-col min-w-0">
@@ -1292,15 +1432,17 @@ function rescueShortFormMedications(
           ) : !selected ? (
             <EmptyWorkspace
               unreadCount={unreadCount}
-              onBackToBoard={() => setView("live")}
+              onBackToBoard={leaveBoard}
             />
           ) : (
             <>
-              <PatientBanner
-                notification={selected}
-                consultation={consultation}
-                onStartConsultation={startConsultation}
-              />
+              {tab !== "patient" && (
+                <PatientBanner
+                  notification={selected}
+                  consultation={consultation}
+                  onStartConsultation={startConsultation}
+                />
+              )}
 
               {/* Step rail */}
               <ol className="bg-white border-b border-[#E2E8F0] px-4 lg:px-5 py-2.5 flex items-center gap-1 overflow-x-auto">
@@ -1394,6 +1536,10 @@ function rescueShortFormMedications(
                     context={context}
                     labOrders={patientLabOrders}
                     onProceed={startConsultation}
+                    onOpenPrescription={() => {
+                      setPatientsBarOpen(false)
+                      setTab("sheet")
+                    }}
                   />
                 )}
 
@@ -1409,14 +1555,14 @@ function rescueShortFormMedications(
                       diagnoses: Array.from(
                         new Set(
                           [
-                            ...(history?.consultations || []).map((c) => c.diagnosis).filter(Boolean),
-                            ...(history?.previousVisits || []).map((v) => v.diagnosis).filter(Boolean),
+                            ...(context?.consultations || []).map((c) => c.diagnosis).filter(Boolean),
+                            ...(context?.previousVisits || []).map((v) => v.diagnosis).filter(Boolean),
                           ] as string[],
                         ),
                       ),
                       medications: Array.from(
                         new Set(
-                          (history?.consultations || [])
+                          (context?.consultations || [])
                             .flatMap((c) => c.medications || [])
                             .map((m) => [m.name, m.strength].filter(Boolean).join(" ").trim())
                             .filter(Boolean),
@@ -1650,6 +1796,16 @@ function rescueShortFormMedications(
                     dispatchResult={dispatchResult}
                     onDispatch={guardedDispatch}
                     safetyPanel={safetyPanel}
+                    patientName={selected.name}
+                    patientAge={Number.isFinite(selected.age) ? selected.age : undefined}
+                    patientSex={selected.sex}
+                    smartRxState={smartRx.state}
+                    allergies={allergies}
+                    noKnownAllergy={noKnownAllergy}
+                    details={details}
+                    onAddAllergy={handleAddAllergy}
+                    onSetNoKnownAllergy={setNoKnownAllergy}
+                    onUpdateDetails={(patch) => setDetails((prev) => ({ ...prev, ...patch }))}
                     onBackToSheet={() => setTab("sheet")}
                     onNextPatient={() => {
                       const nextWaiting = notifications.find(
@@ -1661,7 +1817,7 @@ function rescueShortFormMedications(
                       if (nextWaiting) {
                         openPatient(nextWaiting)
                       } else {
-                        setView("live")
+                        leaveBoard()
                       }
                     }}
                   />
@@ -1814,6 +1970,7 @@ function PortalHeader({
       </div>
 
       <div className="flex items-center gap-2 ml-auto flex-wrap">
+        {!isSuperAdmin && <DoctorAvailabilityBar />}
         <div className="flex p-0.5 rounded-none bg-[#F1F5F9]" role="tablist" aria-label="Workspace view">
           {[
             { key: "live" as const, label: "Live board", badge: attentionCount },
@@ -1966,6 +2123,8 @@ function PatientInbox({
   onSelect,
   onMarkAllRead,
   now,
+  isOpen = true,
+  onToggleOpen,
 }: {
   notifications: DoctorNotification[]
   unassigned: DoctorNotification[]
@@ -1979,10 +2138,19 @@ function PatientInbox({
   onSelect: (notification: DoctorNotification) => void
   onMarkAllRead: () => void
   now: number
+  isOpen?: boolean
+  onToggleOpen?: () => void
 }) {
   const [query, setQuery] = useState("")
+  const [queueFilter, setQueueFilter] = useState<"all" | "waiting" | "room">("all")
   const q = query.trim()
-  const lists: Record<InboxTab, DoctorNotification[]> = { queue: notifications, unclaimed: unassigned, finished }
+  const waitingList = notifications.filter((n) => n.status !== "Under Consultation")
+  const roomList = notifications.filter((n) => n.status === "Under Consultation")
+  const lists: Record<InboxTab, DoctorNotification[]> = {
+    queue: queueFilter === "waiting" ? waitingList : queueFilter === "room" ? roomList : notifications,
+    unclaimed: unassigned,
+    finished,
+  }
   const shown = lists[tab].filter((n) => matchesDoctorQuery(n, query))
   const empty: Record<InboxTab, { title: string ;text: string }> = {
     queue: { title: "No patients waiting", text: "Patients appointed to you appear here the moment reception assigns them." },
@@ -1990,53 +2158,102 @@ function PatientInbox({
     finished: { title: "No finished visits", text: "Visits you complete are kept here for reference." },
   }
 
+  if (!isOpen) {
+    return (
+      <aside className="w-full lg:w-11 flex-shrink-0 bg-white border-b lg:border-b-0 lg:border-r border-[#DDE2EC] flex lg:flex-col items-center justify-between lg:justify-start py-2 px-3 lg:px-0 lg:py-3 gap-2">
+        <button
+          type="button"
+          onClick={onToggleOpen}
+          title="Open My patients"
+          aria-label="Open My patients"
+          className="inline-flex items-center justify-center w-8 h-8 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] text-[#334155] hover:border-[#1B4FD8] hover:text-[#1B4FD8] cursor-pointer transition-colors"
+        >
+          <PanelLeftOpen className="w-4 h-4" />
+        </button>
+        <span className="text-[11px] font-semibold text-[#64748B] lg:[writing-mode:vertical-rl] lg:rotate-180 select-none">
+          My patients ({notifications.length})
+        </span>
+      </aside>
+    )
+  }
+
   return (
     <aside className="w-full lg:w-[340px] max-h-[50dvh] lg:max-h-none flex-shrink-0 bg-white border-b lg:border-b-0 lg:border-r border-[#DDE2EC] flex flex-col min-h-0">
       <div className="px-3.5 pt-3 pb-2.5 border-b border-[#EEF1F6] space-y-2.5">
-        <div className="flex items-center justify-between">
-          <h2 className="text-[13.5px] font-semibold text-[#0F172A]">My patients</h2>
-          {tab === "queue" && notifications.some((n) => !n.read) && (
-            <button type="button" onClick={onMarkAllRead} className="text-[11.5px] text-[#1B4FD8] font-medium hover:underline cursor-pointer">
-              Mark all read
-            </button>
-          )}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Users className="w-4 h-4 text-[#0F9488] flex-shrink-0" />
+            <h2 className="text-[14px] font-bold text-[#0F172A] whitespace-nowrap">
+              Patient Queue ({notifications.length})
+            </h2>
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#DCFCE7] px-2 py-0.5 text-[10.5px] font-semibold text-[#15803D] flex-shrink-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#16A34A]" /> Live
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 flex-shrink-0">
+            {tab === "queue" && notifications.some((n) => !n.read) && (
+              <button
+                type="button"
+                onClick={onMarkAllRead}
+                className="text-[11px] text-[#1B4FD8] font-semibold hover:underline cursor-pointer whitespace-nowrap"
+              >
+                Mark read
+              </button>
+            )}
+            {onToggleOpen && (
+              <button
+                type="button"
+                onClick={onToggleOpen}
+                title="Close Patient Queue"
+                aria-label="Close Patient Queue"
+                className="inline-flex items-center justify-center w-7 h-7 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] text-[#475569] hover:border-[#1B4FD8] hover:text-[#1B4FD8] cursor-pointer transition-colors"
+              >
+                <PanelLeftClose className="w-4 h-4" />
+              </button>
+            )}
+          </div>
         </div>
         <div className="relative">
           <Icon.Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#94A3B8]" />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search name, UMR, OP no. or complaint"
+            placeholder="Search by name, MRN or OP no."
             aria-label="Search my patients"
-            className="w-full h-9 pl-8 pr-3 rounded-none border border-[#DDE2EC] bg-[#F8FAFC] text-[12.5px] focus:outline-none focus:border-[#1B4FD8] focus:bg-white"
+            className="w-full h-9 pl-8 pr-3 rounded-lg border border-[#DDE2EC] bg-[#F8FAFC] text-[12.5px] focus:outline-none focus:border-[#1B4FD8] focus:bg-white"
           />
         </div>
-        <div className="flex p-1 rounded-none bg-[#F1F5F9] gap-1" role="tablist" aria-label="Patient lists">
+        <div className="flex items-center gap-1 overflow-x-auto pb-0.5 no-scrollbar" role="tablist" aria-label="Patient lists">
           {(
             [
-              ["queue", "My queue", notifications.length, notifications.length > 0 ? "bg-[#DBEAFE] text-[#1D4ED8]" : "bg-slate-200 text-slate-600"],
-              ["unclaimed", "Unclaimed", unassigned.length, unassigned.length > 0 ? "bg-[#FEF3C7] text-[#B45309]" : "bg-slate-200 text-slate-600"],
-              ["finished", "Finished", finished.length, "bg-slate-200 text-slate-600"],
+              ["queue", "all", "All", notifications.length],
+              ["queue", "waiting", "Waiting", waitingList.length],
+              ["queue", "room", "In Room", roomList.length],
+              ["finished", "all", "Done", finished.length],
+              ["unclaimed", "all", "Unclaimed", unassigned.length],
             ] as const
-          ).map(([key, label, count, badgeCls]) => (
-            <button
-              key={key}
-              type="button"
-              role="tab"
-              aria-selected={tab === key}
-              onClick={() => onTab(key)}
-              className={`flex-1 h-8 rounded-none text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
-                tab === key
-                  ? "bg-white text-[#0F172A] shadow-sm ring-1 ring-black/5"
-                  : "text-[#64748B] hover:text-[#334155] hover:bg-white/50"
-              }`}
-            >
-              {label}
-              <span className={`text-[10.5px] tabular-nums px-1.5 py-0.5 rounded-full font-bold ${badgeCls}`}>
-                {count}
-              </span>
-            </button>
-          ))}
+          ).map(([key, filter, label, count]) => {
+            const selected = tab === key && (key !== "queue" || queueFilter === filter)
+            return (
+              <button
+                key={label}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => {
+                  onTab(key)
+                  if (key === "queue") setQueueFilter(filter as "all" | "waiting" | "room")
+                }}
+                className={`px-2 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                  selected
+                    ? "bg-[#EFF6FF] text-[#1B4FD8] border border-[#BFDBFE]"
+                    : "text-[#475569] hover:bg-[#F8FAFC] border border-transparent"
+                }`}
+              >
+                {label} ({count})
+              </button>
+            )
+          })}
         </div>
       </div>
 
@@ -2180,7 +2397,42 @@ function PatientInbox({
                     : "border-l-[#64748B] bg-white border-[#EEF1F6] hover:border-[#DDE2EC] hover:bg-[#FAFBFD]"
                 }`}
               >
-                {card}
+                <div className="flex items-center gap-3">
+                  <span className="w-10 h-10 rounded-full bg-[#DBEAFE] text-[#1D4ED8] flex items-center justify-center text-[12px] font-bold shrink-0">
+                    {notification.patientName.split(" ").map((p) => p[0]).join("").slice(0, 2).toUpperCase()}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      {!notification.read && tab === "queue" && <span className="w-2 h-2 rounded-full bg-[#2563EB] shrink-0" aria-label="New" />}
+                      <span className="font-bold text-[14px] text-[#0F172A] truncate">{notification.patientName}</span>
+                    </div>
+                    <div className="text-[11.5px] text-[#64748B] mt-0.5 truncate">
+                      MRN: {notification.umr} <span className="px-1">|</span> {notification.age || "—"} yrs, {notification.sex || "—"}
+                    </div>
+                    {notification.chiefComplaint && <div className="text-[11.5px] text-[#475569] mt-0.5 truncate">{notification.chiefComplaint}</div>}
+                  </div>
+                  <div className="flex flex-col items-end gap-1 shrink-0">
+                    <span className="text-[11.5px] font-semibold text-[#334155] tabular-nums">
+                      {Number.isFinite(Date.parse(notification.arrivedAt))
+                        ? new Date(notification.arrivedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+                        : ""}
+                    </span>
+                    <span
+                      className={`text-[10.5px] font-semibold px-2.5 py-0.5 rounded-full ${
+                        tab === "finished"
+                          ? "bg-[#DCFCE7] text-[#15803D]"
+                          : inRoom
+                          ? "bg-[#DCFCE7] text-[#15803D]"
+                          : isOverdue
+                          ? "bg-[#FEE2E2] text-[#B91C1C]"
+                          : "bg-[#DBEAFE] text-[#1D4ED8]"
+                      }`}
+                    >
+                      {tab === "finished" ? "Completed" : inRoom ? "In Progress" : isOverdue ? `Waiting ${formatElapsed(notification.arrivedAt, now)}` : "Waiting"}
+                    </span>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-[#94A3B8] shrink-0" />
+                </div>
               </button>
             )
           })
@@ -2313,309 +2565,381 @@ function PatientContextPanel({
   context,
   labOrders,
   onProceed,
+  onOpenPrescription,
   hideProceedButton = false,
 }: {
   notification: DoctorNotification
   context: NonNullable<ReturnType<typeof DoctorPortalDatabase.getPatientContext>>
   labOrders: ReturnType<typeof LabOrderDatabase.getOrdersForPatient>
   onProceed: () => void
+  onOpenPrescription?: () => void
   hideProceedButton?: boolean
 }) {
   const { patient, previousVisits, consultations, isNewPatient } = context
+  const [subTab, setSubTab] = useState<"summary" | "history" | "meds" | "reports" | "vitals">("summary")
+
+  const initials = notification.patientName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() || "")
+    .join("") || "PT"
+
+  const recentMeds = Array.from(
+    new Set(consultations.flatMap((c) => (c.medications || []).map((m) => `${m.name}${m.strength ? ` ${m.strength}` : ""}`))),
+  )
+  const allergyText = (patient as { allergies?: string } | undefined)?.allergies
+  const arrivedLabel = notification.arrivedAt
+    ? new Date(notification.arrivedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : "Today"
+
+  const SUB_TABS: { id: typeof subTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+    { id: "summary", label: "Patient Summary", icon: ClipboardList },
+    { id: "history", label: `Medical History (${previousVisits.length})`, icon: History },
+    { id: "meds", label: `Current Medications (${recentMeds.length})`, icon: Pill },
+    { id: "reports", label: `Reports (${labOrders.length})`, icon: FlaskConical },
+    { id: "vitals", label: "Vitals", icon: HeartPulse },
+  ]
+
+  // Latest result of a lab test whose name matches, for the Key Information strip.
+  const latestResult = (pattern: RegExp): string => {
+    for (const order of [...labOrders].reverse()) {
+      const test = order.tests.find((t) => pattern.test(t.name) && t.result)
+      if (test) return `${test.result}${test.resultUnit ? ` ${test.resultUnit}` : ""}`
+    }
+    return "--"
+  }
+  const dobLabel = patient?.dob && !Number.isNaN(Date.parse(patient.dob)) ? new Date(patient.dob).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "--"
 
   return (
     <div className="space-y-4 w-full">
-      <section className="bg-white border border-[#DDE2EC] rounded">
-        <div className="px-4 py-2.5 bg-slate-50 border-b border-[#DDE2EC] flex items-center justify-between flex-wrap gap-2">
-          <div>
-            <h3 className="text-[13px] font-bold text-gray-900">
-              {isNewPatient ? "New Patient Admit Card" : "Patient Record"}
-            </h3>
-            <span className="text-[11px] text-[#94A3B8]">
-              {isNewPatient
-                ? "First visit on record"
-                : `${previousVisits.length} previous visit(s)`}
-            </span>
-          </div>
-          {!hideProceedButton && (
-            <Btn
-              variant="primary"
-              size="sm"
-              onClick={onProceed}
-              className="bg-blue-600 hover:bg-blue-700 text-white font-bold shadow-xs transition-all"
-            >
-              ⚡ Start Consultation →
-            </Btn>
-          )}
-        </div>
-
-        <div className="p-4 grid grid-cols-2 md:grid-cols-4 gap-y-3 gap-x-4">
-          {[
-            { label: "Name", value: notification.patientName },
-            { label: "UMR (permanent)", value: notification.umr },
-            { label: "OP Number", value: notification.opNumber },
-            { label: "Queue token", value: notification.token || "--" },
-            {
-              label: "Age / Sex",
-              value: `${notification.age} yrs · ${notification.sex}`,
-            },
-            {
-              label: "Blood group",
-              value: patient?.bloodGroup || "Not recorded",
-            },
-            { label: "Phone", value: notification.phone || "Not recorded" },
-            { label: "Department", value: notification.dept },
-            { label: "Address", value: patient?.address || "Not recorded" },
-            {
-              label: "Registered on",
-              value: patient
-                ? new Date(patient.createdAt).toLocaleDateString()
-                : "--",
-            },
-          ].map((field) => (
-            <div key={field.label}>
-              <div className="text-[10.5px] uppercase tracking-wide text-[#94A3B8] font-bold">
-                {field.label}
-              </div>
-              <div className="text-[12.5px] text-gray-900 font-medium break-words">
-                {field.value}
-              </div>
+      {/* Top Patient Header Card */}
+      <section className="bg-white border border-[#E2E8F0] rounded-xl shadow-2xs p-4 space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex items-start gap-3.5 min-w-0">
+            <div className="w-14 h-14 rounded-full bg-[#DBEAFE] text-[#1D4ED8] font-bold text-[18px] flex items-center justify-center flex-shrink-0">
+              {initials}
             </div>
-          ))}
-        </div>
-      </section>
-
-      <section className="bg-white border border-[#DDE2EC] rounded">
-        <div className="px-4 py-2.5 border-b border-[#DDE2EC] flex items-center justify-between gap-3">
-          <h3 className="text-[13px] font-bold text-gray-900">
-            Presenting complaint &amp; symptoms
-          </h3>
-          <span className="text-[10.5px] text-[#94A3B8]">
-            Recorded by reception at booking
-          </span>
-        </div>
-        <div className="p-4 space-y-3">
-          <p className="text-[13px] text-gray-800">
-            {notification.chiefComplaint ||
-              "No chief complaint recorded at registration."}
-          </p>
-          {notification.symptoms.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {notification.symptoms.map((symptom) => (
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-[20px] font-bold text-[#0F172A] truncate">{notification.patientName}</h2>
+                <span className="rounded-full bg-[#DBEAFE] px-2.5 py-0.5 text-[11px] font-bold uppercase text-[#1D4ED8]">OPD</span>
                 <span
-                  key={symptom}
-                  className="text-[11.5px] bg-[#FEF3C7] text-[#92400E] px-2 py-1 rounded border border-[#FDE68A]"
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${isNewPatient ? "bg-[#DCFCE7] text-[#15803D]" : "bg-[#EEF2FF] text-[#4338CA]"}`}
                 >
-                  {symptom}
+                  {isNewPatient ? "New patient" : "Revisit"}
                 </span>
-              ))}
-            </div>
-          )}
-          {notification.aiReasoning && (
-            <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded p-3">
-              <div className="text-[10.5px] uppercase tracking-wide text-[#94A3B8] font-bold mb-1">
-                Triage reasoning · {notification.aiConfidence}% confidence
               </div>
-              <p className="text-[12px] text-[#475569]">
-                {notification.aiReasoning}
-              </p>
-            </div>
-          )}
-          <div className="flex items-center justify-between gap-3 pt-1 border-t border-[#F1F5F9] mt-1">
-            <h4 className="text-[12px] font-bold text-gray-900">
-              Baseline vitals
-            </h4>
-            <span className="text-[10.5px] text-[#94A3B8]">
-              {notification.vitalsBy
-                ? `Recorded by ${notification.vitalsBy}${
-                    notification.vitalsAt ? ` at ${notification.vitalsAt}` : ""
-                  }`
-                : notification.vitals && (notification.vitals.bp || notification.vitals.pulse || notification.vitals.spo2)
-                  ? "Recorded at registration"
-                  : "Not taken yet — patient is still with the OP nurse"}
-            </span>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-            {[
-              { label: "BP", value: notification.vitals?.bp },
-              { label: "Pulse", value: notification.vitals?.pulse },
-              { label: "Temp", value: notification.vitals?.temp },
-              { label: "SpO₂", value: notification.vitals?.spo2 },
-              { label: "Weight", value: notification.vitals?.weight },
-            ].map((vital) => (
-              <div
-                key={vital.label}
-                className="bg-[#F8FAFC] border border-[#E2E8F0] rounded px-3 py-2"
-              >
-                <div className="text-[10px] uppercase tracking-wide text-[#94A3B8] font-bold">
-                  {vital.label}
-                </div>
-                <div className="text-[13px] font-mono font-semibold text-gray-900">
-                  {vital.value || "--"}
-                </div>
+              <div className="text-[12.5px] text-[#64748B]">
+                MRN: {notification.umr} <span className="px-1.5">|</span> OP: {notification.opNumber}
               </div>
-            ))}
+            </div>
           </div>
 
-          {/* What the OP nurse wrote when handing the patient over. It is the
-              only thing anyone has observed about this patient before the doctor
-              walks in, so it belongs next to the readings rather than nowhere. */}
-          {notification.vitals?.notes?.trim() && (
-            <div className="mt-3 bg-[#F0F9FF] border border-[#BAE6FD] rounded px-3 py-2">
-              <div className="text-[10px] uppercase tracking-wide text-[#0369A1] font-bold">
-                Nurse note
-              </div>
-              <p className="text-[12.5px] text-[#0C4A6E] mt-0.5">
-                {notification.vitals.notes}
-              </p>
+          <div className="rounded-xl border border-[#CCFBF1] bg-[#F0FDFA] px-4 py-2.5 min-w-[220px] flex-shrink-0">
+            <div className="flex items-center gap-2 text-[12.5px] font-bold text-[#0F172A]">
+              <CalendarClock className="w-4 h-4 text-[#0F766E]" /> Next Appointment
             </div>
-          )}
+            <div className="mt-1.5 text-[15px] font-bold text-[#0F172A]">Today, {arrivedLabel}</div>
+            <div className="text-[11px] font-semibold text-[#0F766E]">{notification.status}</div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-[#EEF1F6] border-t border-[#EEF1F6] pt-3">
+          <div className="flex items-center gap-3 px-3">
+            <ClipboardList className="w-5 h-5 text-[#64748B] flex-shrink-0" />
+            <div className="text-[13px] text-[#0F172A]">
+              <div className="font-semibold">{notification.age} Years</div>
+              <div className="text-[#64748B]">{notification.sex}</div>
+            </div>
+          </div>
+          <div className="flex items-center gap-3 px-3 min-w-0">
+            <Stethoscope className="w-5 h-5 text-[#64748B] flex-shrink-0" />
+            <div className="text-[14px] font-semibold text-[#0F172A] truncate" title={notification.chiefComplaint || "General consultation"}>
+              {notification.chiefComplaint || "General consultation"}
+            </div>
+          </div>
+          <div className="flex items-center gap-3 px-3">
+            <Droplet className={`w-5 h-5 flex-shrink-0 ${allergyText ? "text-[#DC2626]" : "text-[#94A3B8]"}`} />
+            <div className="text-[13px]">
+              <div className={allergyText ? "font-semibold text-[#DC2626]" : "font-semibold text-[#64748B]"}>Allergies</div>
+              <div className={allergyText ? "text-[#DC2626]" : "text-[#64748B]"}>{allergyText ? `(${allergyText})` : "None recorded"}</div>
+            </div>
+          </div>
+          <div className="flex items-center gap-3 px-3">
+            <Bed className="w-5 h-5 text-[#64748B] flex-shrink-0" />
+            <div className="text-[13px] text-[#0F172A]">
+              <div className="text-[#64748B]">{notification.dept}</div>
+              <div className="font-semibold">Room {notification.room || "--"} · Token {notification.token || "--"}</div>
+            </div>
+          </div>
         </div>
       </section>
 
-      {isNewPatient ? (
-        <div className="bg-[#F0FDF4] border border-[#BBF7D0] rounded p-4">
-          <h3 className="text-[13px] font-bold text-[#15803D]">
-            First visit — no prior history
-          </h3>
-          <p className="text-[12.5px] text-[#166534] mt-1">
-            This patient has no earlier encounter on record, so there is no
-            previous consultation, medication or investigation to review. The
-            admit card above is everything on file.
-          </p>
+      {/* Sub-navigation Tabs */}
+      <div className="bg-white border border-[#E2E8F0] rounded-xl shadow-2xs overflow-hidden">
+        <div className="px-4 border-b border-[#E2E8F0] flex items-center gap-5 overflow-x-auto">
+          {SUB_TABS.map((t) => {
+            const active = subTab === t.id
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setSubTab(t.id)}
+                className={`py-3 text-[12.5px] font-semibold border-b-2 whitespace-nowrap cursor-pointer transition-colors ${
+                  active
+                    ? "border-[#1B4FD8] text-[#1B4FD8]"
+                    : "border-transparent text-[#64748B] hover:text-[#0F172A]"
+                }`}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <t.icon className="w-4 h-4" />
+                  {t.label}
+                </span>
+              </button>
+            )
+          })}
         </div>
-      ) : (
-        <>
-          <section className="bg-white border border-[#DDE2EC] rounded">
-            <div className="px-4 py-2.5 border-b border-[#DDE2EC]">
-              <h3 className="text-[13px] font-bold text-gray-900">
-                Previous consultations
-              </h3>
-            </div>
-            {previousVisits.length === 0 ? (
-              // Registered as a returning patient, but nothing earlier is on this
-              // system -- say so rather than showing an empty box.
-              <p className="px-4 py-4 text-[12px] text-[#64748B] italic">
-                No previous OP consultation records are available for this patient.
-              </p>
-            ) : (
-              <div className="divide-y divide-[#F1F5F9]">
-                {previousVisits.map((visit) => (
-                  <PreviousVisitRow key={visit.id} visit={visit} />
-                ))}
-              </div>
-            )}
-          </section>
 
-          {consultations.length > 0 && (
-            <section className="bg-white border border-[#DDE2EC] rounded">
-              <div className="px-4 py-2.5 border-b border-[#DDE2EC]">
-                <h3 className="text-[13px] font-bold text-gray-900">
-                  Prescription sheets on file
-                </h3>
-              </div>
-              <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {consultations.map((record) => (
-                  <div
-                    key={record.id}
-                    className="border border-[#E2E8F0] rounded overflow-hidden"
-                  >
-                    {(record.whiteboardImage ||
-                      record.uploadedPrescription?.dataUrl) && (
-                      <img
-                        src={
-                          record.whiteboardImage ||
-                          record.uploadedPrescription?.dataUrl
-                        }
-                        alt={`Prescription sheet from ${new Date(record.createdAt).toLocaleDateString()}`}
-                        className="w-full h-32 object-cover object-top bg-white"
-                      />
-                    )}
-                    <div className="px-3 py-2">
-                      <div className="text-[11.5px] font-semibold text-gray-900">
-                        {new Date(record.createdAt).toLocaleDateString()}
-                      </div>
-                      <div className="text-[11px] text-[#64748B]">
-                        {record.doctorName} · {record.medications.length}{" "}
-                        medicine(s) · {record.labTests.length} test(s)
-                      </div>
-                      {record.video && (
-                        <div className="text-[10.5px] text-[#94A3B8] mt-0.5">
-                          🎥 {record.video.name}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-        </>
-      )}
-
-      {labOrders.length > 0 && (
-        <section className="bg-white border border-[#DDE2EC] rounded">
-          <div className="px-4 py-2.5 border-b border-[#DDE2EC]">
-            <h3 className="text-[13px] font-bold text-gray-900">
-              Laboratory orders &amp; results
-            </h3>
-          </div>
-          <div className="divide-y divide-[#F1F5F9]">
-            {labOrders.map((order) => (
-              <div key={order.id} className="px-4 py-3">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div className="text-[12px] font-semibold text-gray-900 font-mono">
-                    {order.id}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <StatusBadge status={order.status} />
-                    <span
-                      className={`text-[10.5px] font-bold px-1.5 py-0.5 rounded ${
-                        order.billing.status === "Paid"
-                          ? "bg-[#DCFCE7] text-[#15803D]"
-                          : "bg-[#FEF3C7] text-[#92400E]"
-                      }`}
-                    >
-                      {order.billing.status === "Paid"
-                        ? "Billed"
-                        : "Awaiting payment"}
+        <div className="p-4 space-y-4">
+          {subTab === "summary" && (
+            <>
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                {/* Patient Clinical Summary Card */}
+                <div className="lg:col-span-7 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-[13px] font-bold text-[#0F172A]">Patient Clinical Summary</h3>
+                    <span className="text-[11px] font-semibold text-[#64748B]">
+                      {isNewPatient ? "First visit" : `${previousVisits.length} prior visit(s)`}
                     </span>
                   </div>
+                  <div className="flex items-start gap-3.5">
+                    <div className="w-16 h-16 rounded-xl bg-white border border-[#E2E8F0] text-[#1D4ED8] font-bold text-[20px] flex items-center justify-center flex-shrink-0">
+                      {initials}
+                    </div>
+                    <div className="min-w-0 space-y-1.5">
+                      <div className="text-[14px] font-bold text-[#0F172A]">{notification.patientName}</div>
+                      <div className="text-[12px] text-[#475569]">
+                        {notification.age} Years · {notification.sex} · UMR: {notification.umr}
+                      </div>
+                      {notification.symptoms.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-0.5">
+                          {notification.symptoms.map((sym) => (
+                            <span
+                              key={sym}
+                              className="rounded-full bg-[#FEF3C7] border border-[#FDE68A] px-2.5 py-0.5 text-[11px] font-semibold text-[#92400E]"
+                            >
+                              {sym}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <p className="text-[12px] text-[#334155]">
+                        {notification.chiefComplaint || "No chief complaint recorded at registration."}
+                      </p>
+                    </div>
+                  </div>
                 </div>
-                <div className="mt-1.5 space-y-1">
-                  {order.tests.map((test) => (
-                    <div
-                      key={test.id}
-                      className="flex items-center justify-between text-[11.5px]"
+
+                {/* Quick Actions 2x2 Grid */}
+                <div className="lg:col-span-5 rounded-xl border border-[#E2E8F0] bg-white p-4 space-y-2.5">
+                  <h3 className="text-[13px] font-bold text-[#0F172A]">Quick Actions</h3>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={onProceed}
+                      className="rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] hover:bg-[#DBEAFE] p-3 text-center cursor-pointer transition-colors"
                     >
-                      <span className="text-[#475569]">{test.name}</span>
-                      <span
-                        className={`font-mono ${
-                          test.flag === "Critical"
-                            ? "text-[#B91C1C] font-bold"
-                            : "text-gray-800"
-                        }`}
-                      >
-                        {test.result
-                          ? `${test.result} ${test.resultUnit || ""}`
-                          : test.status}
-                      </span>
+                      <div className="text-[12.5px] font-bold text-[#1D4ED8]">Start Consultation</div>
+                      <div className="text-[10.5px] text-[#3B82F6] mt-0.5">Begin visit &amp; notes</div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSubTab("history")}
+                      className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:border-[#CBD5E1] p-3 text-center cursor-pointer transition-colors"
+                    >
+                      <div className="text-[12.5px] font-bold text-[#0F172A]">View Patient History</div>
+                      <div className="text-[10.5px] text-[#64748B] mt-0.5">{previousVisits.length} prior visit(s)</div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSubTab("reports")}
+                      className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:border-[#CBD5E1] p-3 text-center cursor-pointer transition-colors"
+                    >
+                      <div className="text-[12.5px] font-bold text-[#0F172A]">View Reports</div>
+                      <div className="text-[10.5px] text-[#64748B] mt-0.5">{labOrders.length} lab order(s)</div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onOpenPrescription || onProceed}
+                      className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:border-[#CBD5E1] p-3 text-center cursor-pointer transition-colors"
+                    >
+                      <div className="text-[12.5px] font-bold text-[#0F172A]">Add Prescription</div>
+                      <div className="text-[10.5px] text-[#64748B] mt-0.5">Open Rx sheet</div>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Key Information Strip */}
+              <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
+                <div className="text-[11.5px] font-bold text-[#0F766E] mb-2.5">Key Information</div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                  {[
+                    { label: "DOB", value: dobLabel },
+                    { label: "Weight", value: notification.vitals?.weight || "--" },
+                    { label: "Blood Group", value: patient?.bloodGroup || "--" },
+                    { label: "Creatinine", value: latestResult(/creatinine/i) },
+                    { label: "LFT", value: latestResult(/\blft\b|liver function|sgpt|\balt\b/i) },
+                    { label: "BP", value: notification.vitals?.bp || "--" },
+                  ].map((k) => (
+                    <div key={k.label} className="bg-white border border-[#E2E8F0] rounded-lg px-3 py-2">
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-[#64748B]">{k.label}</div>
+                      <div className="text-[13px] font-bold text-[#0F172A] mt-0.5">{k.value}</div>
                     </div>
                   ))}
                 </div>
               </div>
-            ))}
-          </div>
-        </section>
-      )}
+            </>
+          )}
 
+          {subTab === "history" && (
+            <div className="space-y-3">
+              {isNewPatient || previousVisits.length === 0 ? (
+                <p className="text-[12.5px] text-[#64748B] italic py-2">
+                  No previous OP consultation records are available for this patient.
+                </p>
+              ) : (
+                <div className="divide-y divide-[#F1F5F9] border border-[#E2E8F0] rounded-xl overflow-hidden">
+                  {previousVisits.map((visit) => (
+                    <PreviousVisitRow key={visit.id} visit={visit} />
+                  ))}
+                </div>
+              )}
+              {consultations.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {consultations.map((record) => (
+                    <div key={record.id} className="border border-[#E2E8F0] rounded-xl overflow-hidden bg-white">
+                      {(record.whiteboardImage || record.uploadedPrescription?.dataUrl) && (
+                        <img
+                          src={record.whiteboardImage || record.uploadedPrescription?.dataUrl}
+                          alt={`Prescription sheet from ${new Date(record.createdAt).toLocaleDateString()}`}
+                          className="w-full h-32 object-cover object-top bg-white"
+                        />
+                      )}
+                      <div className="px-3 py-2">
+                        <div className="text-[11.5px] font-semibold text-gray-900">
+                          {new Date(record.createdAt).toLocaleDateString()}
+                        </div>
+                        <div className="text-[11px] text-[#64748B]">
+                          {record.doctorName} · {record.medications.length} medicine(s) · {record.labTests.length} test(s)
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {subTab === "meds" && (
+            <div>
+              {recentMeds.length === 0 ? (
+                <p className="text-[12.5px] text-[#64748B] italic py-2">No previous medications recorded on file.</p>
+              ) : (
+                <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {recentMeds.map((m) => (
+                    <li key={m} className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-[12.5px] font-medium text-[#0F172A]">
+                      {m}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {subTab === "reports" && (
+            <div>
+              {labOrders.length === 0 ? (
+                <p className="text-[12.5px] text-[#64748B] italic py-2">No laboratory orders or reports on record.</p>
+              ) : (
+                <div className="divide-y divide-[#F1F5F9] border border-[#E2E8F0] rounded-xl overflow-hidden">
+                  {labOrders.map((order) => (
+                    <div key={order.id} className="px-4 py-3 bg-white">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="text-[12px] font-semibold text-gray-900 font-mono">{order.id}</div>
+                        <StatusBadge status={order.status} />
+                      </div>
+                      <div className="mt-1.5 space-y-1">
+                        {order.tests.map((test) => (
+                          <div key={test.id} className="flex items-center justify-between text-[11.5px]">
+                            <span className="text-[#475569]">{test.name}</span>
+                            <span className={`font-mono ${test.flag === "Critical" ? "text-[#B91C1C] font-bold" : "text-gray-800"}`}>
+                              {test.result ? `${test.result} ${test.resultUnit || ""}` : test.status}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {subTab === "vitals" && (
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                {[
+                  { label: "BP", value: notification.vitals?.bp },
+                  { label: "Pulse", value: notification.vitals?.pulse },
+                  { label: "Temp", value: notification.vitals?.temp },
+                  { label: "SpO₂", value: notification.vitals?.spo2 },
+                  { label: "Weight", value: notification.vitals?.weight },
+                ].map((vital) => (
+                  <div key={vital.label} className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3 py-2">
+                    <div className="text-[10px] uppercase tracking-wide text-[#94A3B8] font-bold">{vital.label}</div>
+                    <div className="text-[13px] font-mono font-semibold text-gray-900">{vital.value || "--"}</div>
+                  </div>
+                ))}
+              </div>
+              {notification.vitals?.notes?.trim() && (
+                <div className="bg-[#F0F9FF] border border-[#BAE6FD] rounded-lg px-3 py-2">
+                  <div className="text-[10px] uppercase tracking-wide text-[#0369A1] font-bold">Nurse note</div>
+                  <p className="text-[12.5px] text-[#0C4A6E] mt-0.5">{notification.vitals.notes}</p>
+                </div>
+              )}
+              {notification.aiReasoning && (
+                <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg p-3">
+                  <div className="text-[10.5px] uppercase tracking-wide text-[#94A3B8] font-bold mb-1">
+                    Triage reasoning · {notification.aiConfidence}% confidence
+                  </div>
+                  <p className="text-[12px] text-[#475569]">{notification.aiReasoning}</p>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Bottom Ready-to-Start CTA Banner */}
       {!hideProceedButton && (
-        <div className="flex justify-between items-center pt-2 border-t border-[#E2E8F0]">
-          <div className="text-[11.5px] text-[#64748B]">
-            Read the history and vitals before you call the patient in.
+        <div className="rounded-xl border border-[#BAE6FD] bg-[#F0F9FF] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="text-[13px] font-bold text-[#0F172A]">
+              Ready to start consultation with {notification.patientName}?
+            </div>
+            <div className="text-[11.5px] text-[#475569]">
+              Review the patient details and click on &ldquo;Start Consultation&rdquo; to begin.
+            </div>
           </div>
-          <Btn variant="primary" size="sm" onClick={onProceed}>
-            Start the consultation →
+          <Btn
+            variant="primary"
+            size="sm"
+            onClick={onProceed}
+            className="bg-[#1B4FD8] hover:bg-[#1E40AF] text-white font-bold px-4 py-2 rounded-lg cursor-pointer"
+          >
+            ▷ Start Consultation →
           </Btn>
         </div>
       )}
@@ -4187,12 +4511,8 @@ function PrescriptionSheetStep({
   const [videoOpen, setVideoOpen] = useState(hasVideo)
   const [dragging, setDragging] = useState(false)
 
-  // Quick-add structured medicine builder state
-  const [rxMedName, setRxMedName] = useState("")
-  const [rxMedDose, setRxMedDose] = useState("")
-  const [rxMedFreq, setRxMedFreq] = useState("BD")
-  const [rxMedDays, setRxMedDays] = useState("5 days")
-  const [rxMedTiming, setRxMedTiming] = useState("after food")
+  // Lab quick-add input state
+  const [rxLabName, setRxLabName] = useState("")
 
   // AI Guideline Rx suggestions state (/api/ai/suggest-medications)
   const [aiRxLoading, setAiRxLoading] = useState(false)
@@ -4211,17 +4531,6 @@ function PrescriptionSheetStep({
     }>
   } | null>(null)
 
-  const handleQuickAddMedicine = () => {
-    const name = rxMedName.trim()
-    if (!name) return
-    const line = [name, rxMedDose.trim(), rxMedFreq, rxMedDays.trim(), rxMedTiming]
-      .filter(Boolean)
-      .join(" ")
-    onSheetText(sheetText ? `${sheetText}\n${line}` : line)
-    setRxMedName("")
-    setRxMedDose("")
-  }
-
   const fetchAiRxSuggestions = async () => {
     const symptomParts = [
       diagnosis.trim(),
@@ -4230,7 +4539,7 @@ function PrescriptionSheetStep({
     ].filter(Boolean)
     const queryText = symptomParts.join(", ")
     if (!queryText) {
-      toast.error("Enter a Working Diagnosis or record consultation symptoms first.")
+      toast.error("Record the consultation or write the diagnosis on the prescription first.")
       return
     }
     setAiRxLoading(true)
@@ -4302,36 +4611,36 @@ function PrescriptionSheetStep({
 
   return (
     <div className="max-w-[1400px] mx-auto space-y-4">
-      {/* Context carried forward from the conversation */}
+      {/* Context carried forward from the consultation */}
       {(voiceSummary?.chiefComplaint ||
         (voiceSummary?.symptoms && voiceSummary.symptoms.length > 0)) && (
-        <div className="bg-[#F8FAFF] border border-[#DBEAFE] rounded-lg px-4 py-3 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#1D4ED8]">
-            Consultation Context
+        <div className="bg-[#F0F9FF] border border-[#7DD3FC] border-l-4 border-l-[#0284C7] rounded-xl px-4 py-3 flex flex-wrap items-center gap-x-3 gap-y-2 shadow-2xs">
+          <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#0369A1] bg-white border border-[#BAE6FD] px-2.5 py-0.5 rounded-full">
+            Patient Symptoms &amp; Consultation Context
           </span>
           {voiceSummary?.chiefComplaint && (
-            <span className="text-[12.5px] text-[#0F172A] font-semibold">
+            <span className="text-[13px] text-[#0F172A] font-bold">
               {voiceSummary.chiefComplaint}
             </span>
           )}
-          {voiceSummary?.symptoms?.slice(0, 5).map((sym) => (
+          {voiceSummary?.symptoms?.slice(0, 6).map((sym) => (
             <span
               key={sym.term}
-              className="text-[11px] font-semibold bg-white text-[#15803D] border border-[#BBF7D0] px-2 py-0.5 rounded-full"
+              className="text-[11.5px] font-bold bg-[#FEF3C7] text-[#92400E] border border-[#FCD34D] px-2.5 py-0.5 rounded-full"
             >
-              {sym.term}
-              {sym.onset ? ` · ${sym.onset}` : ""}
+              ● {sym.term}
+              {sym.onset ? ` (${sym.onset})` : ""}
             </span>
           ))}
           {voiceSummary?.assessment && (
-            <span className="text-[12px] text-[#475569]">
+            <span className="text-[12px] font-medium text-[#1E293B]">
               · {voiceSummary.assessment}
             </span>
           )}
           <button
             type="button"
             onClick={onBackToVoice}
-            className="ml-auto text-[11.5px] font-semibold text-[#1B4FD8] hover:underline cursor-pointer"
+            className="ml-auto text-[11.5px] font-bold text-[#0369A1] hover:underline cursor-pointer"
           >
             Open consultation note
           </button>
@@ -4359,9 +4668,10 @@ function PrescriptionSheetStep({
         </div>
       )}
 
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
-        {/* The sheet */}
-        <section className="xl:col-span-7 bg-white border border-[#E2E8F0] rounded-lg shadow-sm overflow-hidden">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        {/* Left column: Prescription Sheet (full 7-col width) */}
+        <div className="lg:col-span-7 space-y-4">
+        <section className="bg-white border border-[#E2E8F0] rounded-xl shadow-sm overflow-hidden">
           <header className="px-4 py-3 border-b border-[#F1F5F9] flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-[14.5px] font-bold text-[#0F172A]">
@@ -4386,18 +4696,6 @@ function PrescriptionSheetStep({
           </header>
 
           <div className="px-4 pt-3 space-y-2.5">
-            <div>
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-[#475569] mb-1">
-                Working Diagnosis (drives SmartRx &amp; National Guideline checks)
-              </label>
-              <DictationInput
-                value={diagnosis}
-                onChange={(e) => onDiagnosis(e.target.value)}
-                placeholder="e.g. Dengue Fever, Acute Pharyngitis, Hypertension (HTN), Type 2 Diabetes (T2DM)..."
-                className="w-full h-9 bg-white border border-[#CBD5E1] rounded px-3 text-[12.5px] font-semibold text-[#0F172A] focus:outline-none focus:border-[#1B4FD8]"
-              />
-            </div>
-
             {aiRxError && (
               <div className="text-[11.5px] text-[#92400E] bg-[#FFFBEB] border border-[#FDE68A] rounded px-3 py-2">
                 {aiRxError}
@@ -4496,7 +4794,7 @@ function PrescriptionSheetStep({
           {/* Three equal ways to produce the sheet. Cards rather than a toggle:
               the doctor picks a working method here, and uploading a photo of
               the paper they just signed is a first-class one, not a fallback. */}
-          <div className="px-4 pt-3 grid grid-cols-3 gap-2">
+          <div className="px-4 pt-3 grid grid-cols-3 gap-2.5">
             {modes.map((mode) => {
               const active = sheetMode === mode.key
               const filled =
@@ -4508,10 +4806,10 @@ function PrescriptionSheetStep({
                   key={mode.key}
                   type="button"
                   onClick={() => onSheetMode(mode.key)}
-                  className={`relative text-left border rounded-none px-3 py-2.5 transition-all cursor-pointer ${
+                  className={`relative text-left border rounded-xl px-3.5 py-2.5 transition-all cursor-pointer ${
                     active
-                      ? "border-[#1B4FD8] bg-[#F8FAFF] ring-1 ring-[#1B4FD8]/20"
-                      : "border-[#E2E8F0] bg-white hover:border-[#CBD5E1]"
+                      ? "border-[#1B4FD8] bg-[#EFF6FF] shadow-2xs ring-1 ring-[#1B4FD8]/25"
+                      : "border-[#E2E8F0] bg-white hover:border-[#CBD5E1] hover:bg-[#F8FAFC]"
                   }`}
                 >
                   <div className="flex items-center gap-2">
@@ -4546,82 +4844,38 @@ function PrescriptionSheetStep({
           <div className="p-4 space-y-3">
             {sheetMode === "type" && (
               <>
-                {/* Structured Quick-Add Medicine Row */}
-                <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded p-2.5 space-y-2">
-                  <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#475569]">
-                    Quick-Add Medicine
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-1.5">
+                {/* Lab / Investigation quick-add */}
+                <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded p-2">
+                  <div className="flex items-center gap-1.5">
                     <input
                       type="text"
-                      value={rxMedName}
-                      onChange={(e) => setRxMedName(e.target.value)}
+                      value={rxLabName}
+                      onChange={(e) => setRxLabName(e.target.value)}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
                           e.preventDefault()
-                          handleQuickAddMedicine()
+                          const lab = rxLabName.trim()
+                          if (!lab) return
+                          onSheetText(sheetText ? `${sheetText}\n${lab}` : lab)
+                          setRxLabName("")
                         }
                       }}
-                      placeholder="Medicine (e.g. Paracetamol)"
-                      className="sm:col-span-4 h-8 bg-white border border-[#CBD5E1] rounded px-2.5 text-[12px] text-[#0F172A] focus:outline-none focus:border-[#1B4FD8]"
-                    />
-                    <input
-                      type="text"
-                      value={rxMedDose}
-                      onChange={(e) => setRxMedDose(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault()
-                          handleQuickAddMedicine()
-                        }
-                      }}
-                      placeholder="Dose (500mg)"
-                      className="sm:col-span-2 h-8 bg-white border border-[#CBD5E1] rounded px-2 text-[12px] text-[#0F172A] focus:outline-none focus:border-[#1B4FD8]"
-                    />
-                    <select
-                      value={rxMedFreq}
-                      onChange={(e) => setRxMedFreq(e.target.value)}
-                      className="sm:col-span-2 h-8 bg-white border border-[#CBD5E1] rounded px-1.5 text-[12px] font-semibold text-[#334155]"
-                    >
-                      <option value="OD">OD (1x/day)</option>
-                      <option value="BD">BD (2x/day)</option>
-                      <option value="TDS">TDS (3x/day)</option>
-                      <option value="QID">QID (4x/day)</option>
-                      <option value="HS">HS (Night)</option>
-                      <option value="SOS">SOS (PRN)</option>
-                    </select>
-                    <input
-                      type="text"
-                      value={rxMedDays}
-                      onChange={(e) => setRxMedDays(e.target.value)}
-                      placeholder="5 days"
-                      className="sm:col-span-2 h-8 bg-white border border-[#CBD5E1] rounded px-2 text-[12px] text-[#0F172A] focus:outline-none focus:border-[#1B4FD8]"
+                      placeholder="Add Lab / Investigation (e.g. CBC, LFT, Chest X-Ray)"
+                      className="flex-1 h-8 bg-white border border-[#CBD5E1] rounded px-2.5 text-[12px] text-[#0F172A] focus:outline-none focus:border-[#1B4FD8]"
                     />
                     <button
                       type="button"
-                      onClick={handleQuickAddMedicine}
-                      disabled={!rxMedName.trim()}
-                      className="sm:col-span-2 h-8 bg-[#15803D] hover:bg-[#166534] text-white text-[11.5px] font-bold rounded cursor-pointer disabled:opacity-40 transition-colors"
+                      onClick={() => {
+                        const lab = rxLabName.trim()
+                        if (!lab) return
+                        onSheetText(sheetText ? `${sheetText}\n${lab}` : lab)
+                        setRxLabName("")
+                      }}
+                      disabled={!rxLabName.trim()}
+                      className="h-8 px-3 bg-[#B45309] hover:bg-[#92400E] text-white text-[11.5px] font-bold rounded cursor-pointer disabled:opacity-40 transition-colors whitespace-nowrap"
                     >
-                      + Add Rx
+                      + Add Lab
                     </button>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                    <span className="text-[10px] font-semibold text-[#64748B]">Timing:</span>
-                    {["after food", "before food", "empty stomach", "at bedtime"].map((t) => (
-                      <button
-                        key={t}
-                        type="button"
-                        onClick={() => setRxMedTiming(t)}
-                        className={`px-2 py-0.5 text-[10.5px] rounded border cursor-pointer ${
-                          rxMedTiming === t
-                            ? "bg-[#1B4FD8] text-white border-[#1B4FD8] font-semibold"
-                            : "bg-white text-[#475569] border-[#E2E8F0] hover:border-[#CBD5E1]"
-                        }`}
-                      >
-                        {t}
-                      </button>
-                    ))}
                   </div>
                 </div>
 
@@ -4889,33 +5143,17 @@ function PrescriptionSheetStep({
             )}
           </div>
         </section>
+        </div>
 
-        {/* Live SmartRx & National Guidelines + What was read off the sheet */}
-        <section className="xl:col-span-5 space-y-4 sticky top-4">
-          <div className="bg-white border border-[#BFDBFE] rounded-lg shadow-sm overflow-hidden">
-            <header className="px-4 py-2.5 bg-[#EFF6FF] border-b border-[#BFDBFE] flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <h3 className="text-[13px] font-bold text-[#1E3A8A]">
-                  SmartRx Safety &amp; National Guidelines
-                </h3>
-                <span className="text-[10px] font-bold bg-white text-[#1D4ED8] border border-[#BFDBFE] px-1.5 py-0.5">
-                  Auto-check
-                </span>
-              </div>
-              {diagnosis && (
-                <span className="text-[11px] font-semibold text-[#1E40AF] truncate max-w-[180px]">
-                  {diagnosis}
-                </span>
-              )}
-            </header>
-            <div className="p-3 space-y-3">{safetyPanel}</div>
-          </div>
+        {/* Safety check / guidelines launcher + Parsed Orders */}
+        <section className="lg:col-span-5 space-y-3.5 lg:sticky lg:top-4 lg:max-h-[calc(100vh-5.5rem)] lg:overflow-y-auto pr-0.5">
+          {safetyPanel}
 
-          <div className="bg-white border border-[#E2E8F0] rounded-lg shadow-sm overflow-hidden">
-            <header className="px-4 py-3 border-b border-[#F1F5F9] flex items-center justify-between gap-2">
+          <div className="bg-white border border-[#E2E8F0] rounded-xl shadow-sm overflow-hidden">
+            <header className="px-4 py-3 bg-[#F8FAFC] border-b border-[#E2E8F0] flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <h3 className="text-[13px] font-bold text-[#0F172A]">
-                  Read off the sheet
+                <h3 className="text-[13.5px] font-bold text-[#0F172A]">
+                  Parsed Prescription &amp; Labs
                 </h3>
                 {(medications.length > 0 || labTests.length > 0) && (
                   <span className="text-[10px] font-bold bg-[#DCFCE7] text-[#15803D] border border-[#BBF7D0] px-2 py-0.5 rounded-full flex items-center gap-1">
@@ -5272,6 +5510,16 @@ function ReviewAndDispatch({
   onGoToCharges,
   onNextPatient,
   safetyPanel,
+  patientName,
+  patientAge,
+  patientSex,
+  smartRxState,
+  allergies = [],
+  noKnownAllergy = false,
+  details = {},
+  onAddAllergy,
+  onSetNoKnownAllergy,
+  onUpdateDetails,
 }: {
   split: PrescriptionSplit | null
   splitting: boolean
@@ -5293,6 +5541,16 @@ function ReviewAndDispatch({
   onGoToCharges?: () => void
   onNextPatient?: () => void
   safetyPanel?: React.ReactNode
+  patientName?: string
+  patientAge?: number
+  patientSex?: string
+  smartRxState?: SmartRxState
+  allergies?: AllergyEntry[]
+  noKnownAllergy?: boolean
+  details?: PatientDetails
+  onAddAllergy?: (text: string, severity: AllergySeverity) => void
+  onSetNoKnownAllergy?: (val: boolean) => void
+  onUpdateDetails?: (patch: Partial<PatientDetails>) => void
 }) {
   // The hospital's own tests (lab catalogue, imaging, tests Administration added) with their live prices.
   const [, setTestListTick] = useState(0)
@@ -5527,7 +5785,47 @@ function ReviewAndDispatch({
         </section>
       )}
 
-      {safetyPanel}
+      {smartRxState ? (
+        <SmartRxClinicalReport
+          diagnosis={diagnosis}
+          advice={advice}
+          patientId={consultation?.umr}
+          encounterId={consultation?.encounterId}
+          patientName={patientName || "Patient"}
+          patientAge={patientAge}
+          patientSex={patientSex}
+          medications={medications}
+          labTests={labTests}
+          smartRxState={smartRxState}
+          allergies={allergies}
+          noKnownAllergy={noKnownAllergy}
+          details={details}
+          onAddAllergy={(text, sev) => onAddAllergy?.(text, sev)}
+          onSetNoKnownAllergy={(v) => onSetNoKnownAllergy?.(v)}
+          onUpdateDetails={(patch) => onUpdateDetails?.(patch)}
+          onUpdateMedication={(idx, patch) => {
+            onMedications(
+              medications.map((m, i) => (i === idx ? { ...m, ...patch } : m)),
+            )
+          }}
+          onBackToSheet={onBackToSheet}
+          onSendPlan={(decision, justification) => {
+            if (decision === "reject") {
+              toast("Prescription rejected and logged to SmartRx audit trail. Returning to Prescription Sheet.")
+              onBackToSheet()
+              return
+            }
+            if (justification.trim()) {
+              onAdvice(advice ? `${advice}\n[SmartRx ${decision.toUpperCase()}: ${justification.trim()}]` : `[SmartRx ${decision.toUpperCase()}: ${justification.trim()}]`)
+            }
+            onDispatch()
+          }}
+          sending={false}
+          alreadySent={alreadyDispatched}
+        />
+      ) : (
+        safetyPanel
+      )}
 
       {/* Medicines -> pharmacy */}
       <section className="bg-white border border-[#DDE2EC] rounded">

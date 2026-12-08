@@ -1,3 +1,4 @@
+import contextvars
 import os
 import json
 import logging
@@ -36,6 +37,9 @@ except Exception:
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 load_dotenv(os.path.join(PROJECT_ROOT, ".env"), override=False)
 DATABASE_URL = (os.getenv("DATABASE_URL") or "postgresql://postgres@localhost:5432/hospai").strip()
+# Schema changes run as the table owner; everything else runs as a limited role that owns nothing (see deploy/db/01_runtime_role.sql).
+# With no separate admin URL the app uses DATABASE_URL for both, exactly as before.
+DATABASE_ADMIN_URL = (os.getenv("DATABASE_ADMIN_URL") or "").strip() or DATABASE_URL
 IST_TIMEZONE = timezone(timedelta(hours=5, minutes=30))
 DEFAULT_HOSPITAL_CODE = (
     (os.getenv("DEFAULT_HOSPITAL_CODE") or "hosp-default").strip().lower()
@@ -90,38 +94,173 @@ def _to_sql_params(sql: str):
     return sql.replace("?", "%s")
 
 
+def runtime_can_skip_ddl(cursor, *tables) -> bool:
+    """True for a runtime-role connection whose tables already exist: it must not run "CREATE TABLE IF NOT EXISTS" (refused for that
+    role, even when the table is there). The owner always runs the schema statements, so init_database keeps them up to date."""
+    owner = getattr(getattr(cursor, "_owner", None), "is_owner", True)
+    return (not owner) and tables_exist(cursor, *tables)
+
+
+def tables_exist(cursor, *names) -> bool:
+    """True when every named table exists. Lets request-time code skip "CREATE TABLE IF NOT EXISTS" / "ALTER TABLE", which the
+    limited runtime role may not run (init_database creates the tables as the owner)."""
+    for name in names:
+        cursor.execute("SELECT to_regclass(?) IS NOT NULL", (f"public.{name}",))
+        if not cursor.fetchone()[0]:
+            return False
+    return True
+
+
 class DatabaseBusy(RuntimeError):
     """Raised when every pooled connection is in use; the API answers 503, not a 500 trace."""
 
 
-_PG_POOL = None
+_PG_POOLS = {}
+# Sizing behind PgBouncer (deploy/pgbouncer): these connections are cheap client connections to the pooler, which multiplexes them
+# onto a few dozen real PostgreSQL connections. Keep PG_POOL_MIN small (1) so idle workers cost nothing, but PG_POOL_MAX must not
+# be below the number of threads one worker runs (Gunicorn --threads): the psycopg2 pool does not wait, it raises when empty, and
+# that surfaces as a "database is busy" 503. Production uses PG_POOL_MIN=1, PG_POOL_MAX=10 for 8 threads.
+# Behind the pooler the connection must not carry session state (see tests/test_no_session_state.py): use SET LOCAL or
+# set_config(..., true) inside a transaction.
 _PG_POOL_MINCONN = int(os.getenv("PG_POOL_MIN", "5"))
 _PG_POOL_MAXCONN = int(os.getenv("PG_POOL_MAX", "60"))
+# The owner connection is for schema changes only (startup, maintenance): a handful at most.
+_PG_ADMIN_POOL_MAXCONN = int(os.getenv("PG_ADMIN_POOL_MAX", "3"))
 
 
-def _get_pg_pool():
-    global _PG_POOL
-    if _PG_POOL is None:
+def _get_pg_pool(admin: bool = False):
+    """The runtime pool, or (admin=True) the small owner pool. With no DATABASE_ADMIN_URL both use DATABASE_URL, as before."""
+    key = "admin" if admin else "app"
+    pool = _PG_POOLS.get(key)
+    if pool is None:
         try:
-            _PG_POOL = psycopg2_pool.ThreadedConnectionPool(
-                _PG_POOL_MINCONN,
-                _PG_POOL_MAXCONN,
-                _normalize_database_url(DATABASE_URL),
+            pool = psycopg2_pool.ThreadedConnectionPool(
+                1 if admin else _PG_POOL_MINCONN,
+                _PG_ADMIN_POOL_MAXCONN if admin else _PG_POOL_MAXCONN,
+                _normalize_database_url(DATABASE_ADMIN_URL if admin else DATABASE_URL),
                 cursor_factory=DictCursor,
                 # Always UTC, whatever the server's timezone is: timestamps are stored and
                 # shown as UTC -> IST, so a database running in IST showed times 5h30 off.
                 options="-c timezone=GMT",
             )
         except Exception:
-            _PG_POOL = None
+            _PG_POOLS.pop(key, None)
             raise
-    return _PG_POOL
+        _PG_POOLS[key] = pool
+    return pool
+
+
+_TENANT = contextvars.ContextVar("ehms_tenant_hospital_id", default=None)
+_UNSET = object()
+
+
+class TenantMissing(RuntimeError):
+    """A statement ran on a runtime connection with no hospital, and nobody said that was deliberate (strict mode only)."""
+
+
+def _strict_tenant() -> bool:
+    return os.getenv("EHMS_STRICT_TENANT", "").strip().lower() in ("1", "true", "yes")
+
+
+def set_current_tenant(hospital_id) -> None:
+    """Make `hospital_id` the tenant of every database transaction this request runs (row-level security reads it)."""
+    try:
+        _TENANT.set(int(hospital_id) if hospital_id not in (None, "") else None)
+    except (TypeError, ValueError):
+        _TENANT.set(None)
+
+
+def clear_current_tenant() -> None:
+    _TENANT.set(None)
+
+
+def begin_request_tenant():
+    """Start a request with no tenant; returns a token that end_request_tenant uses to restore whatever was set before."""
+    return _TENANT.set(None)
+
+
+def end_request_tenant(token) -> None:
+    """Restore the tenant a request found. Idempotent: called again with no token it does nothing (Flask's teardown can run twice
+    when a test client keeps a request context alive)."""
+    if token is None:
+        return
+    try:
+        _TENANT.reset(token)
+    except (ValueError, RuntimeError):     # token from another context or already used: leave no tenant behind
+        _TENANT.set(None)
+
+
+def get_current_tenant():
+    return _TENANT.get()
+
+
+def for_hospital(fn):
+    """Decorator for background (Celery) tasks. A task has no request, so no tenant: it must be told its hospital (a `hospital_id`
+    argument, passed when it is queued) and runs inside it. Run eagerly inside a request it falls back to that request's hospital.
+    With neither it refuses, rather than quietly working on nothing."""
+    import functools
+    import inspect
+
+    signature = inspect.signature(fn)
+
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        hospital_id = signature.bind_partial(*args, **kwargs).arguments.get("hospital_id")
+        if hospital_id is None:
+            hospital_id = get_current_tenant()
+        if hospital_id is None:
+            raise TenantMissing(f"{fn.__name__} was queued without a hospital_id")
+        with tenant_scope(hospital_id):
+            return fn(*args, **kwargs)
+
+    return wrapper
+
+
+_FORCE_OWNER = contextvars.ContextVar("ehms_force_owner", default=False)
 
 
 @contextmanager
-def get_connection(autocommit: bool = False):
+def owner_scope():
+    """Run bootstrap/maintenance work (start-up seeding, one-off scripts) as the table owner, across hospitals.
+
+    Inside the block every get_connection() uses the owner connection, which row-level security exempts by policy. Never use it in
+    request handling: a request runs as the runtime role, inside one hospital."""
+    token = _FORCE_OWNER.set(True)
+    try:
+        yield
+    finally:
+        _FORCE_OWNER.reset(token)
+
+
+@contextmanager
+def tenant_scope(hospital_id):
+    """Run a block for one hospital (background jobs, scripts): `with tenant_scope(3): ... get_connection() ...`."""
+    token = _TENANT.set(int(hospital_id))
+    try:
+        yield
+    finally:
+        _TENANT.reset(token)
+
+
+@contextmanager
+def get_connection(autocommit: bool = False, admin: bool = False, tenant=_UNSET):
+    """A pooled connection. `admin=True` is the table owner: use it only for schema changes and destructive maintenance.
+
+    Tenant: every transaction starts with set_config('app.current_hospital_id', <hospital>, true), which the row-level-security
+    policies compare with each row's hospital_id (deploy/db/02_row_level_security.sql). With no tenant the setting is empty and the
+    policies return no rows (fail closed). The tenant is the request's (set_current_tenant); pass `tenant=` to override, or
+    `tenant=None` for none. The owner connection (admin=True) is exempt by policy and carries no tenant.
+
+    autocommit=True on this (non-owner) connection means "commit after every statement", done in this wrapper rather than in the
+    driver, because a transaction-local setting only lives as long as its transaction.
+    """
     if psycopg2 is not None:
-        pool = _get_pg_pool()
+        admin = admin or _FORCE_OWNER.get()
+        pool = _get_pg_pool(admin)
+        tenant_id = None if admin else (get_current_tenant() if tenant is _UNSET else tenant)
+        # "no tenant" is deliberate when the caller says tenant=None (or is the owner); when it merely happens to be empty it is a
+        # code path that forgot to say which hospital it works for: reported, and refused in strict mode.
+        accidental_no_tenant = (not admin) and tenant is _UNSET and tenant_id is None
         conn = None
         for attempt in range(3):
             try:
@@ -143,11 +282,14 @@ def get_connection(autocommit: bool = False):
         if not conn:
             raise RuntimeError("Failed to get a working connection from pool")
 
-        conn.autocommit = autocommit
+        # The owner connection keeps real driver-level autocommit (DDL, maintenance). The runtime connection never does: "autocommit"
+        # there is emulated (commit after each statement) so the tenant setting can be applied inside each statement's transaction.
+        emulate_autocommit = bool(autocommit) and not admin
+        conn.autocommit = bool(autocommit) and admin
         try:
-            yield _CompatConnection(conn)
+            yield _CompatConnection(conn, tenant=tenant_id, emulate_autocommit=emulate_autocommit, accidental_no_tenant=accidental_no_tenant, is_owner=admin)
         except Exception:
-            if not autocommit:
+            if not (autocommit and admin):
                 try:
                     conn.rollback()
                 except (psycopg2.OperationalError, psycopg2.InterfaceError):
@@ -157,7 +299,7 @@ def get_connection(autocommit: bool = False):
             pool.putconn(conn)
         return
     elif psycopg is not None:
-        conn = psycopg.connect(_normalize_database_url(DATABASE_URL), options="-c timezone=GMT")
+        conn = psycopg.connect(_normalize_database_url(DATABASE_ADMIN_URL if admin else DATABASE_URL), options="-c timezone=GMT")
         if autocommit:
             conn.autocommit = True
         try:
@@ -172,18 +314,60 @@ def get_connection(autocommit: bool = False):
         )
 
 
+def _calling_site() -> str:
+    """The first stack frame outside this module: where the tenant-less statement was issued."""
+    import traceback
+
+    for frame in reversed(traceback.extract_stack()[:-1]):
+        if not frame.filename.replace("\\", "/").endswith("utils/database.py"):
+            return f"{frame.filename.replace(chr(92), '/').split('/backend/')[-1]}:{frame.lineno} in {frame.name}"
+    return "utils/database.py"
+
+
 class _CompatConnection:
-    def __init__(self, conn):
+    def __init__(self, conn, tenant=None, emulate_autocommit=False, accidental_no_tenant=False, is_owner=False):
         self._conn = conn
+        self.is_owner = is_owner          # the owner may change the schema; the runtime role may not
+        self._tenant = tenant
+        self._accidental_no_tenant = accidental_no_tenant
+        self._reported = False
+        self._emulate_autocommit = emulate_autocommit
+        self._tenant_applied = False        # has this transaction been given its tenant yet?
 
     def cursor(self):
-        return _CompatCursor(self._conn.cursor())
+        return _CompatCursor(self._conn.cursor(), self)
 
     def commit(self):
+        self._tenant_applied = False
         return self._conn.commit()
 
     def rollback(self):
+        self._tenant_applied = False
         return self._conn.rollback()
+
+    def set_tenant(self, hospital_id):
+        """Switch this connection to another hospital from the next statement on (e.g. once a session names its hospital)."""
+        self._tenant = int(hospital_id) if hospital_id not in (None, "") else None
+        self._tenant_applied = False
+
+    def _begin_statement(self, raw_cursor):
+        """First statement of a transaction: tell the database which hospital this is (transaction-local, so it never outlives it)."""
+        if self._tenant is not None and not self._tenant_applied:
+            raw_cursor.execute("SELECT set_config('app.current_hospital_id', %s, true)", (str(self._tenant),))
+            self._tenant_applied = True
+        elif self._tenant is None and self._accidental_no_tenant and not self._reported:
+            self._reported = True
+            where = _calling_site()
+            if _strict_tenant():
+                raise TenantMissing(f"database statement with no hospital (tenant) at {where}")
+            logger.warning("database statement with no hospital (tenant): row-level security will show nothing at %s", where)
+
+    def _end_statement(self, failed):
+        if self._emulate_autocommit:
+            if failed:
+                self.rollback()
+            else:
+                self.commit()
 
     def execute(self, query, params=None):
         cur = self.cursor()
@@ -195,18 +379,32 @@ class _CompatConnection:
 
 
 class _CompatCursor:
-    def __init__(self, cursor):
+    def __init__(self, cursor, owner=None):
         self._cursor = cursor
+        self._owner = owner
+
+    def _run(self, call):
+        owner = self._owner
+        if owner is None:
+            return call()
+        failed = True
+        try:
+            owner._begin_statement(self._cursor)
+            result = call()
+            failed = False
+            return result
+        finally:
+            owner._end_statement(failed)
 
     def execute(self, query, params=None):
         sql = _to_sql_params(query)
         if params is None:
-            return self._cursor.execute(sql)
-        return self._cursor.execute(sql, params)
+            return self._run(lambda: self._cursor.execute(sql))
+        return self._run(lambda: self._cursor.execute(sql, params))
 
     def executemany(self, query, seq_of_params):
         sql = _to_sql_params(query)
-        return self._cursor.executemany(sql, seq_of_params)
+        return self._run(lambda: self._cursor.executemany(sql, seq_of_params))
 
     def fetchone(self):
         return self._wrap_row(self._cursor.fetchone())
@@ -281,7 +479,7 @@ def resolve_hospital_id(hospital_code=None):
 
 def get_hospital_by_code(hospital_code):
     code = normalize_hospital_code(hospital_code)
-    with get_connection() as conn:
+    with get_connection(tenant=None) as conn:      # the hospitals table itself is not tenant-scoped
         cursor = conn.cursor()
         cursor.execute("SELECT * FROM hospitals WHERE code = ?", (code,))
         return cursor.fetchone()
@@ -292,7 +490,7 @@ def create_hospital(hospital_code, name=None):
     hospital_name = (
         name or code.replace("-", " ").title()
     ).strip() or "Default Hospital"
-    with get_connection() as conn:
+    with get_connection(tenant=None) as conn:      # the hospitals table itself is not tenant-scoped
         cursor = conn.cursor()
         cursor.execute("SELECT id FROM hospitals WHERE code = ?", (code,))
         existing = cursor.fetchone()
@@ -327,7 +525,7 @@ def set_hospital_status(hospital_code, status, reason=None):
     if status_value not in ("active", "inactive"):
         raise ValueError("status must be 'active' or 'inactive'")
     code = normalize_hospital_code(hospital_code)
-    with get_connection() as conn:
+    with get_connection(tenant=None) as conn:      # the hospitals table itself is not hospital-scoped
         cursor = conn.cursor()
         if status_value == "inactive":
             cursor.execute(
@@ -348,16 +546,19 @@ def set_hospital_status(hospital_code, status, reason=None):
                 (status_value, code),
             )
         changed = cursor.rowcount > 0
-        if changed and status_value == "inactive":
-            cursor.execute(
-                """
-                DELETE FROM sessions
-                WHERE hospital_id = (SELECT id FROM hospitals WHERE code = ?)
-                """,
-                (code,),
-            )
         conn.commit()
-        return changed
+    if changed and status_value == "inactive":
+        # a platform action names a hospital but runs as none: the clean-up is done inside the hospital being disabled
+        with get_connection(tenant=None) as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT id FROM hospitals WHERE code = ?", (code,))
+            row = cursor.fetchone()
+        if row:
+            with get_connection(tenant=row["id"]) as conn:
+                cursor = conn.cursor()
+                cursor.execute("DELETE FROM sessions WHERE hospital_id = ?", (row["id"],))
+                conn.commit()
+    return changed
 
 
 def init_database():
@@ -367,7 +568,8 @@ def init_database():
     # (e.g. Neon) a long-held transaction is prone to dropping mid-way, and every
     # such drop previously left an "idle in transaction" session wedged on a table
     # lock that blocked every subsequent retry until manually killed.
-    with get_connection(autocommit=True) as conn:
+    # Schema changes need the table owner (DATABASE_ADMIN_URL); the runtime role cannot, and must not, alter tables.
+    with get_connection(autocommit=True, admin=True) as conn:
         cursor = conn.cursor()
 
         cursor.execute("""
@@ -535,6 +737,126 @@ def init_database():
         from modules.accounts.schema import ensure_gl_tables
 
         ensure_gl_tables(conn)
+
+        # The one cross-tenant door row-level security needs: finding a session from its token happens before anyone knows which hospital
+        # the request is for. It returns that single row, as the table owner (SECURITY DEFINER), and nothing else; every later
+        # statement runs inside the hospital the session names.
+        cursor.execute("""
+            CREATE OR REPLACE FUNCTION public.auth_resolve_session(p_token_hash text) RETURNS jsonb
+            LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $fn$
+                SELECT to_jsonb(r) FROM (
+                    SELECT s.id AS session_id, s.expires_at AS expires_at, s.created_at AS session_created_at, s.hospital_id AS hospital_id,
+                           u.id AS user_id, u.username, u.role, u.role_key, u.access_role, u.job_role, u.user_type, u.module_access,
+                           u.full_name, u.email, u.phone, u.employee_id, u.status, u.password_changed_at,
+                           h.code AS hospital_code, h.status AS hospital_status
+                    FROM sessions s
+                    JOIN users u ON s.user_id = u.id AND s.hospital_id = u.hospital_id
+                    JOIN hospitals h ON s.hospital_id = h.id
+                    WHERE s.token_hash = p_token_hash
+                ) r
+            $fn$
+            """)
+        # The other places a request starts before it knows its hospital (a public card link, a provider's webhook, a delivery receipt).
+        # Each does one narrow cross-hospital step and returns identifiers only; everything after runs inside the hospital it names.
+        _ensure_card_tokens(cursor)
+        for ddl in (
+            """
+            CREATE OR REPLACE FUNCTION public.card_resolve_token(p_token text) RETURNS jsonb
+            LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $fn$
+            DECLARE r record;
+            BEGIN
+                SELECT hospital_id, patient_id INTO r FROM patient_card_tokens WHERE token = p_token AND revoked_at IS NULL;
+                IF NOT FOUND THEN RETURN NULL; END IF;
+                UPDATE patient_card_tokens SET last_used_at = CURRENT_TIMESTAMP WHERE token = p_token;
+                RETURN jsonb_build_object('hospital_id', r.hospital_id, 'patient_id', r.patient_id);
+            END $fn$
+            """,
+            """
+            CREATE OR REPLACE FUNCTION public.system_latest_patient_by_phone(p_phone text, p_last10 text) RETURNS jsonb
+            LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $fn$
+                SELECT to_jsonb(r) FROM (
+                    SELECT id, patient_id, hospital_id, name FROM patients
+                     WHERE phone = p_phone OR phone LIKE ('%' || p_last10) ORDER BY id DESC LIMIT 1
+                ) r
+            $fn$
+            """,
+            """
+            CREATE OR REPLACE FUNCTION public.system_canonical_patients_by_phone(p_last10 text) RETURNS jsonb
+            LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $fn$
+                SELECT COALESCE(jsonb_agg(jsonb_build_object('hospital_id', p.hospital_id, 'patient_id', p.patient_id)), '[]'::jsonb)
+                  FROM patients p
+                 WHERE p.deleted_at IS NULL AND COALESCE(p.source, 'registration') <> 'bulk_import'
+                   AND RIGHT(regexp_replace(COALESCE(p.phone, ''), '[^0-9]', '', 'g'), 10) = p_last10
+            $fn$
+            """,
+            """
+            CREATE OR REPLACE FUNCTION public.auth_end_session(p_token_hash text) RETURNS boolean
+            LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $fn$
+                WITH ended AS (DELETE FROM sessions WHERE token_hash = p_token_hash RETURNING 1)
+                SELECT EXISTS (SELECT 1 FROM ended)
+            $fn$
+            """,
+            """
+            CREATE OR REPLACE FUNCTION public.system_patient_hospital(p_patient_row_id integer) RETURNS integer
+            LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $fn$
+                SELECT hospital_id FROM patients WHERE id = p_patient_row_id
+            $fn$
+            """,
+            """
+            CREATE OR REPLACE FUNCTION public.system_apply_message_status(p_sid text, p_status text, p_error text) RETURNS boolean
+            LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $fn$
+            DECLARE
+                mid integer; cur_status text; new_rank integer; cur_rank integer;
+            BEGIN
+                SELECT id, status INTO mid, cur_status FROM patient_messages WHERE provider_sid = p_sid;
+                IF mid IS NULL THEN RETURN false; END IF;
+                -- a receipt can arrive out of order ("sent" after "delivered"): a later stage is never overwritten by an earlier one
+                new_rank := CASE p_status WHEN 'sent' THEN 1 WHEN 'failed' THEN 2 WHEN 'undelivered' THEN 2 WHEN 'delivered' THEN 3 WHEN 'read' THEN 4 ELSE 0 END;
+                cur_rank := CASE cur_status WHEN 'sent' THEN 1 WHEN 'failed' THEN 2 WHEN 'undelivered' THEN 2 WHEN 'delivered' THEN 3 WHEN 'read' THEN 4 ELSE 0 END;
+                IF new_rank < cur_rank THEN RETURN true; END IF;
+                UPDATE patient_messages SET status = p_status, error_code = COALESCE(p_error, error_code), updated_at = CURRENT_TIMESTAMP WHERE id = mid;
+                RETURN true;
+            END $fn$
+            """,
+        ):
+            cursor.execute(ddl)
+        for signature in (
+            "auth_end_session(text)",
+            "card_resolve_token(text)",
+            "system_latest_patient_by_phone(text, text)",
+            "system_canonical_patients_by_phone(text)",
+            "system_patient_hospital(integer)",
+            "system_apply_message_status(text, text, text)",
+        ):
+            cursor.execute(f"REVOKE ALL ON FUNCTION public.{signature} FROM PUBLIC")
+            cursor.execute(
+                f"DO $do$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ehms_app_user') THEN "
+                f"GRANT EXECUTE ON FUNCTION public.{signature} TO ehms_app_user; END IF; END $do$"
+            )
+        cursor.execute("REVOKE ALL ON FUNCTION public.auth_resolve_session(text) FROM PUBLIC")
+        cursor.execute("""
+            DO $do$ BEGIN
+                IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ehms_app_user') THEN
+                    GRANT EXECUTE ON FUNCTION public.auth_resolve_session(text) TO ehms_app_user;
+                END IF;
+            END $do$
+            """)
+
+        # Tables the insurance and notices modules used to create on their first request. Created here, as the owner, so the
+        # limited runtime role never has to (their request-time helpers skip the DDL once the tables exist).
+        from modules.insurance.mail import ensure_mail_tables
+        from modules.insurance.routes import ensure_tables as ensure_insurance_tables
+        from modules.notices.routes import _ensure_table as ensure_notice_table
+
+        ensure_mail_tables(owner=True)
+        ensure_insurance_tables(owner=True)
+        ensure_notice_table(owner=True)
+
+        # The compliance logs grow forever and must not be alterable: monthly partitions, append-only for the runtime role
+        # (utils/audit_partitions.py). Last, so every column the other ensure_* functions add is already there.
+        from utils.audit_partitions import ensure_audit_partitioning
+
+        ensure_audit_partitioning(conn)
 
         cursor.execute(
             "CREATE INDEX IF NOT EXISTS idx_hospitals_code ON hospitals(code)"
@@ -2800,7 +3122,7 @@ def ensure_whatsapp_settings_table(conn):
 
 def get_whatsapp_settings():
     """Returns the single settings row as a dict, or None if never configured."""
-    with get_connection() as conn:
+    with get_connection(tenant=None) as conn:      # one installation-wide row: whatsapp_settings is not hospital-scoped
         cursor = conn.cursor()
         cursor.execute("SELECT * FROM whatsapp_settings WHERE id = 1")
         row = cursor.fetchone()
@@ -2926,31 +3248,15 @@ def insert_patient_message(
 
 
 def update_patient_message_delivery(provider_sid, status, error_code=None):
-    """Applies a Twilio status callback. A callback can arrive out of order
-    ("sent" after "delivered"), so a later-stage status is never overwritten
-    by an earlier one."""
-    rank = {"sent": 1, "failed": 2, "undelivered": 2, "delivered": 3, "read": 4}
-    with get_connection() as conn:
+    """Applies a Twilio status callback. A callback can arrive out of order ("sent" after "delivered"), so a later-stage status is
+    never overwritten by an earlier one. A receipt names a provider message id, not a hospital, so the single update is done by
+    system_apply_message_status (no other row is readable through it)."""
+    with get_connection(tenant=None) as conn:      # deliberate: nothing here knows a hospital
         cursor = conn.cursor()
-        cursor.execute(
-            "SELECT id, status FROM patient_messages WHERE provider_sid = ?",
-            (provider_sid,),
-        )
-        row = cursor.fetchone()
-        if not row:
-            return False
-        if rank.get(status, 0) < rank.get(row["status"], 0):
-            return True
-        cursor.execute(
-            """
-            UPDATE patient_messages
-            SET status = ?, error_code = COALESCE(?, error_code), updated_at = CURRENT_TIMESTAMP
-            WHERE id = ?
-            """,
-            (status, error_code, row["id"]),
-        )
+        cursor.execute("SELECT public.system_apply_message_status(?, ?, ?) AS applied", (provider_sid, status, error_code))
+        applied = cursor.fetchone()["applied"]
         conn.commit()
-        return True
+        return bool(applied)
 
 
 def list_patient_messages(hospital_id, patient_id=None, limit=100):
@@ -3997,7 +4303,7 @@ def get_whatsapp_media(token: str, max_age_hours: int = None):
     if max_age_hours:
         sql += " AND created_at > CURRENT_TIMESTAMP - make_interval(hours => ?)"
         params.append(int(max_age_hours))
-    with get_connection() as conn:
+    with get_connection(tenant=None) as conn:      # whatsapp_media is not hospital-scoped: the unguessable token is the access key
         cursor = conn.cursor()
         cursor.execute(sql, tuple(params))
         row = cursor.fetchone()
@@ -5992,8 +6298,8 @@ def update_appointment(appointment_id, data):
             elif stamp_column == "consultation_completed_at":
                 consultation_completed_at = now
 
-        cursor.execute(
-            """
+        expected_version = data.get("version")
+        sql = """
             UPDATE appointments
             SET patient_id = ?,
                 patient_name = ?,
@@ -6009,30 +6315,37 @@ def update_appointment(appointment_id, data):
                 no_show_marked = ?,
                 checked_in_at = ?,
                 consultation_started_at = ?,
-                consultation_completed_at = ?
+                consultation_completed_at = ?,
+                version = COALESCE(version, 1) + 1
             WHERE id = ?
-            """,
-            (
-                data.get("patient_id", existing["patient_id"]),
-                data.get("patient_name", existing["patient_name"]),
-                data.get("visit_type", existing["visit_type"]),
-                data.get("department", existing["department"]),
-                data.get("doctor_name", existing["doctor_name"]),
-                data.get("appointment_date", existing["appointment_date"]),
-                new_status,
-                data.get("notes", existing["notes"]),
-                data.get("appointment_kind", existing["appointment_kind"]),
-                data.get("follow_up_for", existing["follow_up_for"]),
-                data.get("reminder_sent_at", existing["reminder_sent_at"]),
-                1 if data.get("no_show_marked", existing["no_show_marked"]) else 0,
-                checked_in_at,
-                consultation_started_at,
-                consultation_completed_at,
-                appointment_id,
-            ),
-        )
+        """
+        params = [
+            data.get("patient_id", existing["patient_id"]),
+            data.get("patient_name", existing["patient_name"]),
+            data.get("visit_type", existing["visit_type"]),
+            data.get("department", existing["department"]),
+            data.get("doctor_name", existing["doctor_name"]),
+            data.get("appointment_date", existing["appointment_date"]),
+            new_status,
+            data.get("notes", existing["notes"]),
+            data.get("appointment_kind", existing["appointment_kind"]),
+            data.get("follow_up_for", existing["follow_up_for"]),
+            data.get("reminder_sent_at", existing["reminder_sent_at"]),
+            1 if data.get("no_show_marked", existing["no_show_marked"]) else 0,
+            checked_in_at,
+            consultation_started_at,
+            consultation_completed_at,
+            appointment_id,
+        ]
+        if expected_version is not None:
+            sql += " AND COALESCE(version, 1) = ?"
+            params.append(int(expected_version))
+        cursor.execute(sql, tuple(params))
+        updated = cursor.rowcount > 0
+        if not updated and expected_version is not None:
+            raise ValueError("conflict")
         conn.commit()
-        return cursor.rowcount > 0
+        return updated
 
 
 # --- Doctors (Static) ---
@@ -6067,12 +6380,16 @@ def list_doctors(department=None, hospital_id=None):
         query = """
             SELECT
                 COALESCE(d.staff_id, CAST(d.id AS TEXT)) as id,
+                d.username as username,
                 d.doctor_name as doctor_name,
                 d.doctor_name as name,
                 d.department as department,
                 COALESCE(d.specialty, d.department) as specialty,
                 COALESCE(d.qualification, 'MBBS, MD') as qualification,
                 COALESCE(d.room, 'OPD-101') as room,
+                COALESCE(d.section, 'Main') as section,
+                COALESCE(d.gender, 'Male') as gender,
+                d.specialty_note as specialty_note,
                 COALESCE(d.consultation_fee, 0) as consultation_fee,
                 COALESCE(d.review_fee, 0) as review_fee,
                 COALESCE(d.status, 'available') as status,
@@ -6082,12 +6399,16 @@ def list_doctors(department=None, hospital_id=None):
             UNION ALL
             SELECT
                 COALESCE(u.employee_id, CAST(u.id AS TEXT)) as id,
+                u.username as username,
                 u.full_name as doctor_name,
                 u.full_name as name,
                 u.department as department,
                 u.department as specialty,
                 'MBBS, MD' as qualification,
                 'OPD-101' as room,
+                'Main' as section,
+                'Male' as gender,
+                NULL as specialty_note,
                 0.0 as consultation_fee,
                 0.0 as review_fee,
                 COALESCE(u.status, 'available') as status,
@@ -7229,6 +7550,7 @@ def ensure_bed_management_columns(conn):
     so the same bed number can't be entered twice in one ward/room."""
     cursor = conn.cursor()
     _ensure_column(cursor, "bed_master", "bed_type", "TEXT DEFAULT 'General'")
+    _ensure_column(cursor, "bed_master", "version", "INTEGER NOT NULL DEFAULT 1")
     _ensure_column(cursor, "bed_allocations", "hospital_id", "INTEGER")
     _ensure_column(cursor, "bed_allocations", "bed_id", "INTEGER")
     # Backfill hospital_id on any bed_allocations rows created before this
@@ -7494,6 +7816,7 @@ def list_beds(hospital_id):
             """
             SELECT
                 b.id, b.ward, b.room_no, b.bed_no, b.bed_type, b.status, b.daily_rate,
+                COALESCE(b.version, 1) AS version,
                 ba.id AS allocation_id, ba.admission_id, ba.allocated_at,
                 p.patient_id, p.name AS patient_name, p.last_name AS patient_last_name,
                 p.phone AS patient_phone, p.age AS patient_age, p.gender AS patient_gender,
@@ -7593,7 +7916,7 @@ def create_beds_range(hospital_id, ward, room_no, bed_type, from_bed, to_bed, da
     return {"created": created, "skipped": skipped}
 
 
-def update_bed(bed_id, hospital_id, **fields):
+def update_bed(bed_id, hospital_id, expected_version=None, **fields):
     if not fields:
         return False
     columns = list(fields.keys())
@@ -7601,12 +7924,25 @@ def update_bed(bed_id, hospital_id, **fields):
     values = [fields[col] for col in columns]
     with get_connection() as conn:
         cursor = conn.cursor()
-        cursor.execute(
-            f"UPDATE bed_master SET {set_clause}, updated_at = CURRENT_TIMESTAMP "
-            "WHERE id = ? AND hospital_id = ?",
-            (*values, bed_id, hospital_id),
+        sql = (
+            f"UPDATE bed_master SET {set_clause}, "
+            "version = COALESCE(version, 1) + 1, "
+            "updated_at = CURRENT_TIMESTAMP "
+            "WHERE id = ? AND hospital_id = ?"
         )
+        params = [*values, bed_id, hospital_id]
+        if expected_version is not None:
+            sql += " AND COALESCE(version, 1) = ?"
+            params.append(int(expected_version))
+        cursor.execute(_to_sql_params(sql), tuple(params))
         updated = cursor.rowcount > 0
+        if not updated and expected_version is not None:
+            cursor.execute(
+                _to_sql_params("SELECT id FROM bed_master WHERE id = ? AND hospital_id = ?"),
+                (bed_id, hospital_id),
+            )
+            if cursor.fetchone():
+                raise ValueError("conflict")
         conn.commit()
         return updated
 
@@ -8397,6 +8733,9 @@ def _ensure_card_tokens(cursor):
     global _card_tokens_ready
     if _card_tokens_ready:
         return
+    if runtime_can_skip_ddl(cursor, "patient_card_tokens"):
+        _card_tokens_ready = True
+        return
     cursor.execute(
         """
         CREATE TABLE IF NOT EXISTS patient_card_tokens (
@@ -8530,26 +8869,25 @@ def get_or_create_card_token(patient_id, hospital_id, created_by=None, rotate=Fa
 
 
 def resolve_card_token(token):
-    """(hospital_id, patient_id) for an active card token, else None."""
+    """(hospital_id, patient_id) for an active card token, else None. The rest of the request then runs as that hospital.
+
+    A public card link knows no hospital until its token is found, so the lookup is the one cross-hospital step (card_resolve_token,
+    which also records the use); it returns the two identifiers and nothing else."""
     if not token or len(token) < 20 or len(token) > 64:
         return None
-    with get_connection() as conn:
+    with get_connection(tenant=None) as conn:      # deliberate: the token names the hospital
         cursor = conn.cursor()
         _ensure_card_tokens(cursor)
-        cursor.execute(
-            "SELECT hospital_id, patient_id FROM patient_card_tokens WHERE token = ? AND revoked_at IS NULL",
-            (token,),
-        )
-        row = cursor.fetchone()
-        if not row:
-            conn.commit()
-            return None
-        cursor.execute(
-            "UPDATE patient_card_tokens SET last_used_at = CURRENT_TIMESTAMP WHERE token = ?",
-            (token,),
-        )
+        cursor.execute("SELECT public.card_resolve_token(?) AS resolved", (token,))
+        found = cursor.fetchone()
         conn.commit()
-        return int(row["hospital_id"]), row["patient_id"]
+    payload = found["resolved"] if found else None
+    if isinstance(payload, str):
+        payload = json.loads(payload)
+    if not payload:
+        return None
+    set_current_tenant(payload["hospital_id"])
+    return int(payload["hospital_id"]), payload["patient_id"]
 
 
 def list_icu_flowsheets(patient_id, limit=60):
@@ -8894,8 +9232,8 @@ ER_STATUS_TRANSITIONS = {
 ER_OUTCOMES_REQUIRING_BED = {"ward", "icu", "ot", "observation"}
 
 
-def update_er_visit_status(hospital_id, er_visit_id, new_status):
-    """Raises ValueError on an illegal transition, mirroring the
+def update_er_visit_status(hospital_id, er_visit_id, new_status, expected_version=None):
+    """Raises ValueError on an illegal transition or version conflict, mirroring the
     ValueError-on-bad-input style of transfer_bed/assign_patient_to_bed."""
     with get_connection() as conn:
         cursor = conn.cursor()
@@ -8914,10 +9252,14 @@ def update_er_visit_status(hospital_id, er_visit_id, new_status):
                 f"Cannot move ER visit from '{current_status}' to '{new_status}'."
             )
         closed_clause = ", closed_at = CURRENT_TIMESTAMP" if new_status == "closed" else ""
-        cursor.execute(
-            f"UPDATE er_visits SET status = ?{closed_clause} WHERE id = ?",
-            (new_status, er_visit_id),
-        )
+        sql = f"UPDATE er_visits SET status = ?, version = COALESCE(version, 1) + 1{closed_clause} WHERE id = ? AND hospital_id = ?"
+        params = [new_status, er_visit_id, hospital_id]
+        if expected_version is not None:
+            sql += " AND COALESCE(version, 1) = ?"
+            params.append(int(expected_version))
+        cursor.execute(sql, tuple(params))
+        if cursor.rowcount == 0 and expected_version is not None:
+            raise ValueError("ER visit was updated by another user. Refresh and try again.")
         conn.commit()
         return True
 
@@ -13640,6 +13982,8 @@ def ensure_clinical_tables(conn):
     pharmacy already have their own dedicated order flows elsewhere), and one
     structured, editable-over-time care plan per patient."""
     cursor = conn.cursor()
+    if runtime_can_skip_ddl(cursor, "safety_gate_configs", "safety_alerts", "clinical_orders", "care_plans"):
+        return
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS safety_gate_configs (
             hospital_id INTEGER PRIMARY KEY,
@@ -14613,7 +14957,50 @@ def create_admin_user(data, hospital_id=None):
         modules_json = json.dumps(modules)
         staff_id = data.get("staffId") or data.get("employee_id") or _next_staff_id(cursor, scoped_id, "STF")
         role_id = data.get("roleId") or "ROLE_STAFF"
-        access_role = role_id.replace("ROLE_", "").lower()
+        raw_access_role = role_id.replace("ROLE_", "").lower()
+        if raw_access_role in ("admin", "superadmin", "owner"):
+            access_role = "owner"
+        elif raw_access_role in ("hr_manager",):
+            access_role = "hr_manager"
+        elif raw_access_role in (
+            "doctor", "surgeon", "anesthetist", "er_physician", "clinician", "physician",
+            "nurse", "nursing_supervisor", "pathologist", "radiologist", "physiotherapist",
+            "pharmacist", "pharmacy_manager", "lab_technician", "radiology_technician",
+        ):
+            access_role = "clinician"
+        else:
+            access_role = "receptionist"
+        user_type = "admin" if access_role == "owner" else "normal"
+        default_job_role = role_id.replace("ROLE_", "").replace("_", " ").title()
+        job_role = str(data.get("job_role") or "").strip() or default_job_role
+        _ROLE_DEFAULT_DEPT = {
+            "nurse": "Nursing",
+            "nursing_supervisor": "Nursing",
+            "doctor": "General Medicine",
+            "surgeon": "Surgery",
+            "anesthetist": "Anesthesia",
+            "er_physician": "Emergency",
+            "pharmacist": "Pharmacy",
+            "pharmacy_manager": "Pharmacy",
+            "lab_technician": "Laboratory",
+            "pathologist": "Laboratory",
+            "radiology_technician": "Radiology",
+            "radiologist": "Radiology",
+            "billing_executive": "Billing",
+            "insurance_tpa_officer": "Insurance",
+            "receptionist": "Front Office",
+            "front_office_manager": "Front Office",
+            "hr_manager": "HR",
+            "hr_executive": "HR",
+            "admin": "Administration",
+            "superadmin": "Administration",
+        }
+        raw_dept = str(data.get("department") or "").strip()
+        department = (
+            raw_dept
+            if raw_dept and raw_dept != "General"
+            else _ROLE_DEFAULT_DEPT.get(raw_access_role, raw_dept or "General")
+        )
 
         cursor.execute("SELECT id, status FROM users WHERE hospital_id = ? AND username = ?", (scoped_id, username))
         existing_u = cursor.fetchone()
@@ -14632,10 +15019,10 @@ def create_admin_user(data, hospital_id=None):
                     """),
                     (
                         pw_hash, data.get("role", "staff"), role_id, access_role,
-                        "normal", modules_json, data.get("job_role", access_role.title()),
+                        user_type, modules_json, job_role,
                         data.get("name") or data.get("full_name") or username,
                         data.get("email", ""), data.get("phone", ""),
-                        data.get("department", "General"), staff_id, existing_id, scoped_id,
+                        department, staff_id, existing_id, scoped_id,
                     ),
                 )
                 conn.commit()
@@ -14654,14 +15041,14 @@ def create_admin_user(data, hospital_id=None):
             scoped_id, username, pw_hash,
             data.get("role", "staff"),
             role_id,
-            "receptionist",
-            "normal",
+            access_role,
+            user_type,
             modules_json,
-            data.get("job_role", access_role.title()),
+            job_role,
             data.get("name") or data.get("full_name") or username,
             data.get("email", ""),
             data.get("phone", ""),
-            data.get("department", "General"),
+            department,
             staff_id,
             str(data.get("status", "active")).lower()
         ))
@@ -15358,13 +15745,35 @@ def save_hospital_setting(hospital_id, key, value):
     scoped_id = hospital_id or resolve_hospital_id()
     with get_connection() as conn:
         cursor = conn.cursor()
-        cursor.execute("SELECT id FROM hospital_settings WHERE hospital_id = ? AND setting_key = ?", (scoped_id, key))
+        cursor.execute(
+            _to_sql_params("SELECT id FROM hospital_settings WHERE hospital_id = ? AND setting_key = ?"),
+            (scoped_id, key),
+        )
         if cursor.fetchone():
-            cursor.execute("UPDATE hospital_settings SET setting_value = ?, updated_at = CURRENT_TIMESTAMP WHERE hospital_id = ? AND setting_key = ?", (str(value), scoped_id, key))
+            cursor.execute(
+                _to_sql_params(
+                    "UPDATE hospital_settings SET setting_value = ?, updated_at = CURRENT_TIMESTAMP WHERE hospital_id = ? AND setting_key = ?"
+                ),
+                (str(value), scoped_id, key),
+            )
         else:
-            cursor.execute("INSERT INTO hospital_settings (hospital_id, setting_key, setting_value) VALUES (?, ?, ?)", (scoped_id, key, str(value)))
+            cursor.execute(
+                _to_sql_params(
+                    "INSERT INTO hospital_settings (hospital_id, setting_key, setting_value) VALUES (?, ?, ?)"
+                ),
+                (scoped_id, key, str(value)),
+            )
         conn.commit()
         return True
+
+
+def is_maintenance_mode(hospital_id=None):
+    try:
+        settings = get_all_hospital_settings(hospital_id)
+        val = str(settings.get("maintenance_mode", "")).strip().lower()
+        return val in ("true", "1", "yes", "on")
+    except Exception:
+        return False
 
 
 def get_admin_notification_configs(hospital_id=None):

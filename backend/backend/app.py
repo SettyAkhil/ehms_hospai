@@ -254,6 +254,24 @@ if os.getenv("APP_ENV", "").strip().lower() == "production":
         raise RuntimeError("Refusing to start in production: " + "; ".join(_problems))
 
 app = Flask(__name__)
+
+
+@app.before_request
+def _start_without_a_tenant():
+    """First hook of every request: the hospital is set later, where it is known (signed-in user, or the validated X-Hospital-Code)."""
+    from utils.database import begin_request_tenant
+
+    g._tenant_token = begin_request_tenant()
+
+
+@app.teardown_request
+def _leave_no_tenant_behind(_exc=None):
+    """Whatever was in force before the request (nothing, in production) is restored; the request's own hospital never outlives it."""
+    from utils.database import end_request_tenant
+
+    end_request_tenant(g.pop("_tenant_token", None))
+
+
 if os.getenv("TRUST_PROXY", "").strip().lower() == "true":
     # Behind the web server / a load balancer: trust X-Forwarded-For/Proto/Host so client addresses
     # (rate limits, audit log) and "is this HTTPS" are right.
@@ -380,6 +398,45 @@ def security_headers(response):
 
 
 @app.after_request
+def audit_phi_and_mutations(response):
+    """Automatically writes immutable audit records for all API mutations and sensitive PHI reads."""
+    try:
+        path = request.path or ""
+        if not path.startswith("/api/") or response.status_code >= 400:
+            return response
+        if path.startswith("/api/audit") or path in ("/api/auth/session", "/api/health"):
+            return response
+        user = getattr(g, "current_user", None)
+        if not user:
+            return response
+
+        method = request.method.upper()
+        is_mutation = method in ("POST", "PUT", "PATCH", "DELETE")
+        is_phi_read = method == "GET" and any(
+            path.startswith(prefix)
+            for prefix in ("/api/patients", "/api/emr", "/api/patient360", "/api/clinical", "/api/billing", "/api/hr")
+        )
+        if not (is_mutation or is_phi_read):
+            return response
+
+        parts = [p for p in path.split("/") if p]
+        module_name = parts[1] if len(parts) > 1 else "api"
+        record_id = parts[2] if len(parts) > 2 else None
+        action = f"{method.lower()}_{module_name}" if is_mutation else f"view_{module_name}"
+
+        from shared.audit import log_audit_event
+        log_audit_event(
+            action,
+            module_name,
+            entity_key=record_id,
+            payload={"status_code": response.status_code, "table_name": module_name, "record_id": record_id},
+        )
+    except Exception:
+        pass
+    return response
+
+
+@app.after_request
 def add_cors_headers(response):
     origin = request.headers.get("Origin")
     if is_allowed_origin(origin):
@@ -414,16 +471,12 @@ def handle_options_preflight():
 import sys
 
 if "pytest" not in sys.modules:
-    init_database()
-    # Fixed role/specialty templates are idempotent. New templates are inserted
-    # automatically while existing permission customizations remain intact.
-    seed_initial_access_roles()
-    # Local bootstrap only: creates the one System Admin. It never creates
-    # demo staff, patients or clinical records.
-    try:
-        create_default_users()
-    except Exception as exc:
-        logger.warning(f"Default admin seeding check: {exc}")
+    from utils.bootstrap import run_bootstrap, skip_requested
+
+    # Development: schema and seeding happen here, at import, as before. Production sets EHMS_SKIP_BOOTSTRAP=true on the web and worker
+    # containers (no owner credentials there) and runs `python -m utils.bootstrap` once per deploy instead.
+    if not skip_requested():
+        run_bootstrap()
 
 
 from shared.responses import row_to_dict, rows_to_dicts, validate_required_fields
@@ -467,7 +520,7 @@ def readiness():
     REDIS_URL is configured, so must Redis. /api/health stays a cheap liveness probe."""
     checks = {}
     try:
-        with get_connection() as conn:
+        with get_connection(tenant=None) as conn:      # a health probe reads no hospital data
             cur = conn.cursor()
             cur.execute("SELECT 1")
             cur.fetchone()
@@ -689,6 +742,9 @@ app.register_blueprint(doctor_availability_bp)
 from modules.patient360.routes import patient360_bp
 app.register_blueprint(patient360_bp)
 
+from modules.devices.routes import devices_bp
+app.register_blueprint(devices_bp)
+
 
 @app.errorhandler(DatabaseBusy)
 def _handle_database_busy(exc):
@@ -703,7 +759,9 @@ def _handle_payload_too_large(exc):
 if __name__ == "__main__":
     from urllib.parse import urlsplit
     from utils.database import DATABASE_URL
+    from modules.devices.poller import start_device_poller
 
+    start_device_poller()
     app.logger.info(f"Database: PostgreSQL (URL: {DATABASE_URL})")
     print(f"=== STARTING BACKEND ===")
     port = int(os.getenv("PORT", "5001"))

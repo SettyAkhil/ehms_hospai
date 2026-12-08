@@ -20,6 +20,7 @@
  */
 
 import { db, type DBOPEncounter, type DBPatient } from "./db"
+import { volatileGetItem, volatileSetItem } from "../lib/volatileStore"
 import { ErDatabase, type ErVisitRecord } from "./erDb"
 import { BedDatabase, type BedRecord, type DischargedPatientRecord } from "./bedDb"
 import { LabOrderDatabase, type LabOrder } from "./labOrdersDb"
@@ -1236,7 +1237,7 @@ export async function generateDischargeNarrative(
   const cacheKey = CACHE_PREFIX + hashFacts(facts)
   if (!options.force) {
     try {
-      const cached = sessionStorage.getItem(cacheKey)
+      const cached = volatileGetItem(cacheKey)
       if (cached) return JSON.parse(cached)
     } catch {
       // cache is a convenience only
@@ -1299,11 +1300,7 @@ export async function generateDischargeNarrative(
       aiGenerated: true,
     }
     if (!narrative.hospitalCourse) throw new Error("model returned an empty hospital course")
-    try {
-      sessionStorage.setItem(cacheKey, JSON.stringify(narrative))
-    } catch {
-      // ignore
-    }
+    volatileSetItem(cacheKey, JSON.stringify(narrative))
     return narrative
   } finally {
     window.clearTimeout(timer)

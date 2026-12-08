@@ -16,8 +16,8 @@ from flask import Blueprint, g, jsonify, request, send_file
 
 from shared.audit import log_audit_event
 from shared.hospital import current_hospital_id
-from shared.session_auth import require_session, resolve_user_permissions
-from utils.database import get_connection
+from shared.session_auth import require_permissions, require_session, resolve_user_permissions
+from utils.database import get_connection, tables_exist
 
 
 def require_any_permission(*allowed_permissions):
@@ -62,12 +62,15 @@ COLLECTIONS = {
 _ready = False
 
 
-def ensure_tables():
+def ensure_tables(owner=False):
     global _ready
     if _ready:
         return
-    with get_connection() as conn:
+    with get_connection(admin=owner) as conn:
         cur = conn.cursor()
+        if not owner and tables_exist(cur, "insurance_records"):
+            _ready = True      # created at startup by init_database; the runtime role cannot alter tables
+            return
         cur.execute(
             """
             CREATE TABLE IF NOT EXISTS insurance_records (

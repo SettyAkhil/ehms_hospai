@@ -213,29 +213,6 @@ function consolidateAllInvestigations(
     const hasRad = radItems.length > 0
     const department: UnifiedDepartment = hasLab && hasRad ? "Both" : hasLab ? "Laboratory" : "Radiology"
 
-    // Accurate settlement check: An investigation order is ONLY settled if ALL lab orders AND all rad studies are paid
-    const isLabSettled = group.labOrders.length === 0 || group.labOrders.every((o) => o.billing?.status === "Paid")
-    const isRadSettled = group.radStudies.length === 0 || group.radStudies.every(
-      (s) =>
-        s.isPaid ||
-        s.paymentStatus === "Paid" ||
-        (s.paymentStatusDisplay || "").toUpperCase() === "PAID" ||
-        s.billingStatus === "Authorized Exception" ||
-        Boolean((s as any).authorizedException)
-    )
-    const isPaid = isLabSettled && isRadSettled && allItems.length > 0
-
-    // Receipt number and time come from the payment that was actually recorded; nothing is made up.
-    const receiptNo =
-      group.radStudies.find((s) => s.paidReceiptNo)?.paidReceiptNo ||
-      group.labOrders.find((o) => o.billing?.receiptNo)?.billing?.receiptNo ||
-      undefined
-
-    const paidAt =
-      group.radStudies.find((s) => s.paidAt)?.paidAt ||
-      group.labOrders.find((o) => o.billing?.paidAt)?.billing?.paidAt ||
-      undefined
-
     const invoiceNo =
       group.radStudies.find((s) => s.invoiceNo && !s.invoiceNo.startsWith("INV-RAD-"))?.invoiceNo ||
       group.labOrders.find((o) => o.billing?.invoiceNo)?.billing?.invoiceNo ||
@@ -252,7 +229,38 @@ function consolidateAllInvestigations(
     )
     const ledger = bill ? BillingDatabase.getInvestigationLedger(bill) : null
     const ledgerCovers = !!ledger && ledger.invGross > 0
-    const paidToDate = ledgerCovers ? ledger!.invPaid : 0
+    const settledOnConsolidatedBill =
+      Boolean(bill) &&
+      (bill!.status === "Paid" || ((bill!.balanceDue || 0) <= 0 && (bill!.amountPaid || 0) > 0)) &&
+      (!ledgerCovers || ledger!.invDue <= 0.005)
+
+    // Accurate settlement check: settled if all lab & rad orders are marked paid OR the consolidated bill covering them is already settled at another desk
+    const isLabSettled = group.labOrders.length === 0 || group.labOrders.every((o) => o.billing?.status === "Paid")
+    const isRadSettled = group.radStudies.length === 0 || group.radStudies.every(
+      (s) =>
+        s.isPaid ||
+        s.paymentStatus === "Paid" ||
+        (s.paymentStatusDisplay || "").toUpperCase() === "PAID" ||
+        s.billingStatus === "Authorized Exception" ||
+        Boolean((s as any).authorizedException)
+    )
+    const isPaid = ((isLabSettled && isRadSettled) || settledOnConsolidatedBill) && allItems.length > 0
+
+    const lastBillPayment = bill?.payments && bill.payments.length > 0 ? bill.payments[bill.payments.length - 1] : undefined
+    // Receipt number and time come from the payment that was actually recorded; nothing is made up.
+    const receiptNo =
+      group.radStudies.find((s) => s.paidReceiptNo)?.paidReceiptNo ||
+      group.labOrders.find((o) => o.billing?.receiptNo)?.billing?.receiptNo ||
+      (isPaid ? lastBillPayment?.receiptNo : undefined) ||
+      undefined
+
+    const paidAt =
+      group.radStudies.find((s) => s.paidAt)?.paidAt ||
+      group.labOrders.find((o) => o.billing?.paidAt)?.billing?.paidAt ||
+      (isPaid ? lastBillPayment?.paymentDate : undefined) ||
+      undefined
+
+    const paidToDate = ledgerCovers ? ledger!.invPaid : isPaid ? subtotal : 0
     const dueNow = isPaid ? 0 : ledgerCovers ? ledger!.invDue : subtotal
 
     // Representative ID for this consolidated entry
@@ -452,9 +460,10 @@ export default function LabBillingQueue({
       }
       if (!receiptNo) receiptNo = newReceiptNo()
 
-      // 1. Release all included Laboratory orders
-      if (selected.rawLabOrders && selected.rawLabOrders.length > 0) {
+      // 1. Release all included Laboratory orders (avoid creating a duplicate invoice when already settled via consolidated OP bill)
+      if ((!bill || toPay === 0) && selected.rawLabOrders && selected.rawLabOrders.length > 0) {
         for (const labOrder of selected.rawLabOrders) {
+          if (labOrder.billing?.status === "Paid") continue
           try {
             await LabOrderDatabase.markBilled(labOrder.id, {
               mode: mode as any,

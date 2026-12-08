@@ -14,6 +14,7 @@
  */
 
 import { BillingDatabase, RadiologyStudyRecord } from "./billingDb"
+import { volatileClearPrefix, volatileGetItem, volatileRemoveItem, volatileSetItem } from "../lib/volatileStore"
 import { db } from "./db"
 import { AuditDatabase } from "./auditDb"
 import { LabOrderDatabase } from "./labOrdersDb"
@@ -156,8 +157,7 @@ export class RadiologyWorkflowDb {
     const targetId = study.id
     if (
       targetId &&
-      typeof window !== "undefined" &&
-      localStorage.getItem(`hospai_rad_rep_status_${targetId}`) === "Correction Required"
+      volatileGetItem(`hospai_rad_rep_status_${targetId}`) === "Correction Required"
     ) {
       return "Correction Required"
     }
@@ -227,7 +227,7 @@ export class RadiologyWorkflowDb {
       study.sentToReporting ||
       (study.status && String(study.status).toUpperCase() === "SENT FOR REPORTING") ||
       (study as any).workflowStatus === "SENT_TO_REPORTING" ||
-      (study.id && typeof window !== "undefined" && localStorage.getItem(`hospai_rad_sent_${study.id}`) === "true")
+      (study.id && volatileGetItem(`hospai_rad_sent_${study.id}`) === "true")
     ) {
       return "Awaiting Report"
     }
@@ -633,8 +633,8 @@ export class RadiologyWorkflowDb {
         try {
           const ws = String((ext as any).workflowStatus || "").toUpperCase()
           const rs = String((ext as any).reportStatus || "")
-          const sentFlag = Boolean(study.id) && typeof window !== "undefined" && window.localStorage.getItem(`hospai_rad_sent_${study.id}`) === "true"
-          const stageFlag = Boolean(study.id) && typeof window !== "undefined" ? window.localStorage.getItem(`hospai_rad_stage_${study.id}`) : null
+          const sentFlag = Boolean(study.id) && volatileGetItem(`hospai_rad_sent_${study.id}`) === "true"
+          const stageFlag = Boolean(study.id) ? volatileGetItem(`hospai_rad_stage_${study.id}`) : null
           if (normStatus !== "DONE") {
             if (
               (ext as any).sentToReporting ||
@@ -1185,8 +1185,8 @@ export class RadiologyWorkflowDb {
     const updated = BillingDatabase.updateRadiologyStudy(study.id || studyId, updatePayload)
 
     try {
-      localStorage.setItem(`hospai_rad_stage_${study.id || studyId}`, "2")
-      if (study.id) localStorage.setItem(`hospai_rad_stage_${study.id}`, "2")
+      volatileSetItem(`hospai_rad_stage_${study.id || studyId}`, "2")
+      if (study.id) volatileSetItem(`hospai_rad_stage_${study.id}`, "2")
     } catch {}
 
     AuditDatabase.logEvent(
@@ -1317,8 +1317,8 @@ export class RadiologyWorkflowDb {
     })
 
     try {
-      localStorage.setItem(`hospai_rad_stage_${study.id || studyId}`, "3")
-      if (study.id) localStorage.setItem(`hospai_rad_stage_${study.id}`, "3")
+      volatileSetItem(`hospai_rad_stage_${study.id || studyId}`, "3")
+      if (study.id) volatileSetItem(`hospai_rad_stage_${study.id}`, "3")
     } catch {}
 
     AuditDatabase.logEvent(
@@ -1409,8 +1409,8 @@ export class RadiologyWorkflowDb {
     } as any)
 
     try {
-      localStorage.setItem(`hospai_rad_sent_${study.id || studyId}`, "true")
-      if (study.id) localStorage.setItem(`hospai_rad_sent_${study.id}`, "true")
+      volatileSetItem(`hospai_rad_sent_${study.id || studyId}`, "true")
+      if (study.id) volatileSetItem(`hospai_rad_sent_${study.id}`, "true")
     } catch {}
 
     // Initialize and persist corresponding reporting entry in RadiologyTemplateDatabase
@@ -1538,9 +1538,9 @@ export class RadiologyWorkflowDb {
 
     if (data.isFinal) {
       try {
-        localStorage.removeItem(`hospai_rad_rep_status_${targetId}`)
-        if (study.id) localStorage.removeItem(`hospai_rad_rep_status_${study.id}`)
-        if (study.umr) localStorage.removeItem(`hospai_rad_rep_status_${study.umr}`)
+        volatileRemoveItem(`hospai_rad_rep_status_${targetId}`)
+        if (study.id) volatileRemoveItem(`hospai_rad_rep_status_${study.id}`)
+        if (study.umr) volatileRemoveItem(`hospai_rad_rep_status_${study.umr}`)
       } catch {}
     }
 
@@ -1828,9 +1828,9 @@ export class RadiologyWorkflowDb {
     } as any)
 
     try {
-      localStorage.removeItem(`hospai_rad_rep_status_${targetId}`)
-      if (study.id) localStorage.removeItem(`hospai_rad_rep_status_${study.id}`)
-      if (study.umr) localStorage.removeItem(`hospai_rad_rep_status_${study.umr}`)
+      volatileRemoveItem(`hospai_rad_rep_status_${targetId}`)
+      if (study.id) volatileRemoveItem(`hospai_rad_rep_status_${study.id}`)
+      if (study.umr) volatileRemoveItem(`hospai_rad_rep_status_${study.umr}`)
     } catch { }
 
     AuditDatabase.logEvent(
@@ -1888,9 +1888,9 @@ export class RadiologyWorkflowDb {
     } as any)
 
     try {
-      localStorage.setItem(`hospai_rad_rep_status_${targetId}`, "Correction Required")
-      if (study.id) localStorage.setItem(`hospai_rad_rep_status_${study.id}`, "Correction Required")
-      if (study.umr) localStorage.setItem(`hospai_rad_rep_status_${study.umr}`, "Correction Required")
+      volatileSetItem(`hospai_rad_rep_status_${targetId}`, "Correction Required")
+      if (study.id) volatileSetItem(`hospai_rad_rep_status_${study.id}`, "Correction Required")
+      if (study.umr) volatileSetItem(`hospai_rad_rep_status_${study.umr}`, "Correction Required")
     } catch { }
 
     AuditDatabase.logEvent(
@@ -2284,16 +2284,9 @@ export class RadiologyWorkflowDb {
    */
   static resetToFreshState(): void {
     try {
-      if (typeof window !== "undefined") {
-        const keysToRemove: string[] = []
-        for (let i = 0; i < window.localStorage.length; i++) {
-          const key = window.localStorage.key(i)
-          if (key && (key.startsWith("hospai_rad_") || key.startsWith("rad_report_") || key === "hosp_rad_studies_v1")) {
-            keysToRemove.push(key)
-          }
-        }
-        keysToRemove.forEach((k) => window.localStorage.removeItem(k))
-      }
+      volatileClearPrefix("hospai_rad_")
+      volatileClearPrefix("rad_report_")
+      volatileRemoveItem("hosp_rad_studies_v1")
 
       const freshStudies: RadiologyStudyRecord[] = []
 

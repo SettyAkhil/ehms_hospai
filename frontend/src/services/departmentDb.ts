@@ -5,6 +5,7 @@
  */
 
 import { apiFetch } from "../lib/api"
+import { volatileGetItem, volatileSetItem } from "../lib/volatileStore"
 
 export interface DepartmentItem {
   id: number | string
@@ -53,7 +54,7 @@ export class DepartmentDatabase {
   static getDepartments(): DepartmentItem[] {
     if (typeof window === "undefined") return []
     try {
-      const stored = window.localStorage.getItem(STORAGE_KEY_DEPARTMENTS)
+      const stored = volatileGetItem(STORAGE_KEY_DEPARTMENTS)
       if (!stored) {
         return []
       }
@@ -67,7 +68,7 @@ export class DepartmentDatabase {
   static saveDepartments(departments: DepartmentItem[]): void {
     if (typeof window === "undefined") return
     try {
-      window.localStorage.setItem(STORAGE_KEY_DEPARTMENTS, JSON.stringify(departments))
+      volatileSetItem(STORAGE_KEY_DEPARTMENTS, JSON.stringify(departments))
       this.notifyChange("save_all")
     } catch (e) {
       console.error("Failed to save departments", e)
@@ -96,7 +97,7 @@ export class DepartmentDatabase {
           created_at: d.created_at,
         }))
         if (typeof window !== "undefined") {
-          window.localStorage.setItem(STORAGE_KEY_DEPARTMENTS, JSON.stringify(mapped))
+          volatileSetItem(STORAGE_KEY_DEPARTMENTS, JSON.stringify(mapped))
           this.notifyChange("synced")
         }
         return mapped

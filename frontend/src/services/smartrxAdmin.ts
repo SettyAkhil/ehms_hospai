@@ -28,7 +28,7 @@ export interface Me { can_review: boolean; can_approve: boolean; is_admin: boole
 export const getMe = () => call<Me>("/api/smartrx/me")
 
 // ── the form ─────────────────────────────────────────────────────────────────────────────────
-export type RuleKind = "dose_limit" | "interaction" | "reproductive_risk" | "antibiotic_policy" | "clinical_rule" | "treatment_option" | "hepatic_rule"
+export type RuleKind = "dose_limit" | "interaction" | "reproductive_risk" | "antibiotic_policy" | "clinical_rule" | "treatment_option" | "hepatic_rule" | "prescribing_cascade" | "baseline_condition"
 export interface KindSchema { fields: string[]; required: string[]; enums: Record<string, string[]>; numeric: string[]; india_only: boolean }
 export type Schema = Record<RuleKind, KindSchema> & { _engine_parameters: string[] }
 export const getSchema = () => call<Schema>("/api/smartrx/review/schema")
@@ -41,6 +41,8 @@ export const KIND_LABELS: Record<RuleKind, string> = {
   clinical_rule: "Clinical rule (kidney, pregnancy, lab, route…)",
   treatment_option: "Treatment option for a diagnosis (shown to doctors as reference)",
   hepatic_rule: "Liver impairment rule",
+  prescribing_cascade: "Prescribing cascade rule (drug-induced side effect)",
+  baseline_condition: "Congenital / baseline condition rule",
 }
 
 // ── guideline library ──────────────────────────────────────────────────────────────────────────
@@ -105,3 +107,20 @@ export const setFormulary = (drug: string, status: string, note: string, alterna
 export const deleteFormulary = (id: number) => call<{ removed: boolean }>(`/api/smartrx/hospital/formulary/${id}`, json("DELETE"))
 export const setAntibioticPolicy = (drug: string, tier: string, restricted_to: string) =>
   call<{ drug: string }>("/api/smartrx/hospital/antibiotic-policy", json("PUT", { drug, tier, restricted_to, requires_justification: true }))
+
+// ── same-class duplicate therapy policy (UC-1.2) ─────────────────────────────────────────────────
+export interface DrugClassPolicyRow {
+  class_code: string
+  class_name: string
+  kind: string
+  status: string
+  alert_on_duplicate: boolean
+  duplicate_severity: "critical" | "warning" | "info"
+  duplicate_note: string | null
+  member_count: number
+}
+export const listDrugClasses = () => call<{ items: DrugClassPolicyRow[] }>("/api/smartrx/classes")
+export const setClassDuplicatePolicy = (
+  class_code: string,
+  body: { alert_on_duplicate: boolean; duplicate_severity?: "critical" | "warning" | "info"; duplicate_note?: string | null },
+) => call<DrugClassPolicyRow>(`/api/smartrx/classes/${encodeURIComponent(class_code)}/duplicate-policy`, json("PATCH", body))

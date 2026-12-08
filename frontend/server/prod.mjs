@@ -23,6 +23,7 @@
 import http from "node:http"
 import fs from "node:fs"
 import path from "node:path"
+import zlib from "node:zlib"
 import { fileURLToPath } from "node:url"
 import express from "express"
 import { createKvSync } from "./sync/kvSync.mjs"
@@ -170,6 +171,51 @@ if (fs.existsSync(path.join(OCR_DIST, "index.html"))) {
 // ── the app ──────────────────────────────────────────────────────────────────
 // Hashed assets never change, so they cache for a year; index.html is never cached, which is what
 // lets an open tab pick up a new release (and avoids stale lazy-chunk 404s).
+// Pre-compress compressible static assets in memory (gzip) so initial loads over tunnels are ~3x faster.
+const gzipCache = new Map()
+const MIME_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+}
+app.use((req, res, next) => {
+  if (req.method !== "GET" && req.method !== "HEAD") return next()
+  if (req.url.startsWith("/hms-api") || req.url.startsWith("/sync-api") || req.url.startsWith("/vllm-api") || req.url.startsWith("/keppler-ocr")) return next()
+  const acceptEnc = String(req.headers["accept-encoding"] || "")
+  if (!acceptEnc.includes("gzip")) return next()
+
+  const cleanPath = req.path === "/" ? "/index.html" : req.path
+  const filePath = path.resolve(DIST, `.${cleanPath}`)
+  if (!filePath.startsWith(DIST)) return next()
+  const ext = path.extname(filePath).toLowerCase()
+  const mime = MIME_TYPES[ext]
+  if (!mime) return next()
+
+  let gz = gzipCache.get(filePath)
+  if (!gz) {
+    try {
+      if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) return next()
+      const raw = fs.readFileSync(filePath)
+      gz = zlib.gzipSync(raw, { level: 6 })
+      if (filePath.includes(`${path.sep}assets${path.sep}`)) gzipCache.set(filePath, gz)
+    } catch {
+      return next()
+    }
+  }
+  res.setHeader("Content-Type", mime)
+  res.setHeader("Content-Encoding", "gzip")
+  res.setHeader("Vary", "Accept-Encoding")
+  if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+    res.setHeader("Cache-Control", "public, max-age=31536000, immutable")
+  } else {
+    res.setHeader("Cache-Control", "no-cache")
+  }
+  res.end(req.method === "HEAD" ? undefined : gz)
+})
+
 app.use(
   express.static(DIST, {
     index: false,

@@ -3,7 +3,7 @@ import { ACTIVE_DOCTORS, MasterDoctor } from "../services/doctorMaster"
 import { doesDoctorMatchEncounter, isUnassignedDoctor } from "../services/doctorPortalDb"
 import { notifyPatientCalledToNurse } from "../services/patientMessaging"
 import { Icon } from "./icons"
-import { db, DBOPEncounter, DBPatient, hasRecordedVitals } from "../services/db"
+import { db, DBOPEncounter, DBPatient, hasRecordedVitals, isHeldForPayment } from "../services/db"
 
 interface OPManagementProps {
   onNavigateToOPWorkflow?: (encId: string, step?: number) => void
@@ -177,10 +177,11 @@ export default function OPManagement({
 
         const waitingCount = deptEncounters.filter(
           (e) =>
-            e.status === "In Queue" ||
-            e.status === "Registered" ||
-            e.status === "Awaiting Doctor" ||
-            e.status === "Doctor Assigned",
+            !isHeldForPayment(e) &&
+            (e.status === "In Queue" ||
+              e.status === "Registered" ||
+              e.status === "Awaiting Doctor" ||
+              e.status === "Doctor Assigned"),
         ).length
 
         const inConsultCount = deptEncounters.filter(

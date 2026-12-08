@@ -13,6 +13,7 @@ import { BillingDatabase, RadiologyStudyRecord } from "./billingDb"
 import { RadiologyWorkflowDb, ExtendedRadiologyRecord } from "./radiologyWorkflowDb"
 import { db } from "./db"
 import { RADIOLOGY_MODALITIES } from "./radiologyTariffsData"
+import { volatileClearPrefix, volatileGetItem, volatileReadJson, volatileRemoveItem, volatileWriteJson } from "../lib/volatileStore"
 import { getCanonicalRadiologyModality } from "../utils/testClassifier"
 
 export type RadiologyAppointmentStatus =
@@ -121,7 +122,7 @@ export class UniversalRadiologyDb {
     if (typeof window === "undefined" || this.channel) return
     try {
       this.channel = new BroadcastChannel(RAD_CHANNEL)
-      this.channel.onmessage = () => this.notify()
+      this.channel.onmessage = () => this.listeners.forEach((fn) => fn())
     } catch {}
   }
 
@@ -140,11 +141,7 @@ export class UniversalRadiologyDb {
 
   // ── Equipment Suites ──────────────────────────────────────────────────────────
   public static getSuites(): RadiologySuite[] {
-    let suites: RadiologySuite[] = []
-    try {
-      const data = localStorage.getItem(STORAGE_KEY_SUITES)
-      if (data) suites = JSON.parse(data)
-    } catch {}
+    let suites: RadiologySuite[] = volatileReadJson<RadiologySuite[]>(STORAGE_KEY_SUITES, [])
     if (!Array.isArray(suites)) suites = []
 
     // Dynamic verification: a suite can only be "In Use" if there is an actual live study currently scanning
@@ -193,9 +190,7 @@ export class UniversalRadiologyDb {
       })
 
       if (hasChanged) {
-        try {
-          localStorage.setItem(STORAGE_KEY_SUITES, JSON.stringify(validatedSuites))
-        } catch {}
+        volatileWriteJson(STORAGE_KEY_SUITES, validatedSuites)
       }
       return validatedSuites
     } catch {
@@ -220,10 +215,8 @@ export class UniversalRadiologyDb {
   }
 
   public static saveSuites(suites: RadiologySuite[]): void {
-    try {
-      localStorage.setItem(STORAGE_KEY_SUITES, JSON.stringify(suites))
-      this.notify()
-    } catch {}
+    volatileWriteJson(STORAGE_KEY_SUITES, suites)
+    this.notify()
   }
 
   public static updateSuiteStatus(id: string, status: SuiteOperationalStatus, notes?: string): void {
@@ -244,18 +237,12 @@ export class UniversalRadiologyDb {
 
   // ── Appointments & Scheduling ─────────────────────────────────────────────────
   public static getAppointments(): RadiologyAppointment[] {
-    try {
-      const data = localStorage.getItem(STORAGE_KEY_APPOINTMENTS)
-      if (data) return JSON.parse(data)
-    } catch {}
-    return []
+    return volatileReadJson<RadiologyAppointment[]>(STORAGE_KEY_APPOINTMENTS, [])
   }
 
   public static saveAppointments(appts: RadiologyAppointment[]): void {
-    try {
-      localStorage.setItem(STORAGE_KEY_APPOINTMENTS, JSON.stringify(appts))
-      this.notify()
-    } catch {}
+    volatileWriteJson(STORAGE_KEY_APPOINTMENTS, appts)
+    this.notify()
   }
 
   public static createAppointment(appt: Omit<RadiologyAppointment, "id" | "createdAt" | "updatedAt">): RadiologyAppointment {
@@ -308,21 +295,19 @@ export class UniversalRadiologyDb {
   // ── Exceptions Queue ──────────────────────────────────────────────────────────
   public static getExceptions(): RadiologyException[] {
     try {
-      const data = localStorage.getItem(STORAGE_KEY_EXCEPTIONS)
+      const data = volatileGetItem(STORAGE_KEY_EXCEPTIONS)
       if (data) return JSON.parse(data)
     } catch {}
 
     // Auto-derive exceptions from unverified/incomplete or overdue studies
     const derived = this.deriveExceptionsFromLiveStudies()
-    this.saveExceptions(derived)
+    volatileWriteJson(STORAGE_KEY_EXCEPTIONS, derived)
     return derived
   }
 
   public static saveExceptions(exceptions: RadiologyException[]): void {
-    try {
-      localStorage.setItem(STORAGE_KEY_EXCEPTIONS, JSON.stringify(exceptions))
-      this.notify()
-    } catch {}
+    volatileWriteJson(STORAGE_KEY_EXCEPTIONS, exceptions)
+    this.notify()
   }
 
   public static createException(ex: Omit<RadiologyException, "id" | "timestamp" | "status">): RadiologyException {
@@ -431,38 +416,14 @@ export class UniversalRadiologyDb {
 
   // ── Audit Events ──────────────────────────────────────────────────────────────
   public static getAuditEvents(): RadiologyAuditEvent[] {
-    try {
-      const data = localStorage.getItem(STORAGE_KEY_AUDIT)
-      if (data) {
-        let parsed: RadiologyAuditEvent[] = JSON.parse(data)
-        const activeStudies = RadiologyWorkflowDb.getStudies()
-
-        const isMockEvent = (ev: RadiologyAuditEvent): boolean => {
-          if (!ev || !ev.id) return true
-          const id = String(ev.id || "").toLowerCase()
-          const actor = String(ev.actor || "").toLowerCase()
-          if (id.includes("demo") || id.includes("mock") || actor.includes("demo")) {
-            return true
-          }
-          return false
-        }
-
-        const validEvents = parsed.filter((ev) => !isMockEvent(ev))
-        if (validEvents.length !== parsed.length) {
-          try {
-            localStorage.setItem(STORAGE_KEY_AUDIT, JSON.stringify(validEvents))
-          } catch {}
-        }
-
-        return validEvents.sort((a, b) => {
-          const timeA = new Date(a.timestamp || 0).getTime()
-          const timeB = new Date(b.timestamp || 0).getTime()
-          if (timeA !== timeB) return timeB - timeA // Latest department activity first
-          return (b.id || "").localeCompare(a.id || "")
-        })
-      }
-    } catch {}
-    return []
+    const parsed = volatileReadJson<RadiologyAuditEvent[]>(STORAGE_KEY_AUDIT, [])
+    if (!parsed.length) return []
+    return parsed.sort((a, b) => {
+      const timeA = new Date(a.timestamp || 0).getTime()
+      const timeB = new Date(b.timestamp || 0).getTime()
+      if (timeA !== timeB) return timeB - timeA
+      return (b.id || "").localeCompare(a.id || "")
+    })
   }
 
   public static logAudit(event: Omit<RadiologyAuditEvent, "id" | "timestamp">): void {
@@ -473,10 +434,8 @@ export class UniversalRadiologyDb {
       timestamp: new Date().toISOString(),
     }
     list.unshift(newEv)
-    try {
-      localStorage.setItem(STORAGE_KEY_AUDIT, JSON.stringify(list.slice(0, 300)))
-      this.notify()
-    } catch {}
+    volatileWriteJson(STORAGE_KEY_AUDIT, list.slice(0, 300))
+    this.notify()
   }
 
   // ── Analytics & KPI Engine ────────────────────────────────────────────────────
@@ -629,21 +588,12 @@ export class UniversalRadiologyDb {
    */
   public static resetToFreshState(): void {
     try {
-      if (typeof window !== "undefined") {
-        window.localStorage.removeItem(STORAGE_KEY_APPOINTMENTS)
-        window.localStorage.removeItem(STORAGE_KEY_SUITES)
-        window.localStorage.removeItem(STORAGE_KEY_EXCEPTIONS)
-        window.localStorage.removeItem(STORAGE_KEY_AUDIT)
-
-        const keysToRemove: string[] = []
-        for (let i = 0; i < window.localStorage.length; i++) {
-          const key = window.localStorage.key(i)
-          if (key && (key.startsWith("hospai_rad_") || key.startsWith("rad_report_"))) {
-            keysToRemove.push(key)
-          }
-        }
-        keysToRemove.forEach((k) => window.localStorage.removeItem(k))
-      }
+      volatileRemoveItem(STORAGE_KEY_APPOINTMENTS)
+      volatileRemoveItem(STORAGE_KEY_SUITES)
+      volatileRemoveItem(STORAGE_KEY_EXCEPTIONS)
+      volatileRemoveItem(STORAGE_KEY_AUDIT)
+      volatileClearPrefix("hospai_rad_")
+      volatileClearPrefix("rad_report_")
 
       this.saveSuites(INITIAL_SUITES)
       RadiologyWorkflowDb.resetToFreshState()

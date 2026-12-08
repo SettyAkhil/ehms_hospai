@@ -11,6 +11,7 @@ from core.storage import ObjectStorage
 from core.whatsapp import send_whatsapp_message
 from core.sms import send_sms_message
 from utils.database import (
+    for_hospital,
     get_bulk_import_job_internal,
     get_whatsapp_broadcast_internal,
     update_bulk_import_job,
@@ -156,7 +157,8 @@ that don't map to any target field. Do not invent target fields outside the list
 
 
 @shared_task
-def suggest_mapping_task(job_id):
+@for_hospital
+def suggest_mapping_task(job_id, hospital_id=None):
     """Guess the column mapping (LLM, falling back to keyword heuristics) and, as long as a
     phone column was found, import immediately -- no manual per-column review step. A file
     with hundreds/thousands of rows and unclear headers isn't something a user can usefully
@@ -207,7 +209,8 @@ def suggest_mapping_task(job_id):
 
 
 @shared_task
-def import_rows_task(job_id, confirmed_mapping):
+@for_hospital
+def import_rows_task(job_id, confirmed_mapping, hospital_id=None):
     job = get_bulk_import_job_internal(job_id)
     if not job:
         return
@@ -286,7 +289,8 @@ def import_rows_task(job_id, confirmed_mapping):
 
 
 @shared_task
-def extract_document_task(job_id):
+@for_hospital
+def extract_document_task(job_id, hospital_id=None):
     job = get_bulk_import_job_internal(job_id)
     if not job:
         return
@@ -323,7 +327,8 @@ def _render_broadcast_message(template, recipient):
 
 
 @shared_task
-def send_broadcast_task(broadcast_id):
+@for_hospital
+def send_broadcast_task(broadcast_id, hospital_id=None):
     """Sends one message per recipient captured on the broadcast row at send
     time (see create_whatsapp_broadcast), over broadcast["channel"]
     ("whatsapp" or "sms" -- see core/whatsapp.py and core/sms.py). Per-

@@ -30,6 +30,7 @@ from utils.database import (
     list_admin_specialties,
     get_connection,
     _to_sql_params,
+    is_maintenance_mode,
 )
 from core.auth import ASSIGNABLE_MODULES, verify_password
 
@@ -39,8 +40,14 @@ auth_bp = Blueprint("auth", __name__)
 @auth_bp.get("/api/auth/login-summary")
 @limiter.limit("60 per minute")
 def login_summary():
-    summary = get_login_summary(hospital_id=request_hospital_id())
-    return jsonify({**summary, "available_modules": len(ASSIGNABLE_MODULES), "security": "Server-side RBAC"})
+    hospital_id = request_hospital_id()
+    summary = get_login_summary(hospital_id=hospital_id)
+    return jsonify({
+        **summary,
+        "available_modules": len(ASSIGNABLE_MODULES),
+        "security": "Server-side RBAC",
+        "maintenance_mode": is_maintenance_mode(hospital_id),
+    })
 
 
 @auth_bp.get("/api/auth/login-roles")
@@ -129,6 +136,20 @@ def login():
         }
         log_audit_event("login_failed", "auth", payload.get("username"), {"reason": "account_rejected"})
         return jsonify(user), 403
+
+    is_admin_account = (
+        str(user.get("user_type") or "").strip().lower() == "admin"
+        or str(user.get("role_key") or "").strip().upper() in ("ROLE_ADMIN", "SUPER_ADMIN")
+        or str(user.get("username") or "").strip().lower() == "admin"
+    )
+    if is_maintenance_mode(user.get("hospital_id") or hospital_id) and not is_admin_account:
+        g.current_user = user
+        log_audit_event("login_blocked_maintenance", "auth", str(user["id"]), {"reason": "maintenance_mode"})
+        return jsonify({
+            "error": "System is currently in Maintenance Mode. Please contact Admin.",
+            "maintenance_mode": True,
+        }), 503
+
     g.current_user = user
     log_audit_event("login", "auth", str(user["id"]), {"result": "success"})
     session_token, _expires_at = create_session(

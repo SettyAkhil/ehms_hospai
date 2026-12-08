@@ -6,6 +6,7 @@
  */
 
 import { INITIAL_RADIOLOGY_TARIFFS, RADIOLOGY_MODALITIES } from "./radiologyTariffsData"
+import { volatileGetItem, volatileSetItem } from "../lib/volatileStore"
 export { RADIOLOGY_MODALITIES }
 
 export type DiagnosticDepartment =
@@ -77,7 +78,7 @@ export class DiagnosticTariffDatabase {
 
   private static load(): DiagnosticTariffItem[] {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY_DIAGNOSTIC_TARIFFS)
+      const raw = volatileGetItem(STORAGE_KEY_DIAGNOSTIC_TARIFFS)
       if (raw) {
         if (raw === this.cacheRaw) return this.cacheList
         const parsed: DiagnosticTariffItem[] = JSON.parse(raw)
@@ -103,7 +104,7 @@ export class DiagnosticTariffDatabase {
 
   private static save(items: DiagnosticTariffItem[]): void {
     try {
-      localStorage.setItem(STORAGE_KEY_DIAGNOSTIC_TARIFFS, JSON.stringify(items))
+      volatileSetItem(STORAGE_KEY_DIAGNOSTIC_TARIFFS, JSON.stringify(items))
       this.notify()
     } catch {}
   }

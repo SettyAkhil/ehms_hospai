@@ -126,22 +126,15 @@ export interface IpOrder {
 
 // ── storage ──────────────────────────────────────────────────────────────────
 
+import { volatileReadJson, volatileWriteJson } from "../lib/volatileStore"
+
 function read<T>(key: string): T[] {
-  try {
-    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(key) : null
-    const v = raw ? JSON.parse(raw) : []
-    return Array.isArray(v) ? (v as T[]) : []
-  } catch {
-    return []
-  }
+  const v = volatileReadJson<T[]>(key, [])
+  return Array.isArray(v) ? v : []
 }
 
 function write<T>(key: string, list: T[]) {
-  try {
-    localStorage.setItem(key, JSON.stringify(list))
-  } catch {
-    /* quota: keep working */
-  }
+  volatileWriteJson(key, list)
   listeners.forEach((l) => l())
   try {
     window.dispatchEvent(new Event(IP_CARE_EVENT))
@@ -475,16 +468,7 @@ export function setCurrentActor(a: { id: string; name: string; role: string } | 
 /** Who is signed in on this screen (for "recorded by"). */
 export function currentActor(): { id: string; name: string; role: string } {
   if (actorOverride && actorOverride.name) return actorOverride
-  try {
-    const u = JSON.parse(localStorage.getItem("hospai_current_user") || "null")
-    return {
-      id: String(u?.profile?.staffId || u?.profile?.id || u?.user || ""),
-      name: String(u?.name || u?.profile?.name || u?.user || "Staff"),
-      role: String(u?.role || u?.profile?.role || ""),
-    }
-  } catch {
-    return { id: "", name: "Staff", role: "" }
-  }
+  return { id: "", name: "Staff", role: "" }
 }
 
 const HOURS_QUIET = 8

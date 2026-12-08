@@ -6,6 +6,8 @@ import pytest
 from test_smartrx_api import authed, client, db  # noqa: F401  (fixtures)
 from utils.database import get_connection, register_op_visit
 
+pytestmark = pytest.mark.usefixtures("hospital_one")   # these call the data layer directly, as a request for hospital 1 would
+
 DESK = ["patients.read", "patients.registration.write", "patients.appointments.write", "billing.read", "billing.invoices.write", "op.read", "op.schedules.write"]
 NURSE = ["patients.read", "op.read", "patients.clinical.write"]      # no op.schedules.write: this is what a ward nurse or doctor holds
 VISITOR = ["patients.read", "op.read"]

@@ -22,13 +22,16 @@ try:
         update_admin_user,
     )
 
-    with get_connection() as _c:
+    with get_connection(tenant=None) as _c:      # a connectivity probe: no hospital is meant
         _c.cursor().execute("SELECT 1")
     DB_OK = True
 except Exception:  # no database in this environment
     DB_OK = False
 
-pytestmark = pytest.mark.skipif(not DB_OK, reason="needs a reachable PostgreSQL (DATABASE_URL)")
+pytestmark = [
+    pytest.mark.skipif(not DB_OK, reason="needs a reachable PostgreSQL (DATABASE_URL)"),
+    pytest.mark.usefixtures("hospital_one"),   # direct data-layer calls act as a request for hospital 1 would
+]
 
 PASSWORD = "Zx9!kQ2#mV7pLw"
 ALL_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
@@ -42,11 +45,13 @@ def _hhmm(delta_minutes=0):
 def app_client():
     import app as app_module
     from core.auth import seed_initial_access_roles
-    from utils.database import init_database
+    from utils.database import init_database, owner_scope
 
-    # `app` skips its startup setup under pytest, so build the schema and role templates here (idempotent).
+    # `app` skips its startup setup under pytest, so build the schema and role templates here (idempotent), as the owner,
+    # like the real start-up does.
     init_database()
-    seed_initial_access_roles()
+    with owner_scope():
+        seed_initial_access_roles()
     app_module.app.config["TESTING"] = True  # skips the CSRF check, as the other API tests do
     return app_module.app
 

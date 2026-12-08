@@ -904,7 +904,7 @@ def create_availability_notification(
                     details.get("patient_name", "Availability Alert") if details else "Availability Alert",
                     department or "OP",
                     department or "Administration",
-                    "Administration",
+                    "admin",
                     message,
                     f"avail_{event_type}_{doctor_name or department}",
                     "Urgent" if severity == "critical" else "High",

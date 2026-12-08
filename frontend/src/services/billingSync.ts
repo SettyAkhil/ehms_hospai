@@ -101,11 +101,7 @@ let lastSignature = ""
 let lastForbiddenToken: string | null = null
 
 function currentAuthToken(): string {
-  try {
-    return typeof window !== "undefined" ? (window.localStorage.getItem("ehms_auth_token") || "cookie") : ""
-  } catch {
-    return "cookie"
-  }
+  return typeof window !== "undefined" ? "cookie" : ""
 }
 
 const listeners = new Set<() => void>()
@@ -280,7 +276,13 @@ function toClaim(inv: ServerInvoice, p: ServerPatient, payments: ServerPayment[]
   return {
     id: `SRV-${inv.id}`,
     invoiceNo: inv.invoice_no,
-    encounterId: inv.encounter_id != null ? String(inv.encounter_id) : undefined,
+    encounterId:
+      inv.encounter_id != null
+        ? String(inv.encounter_id)
+        : inv.appointment_id != null
+          ? `ENC-${inv.patient_id}-${inv.appointment_id}`
+          : undefined,
+    serverAppointmentId: inv.appointment_id ?? undefined,
     patientId: inv.patient_id,
     patientName: name || inv.patient_id,
     mrn: inv.patient_id,
@@ -488,7 +490,7 @@ export function syncServerBilling(): Promise<boolean> {
       next.push(toRunningClaim(bed))
     }
     const signature = JSON.stringify(
-      next.map((c) => [c.id, c.totalAmount, c.amountPaid, c.balanceDue, c.status, c.patientName, c.items.length, c.payments.length, c.insuranceProvider]),
+      next.map((c) => [c.id, c.encounterId, c.totalAmount, c.amountPaid, c.balanceDue, c.status, c.patientName, c.items.length, c.payments.length, c.insuranceProvider]),
     )
     const changed = signature !== lastSignature
     lastSignature = signature

@@ -19,7 +19,8 @@ from utils.database import get_connection
 
 from . import allergy as allergy_mod
 from . import context as context_mod
-from . import engine, guidelines, knowledge, quotes, review, treatment
+from ai import guard as ai_guard
+from . import engine, explanation, guidelines, knowledge, quotes, review, treatment, vocabulary
 from .config import ENGINE_VERSION
 from .knowledge import KnowledgeUnavailable, get_knowledge
 from .review import ReviewError
@@ -163,6 +164,71 @@ def evaluate_prescription():
         result["patient_id"] = payload["patient_id"]
         _log_evaluation(cur, hospital_id, payload, result, int((time.perf_counter() - started) * 1000))
     return jsonify(result)
+
+
+@smartrx_bp.route("/api/smartrx/explain", methods=["POST"])
+@require_permissions("patients.read")
+@limiter.limit("200 per minute", key_func=_session_key)
+def explain_prescription():
+    """
+    Build grounded SmartRx explanation input from patient_context + prescription,
+    validate any candidate AI output against the post-call validator, and return
+    the schema-compliant report (falling back to deterministic rule text on rejection).
+    """
+    payload = request.get_json(silent=True) or {}
+    patient_context = payload.get("patient_context") or {}
+    prescription = payload.get("prescription") or []
+    if not isinstance(prescription, list):
+        return jsonify({"status": "error", "error": "prescription must be a list"}), 400
+
+    hospital_id = current_hospital_id()
+    antibiogram_rows = []
+    try:
+        with get_connection() as conn:
+            cur = conn.cursor()
+            _ensure_pilot_tables(cur)
+            cur.execute("""
+                SELECT organism, antibiotic, susceptibility_pct
+                FROM smartrx.hospital_antibiogram
+                WHERE hospital_id = %s
+            """, (hospital_id,))
+            antibiogram_rows = [
+                {"organism": r[0], "antibiotic": r[1], "susceptibility_pct": float(r[2])}
+                for r in cur.fetchall()
+            ]
+            conn.commit()
+    except Exception:
+        antibiogram_rows = []
+
+    input_json = explanation.build_explanation_input(
+        patient_context=patient_context,
+        prescription=prescription,
+        engine_findings=payload.get("engine_findings"),
+        candidate_alternatives=payload.get("candidate_alternatives"),
+        review_id=payload.get("review_id"),
+        antibiogram_rows=antibiogram_rows,
+    )
+    explained = explanation.explain_with_validation(
+        input_json=input_json,
+        candidate_output=payload.get("candidate_output"),
+    )
+    return jsonify({
+        "status": "ok",
+        "review_id": input_json["review_id"],
+        "input": input_json,
+        **explained,
+    })
+
+
+@smartrx_bp.route("/api/smartrx/explain/spec", methods=["GET"])
+@require_permissions("patients.read")
+def explain_spec():
+    """Return the grounded SmartRx explanation system prompt and curated evidence registry."""
+    return jsonify({
+        "status": "ok",
+        "system_prompt": explanation.SMARTRX_EXPLANATION_SYSTEM_PROMPT,
+        "evidence_registry": explanation.CURATED_EVIDENCE_REGISTRY,
+    })
 
 
 def _is_rule_reviewer():
@@ -430,6 +496,365 @@ def set_antibiotic_policy():
     return jsonify({"drug": kb.moiety_label(moiety), "tier": data["tier"]})
 
 
+def _ensure_pilot_tables(cur):
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS smartrx.hospital_antibiogram (
+            id SERIAL PRIMARY KEY,
+            hospital_id INTEGER NOT NULL DEFAULT 1,
+            organism TEXT NOT NULL,
+            antibiotic TEXT NOT NULL,
+            susceptibility_pct NUMERIC(5,2) NOT NULL,
+            sample_count INTEGER DEFAULT 0,
+            effective_date DATE NOT NULL DEFAULT CURRENT_DATE,
+            updated_by TEXT,
+            updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
+            UNIQUE (hospital_id, organism, antibiotic)
+        )
+    """)
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS smartrx.doctor_decision_log (
+            id SERIAL PRIMARY KEY,
+            hospital_id INTEGER NOT NULL DEFAULT 1,
+            review_id TEXT,
+            patient_id TEXT NOT NULL,
+            encounter_id TEXT,
+            doctor_id TEXT NOT NULL,
+            decision TEXT NOT NULL CHECK (decision IN ('accept', 'modify', 'reject')),
+            justification TEXT,
+            missing_data JSONB DEFAULT '[]'::jsonb,
+            diagnosis TEXT,
+            icd10_code TEXT,
+            created_at TIMESTAMP NOT NULL DEFAULT NOW()
+        )
+    """)
+
+
+@smartrx_bp.route("/api/smartrx/hospital/antibiogram", methods=["GET", "PUT"])
+@require_permissions("patients.read")
+def hospital_antibiogram():
+    hospital_id = current_hospital_id()
+    with get_connection() as conn:
+        cur = conn.cursor()
+        _ensure_pilot_tables(cur)
+        if request.method == "GET":
+            cur.execute("""
+                SELECT id, organism, antibiotic, susceptibility_pct, sample_count, effective_date, updated_by
+                FROM smartrx.hospital_antibiogram
+                WHERE hospital_id = %s
+                ORDER BY organism, antibiotic
+            """, (hospital_id,))
+            rows = [{
+                "id": r[0], "organism": r[1], "antibiotic": r[2],
+                "susceptibility_pct": float(r[3]), "sample_count": r[4],
+                "effective_date": r[5].isoformat() if r[5] else None, "updated_by": r[6],
+            } for r in cur.fetchall()]
+            conn.commit()
+            return jsonify({"status": "ok", "items": rows, "count": len(rows)})
+
+        if not _is_rule_reviewer():
+            return jsonify({"status": "forbidden", "error": "Pharmacy/admin permission required to update antibiogram."}), 403
+        data = request.get_json(silent=True) or {}
+        organism = str(data.get("organism") or "").strip()[:120]
+        antibiotic = str(data.get("antibiotic") or "").strip()[:120]
+        if not organism or not antibiotic:
+            return jsonify({"status": "error", "error": "organism and antibiotic are required"}), 400
+        try:
+            pct = float(data.get("susceptibility_pct"))
+        except (TypeError, ValueError):
+            return jsonify({"status": "error", "error": "susceptibility_pct must be numeric"}), 400
+        samples = int(data.get("sample_count") or 0)
+        eff_date = str(data.get("effective_date") or "").strip() or None
+        user = getattr(g, "current_user", None) or {}
+        cur.execute("""
+            INSERT INTO smartrx.hospital_antibiogram
+                (hospital_id, organism, antibiotic, susceptibility_pct, sample_count, effective_date, updated_by)
+            VALUES (%s, %s, %s, %s, %s, COALESCE(%s::date, CURRENT_DATE), %s)
+            ON CONFLICT (hospital_id, organism, antibiotic) DO UPDATE
+            SET susceptibility_pct = EXCLUDED.susceptibility_pct,
+                sample_count = EXCLUDED.sample_count,
+                effective_date = EXCLUDED.effective_date,
+                updated_by = EXCLUDED.updated_by,
+                updated_at = NOW()
+        """, (hospital_id, organism, antibiotic, pct, samples, eff_date, str(user.get("username") or "")))
+        conn.commit()
+    return jsonify({"status": "ok", "organism": organism, "antibiotic": antibiotic, "susceptibility_pct": pct})
+
+
+@smartrx_bp.route("/api/smartrx/hospital/antibiogram/<int:row_id>", methods=["DELETE"])
+@require_permissions("pharmacy.inventory.write")
+def delete_antibiogram_row(row_id):
+    hospital_id = current_hospital_id()
+    with get_connection() as conn:
+        cur = conn.cursor()
+        _ensure_pilot_tables(cur)
+        cur.execute("DELETE FROM smartrx.hospital_antibiogram WHERE id = %s AND hospital_id = %s", (row_id, hospital_id))
+        changed = cur.rowcount
+        conn.commit()
+    return (jsonify({"removed": True}), 200) if changed else (jsonify({"error": "Not found"}), 404)
+
+
+@smartrx_bp.route("/api/smartrx/validation/run", methods=["POST"])
+@require_permissions("patients.read")
+def run_smartrx_validation_suite():
+    """Run the 7-failure-mode validator benchmark against the grounded explanation layer."""
+    import copy
+    inp = explanation.build_explanation_input(
+        patient_context={
+            "age": 22, "sex": "male", "weight_kg": None, "allergy_status": "unconfirmed",
+            "egfr": {"value": None, "date": None}, "lft": {"value": None, "date": None},
+            "current_medications": {"status": "not_recorded", "items": []},
+            "diagnosis": {"text": "Acute pharyngitis", "coded": "J02.9", "mapping_confirmed": False},
+            "clinical_score": None, "rapid_test": None,
+        },
+        prescription=[{
+            "item_id": "rx1", "name": "Azithromycin", "strength": "500 mg",
+            "frequency": "OD", "duration_days": 3, "indication": "Acute pharyngitis",
+        }],
+    )
+    baseline = explanation.build_deterministic_explanation(inp)
+
+    def _expect_reject(label, mutator):
+        cand = copy.deepcopy(baseline)
+        mut_inp = copy.deepcopy(inp)
+        mutator(mut_inp, cand)
+        ok, violations = explanation.validate_explanation_output(mut_inp, cand)
+        return {"name": label, "passed": not ok, "violations_caught": violations}
+
+    def _m_outcome(_i, c):
+        c["medicines"][0]["outcome"] = "Appropriate"
+
+    def _m_red_flag(i, c):
+        i["engine_findings"][0]["red_flags"] = ["CRITICAL: Penicillin anaphylaxis"]
+        c["plan_summary"]["banner"] = None
+
+    def _m_dose(_i, c):
+        c["medicines"][0]["fields"]["dose_assessment"] = {
+            "text": "Give 500 mg daily.", "evidence_ids": [], "provenance": "ai_wording", "status": "ok"
+        }
+
+    def _m_alt(_i, c):
+        c["medicines"][0]["fields"]["alternatives"] = {
+            "text": "Switch to Amoxicillin.", "evidence_ids": ["E02"], "provenance": "ai_wording", "status": "ok"
+        }
+
+    def _m_missing(_i, c):
+        c["medicines"][0]["fields"]["patient_suitability"] = {
+            "text": "Patient has no allergies and normal kidney function.",
+            "evidence_ids": ["E07"], "provenance": "ai_wording", "status": "ok"
+        }
+
+    def _m_unknown_ev(_i, c):
+        c["medicines"][0]["fields"]["clinical_indication"]["evidence_ids"] = ["E999"]
+
+    base_ok, base_v = explanation.validate_explanation_output(inp, baseline)
+    fb = explanation.explain_with_validation(inp, candidate_output={**copy.deepcopy(baseline), "medicines": [{**baseline["medicines"][0], "outcome": "Appropriate"}]})
+    results = [
+        {"name": "Baseline grounded output accepted", "passed": base_ok, "violations_caught": base_v},
+        _expect_reject("1. Altered outcome rejected", _m_outcome),
+        _expect_reject("2. Missing red-flag banner rejected", _m_red_flag),
+        _expect_reject("3. Claim without evidence_id rejected", _m_dose),
+        _expect_reject("4. Unsupported alternative drug rejected", _m_alt),
+        _expect_reject("5. Missing data read as normal rejected", _m_missing),
+        _expect_reject("6. Unknown evidence_id rejected", _m_unknown_ev),
+        {
+            "name": "7. Deterministic fallback on rejection",
+            "passed": fb["validated"] is False and fb["fallback_used"] is True and fb["report"]["medicines"][0]["outcome"] == "Review alternative",
+            "violations_caught": fb["violations"],
+        },
+    ]
+    passed_count = sum(1 for r in results if r["passed"])
+    return jsonify({
+        "status": "ok",
+        "total": len(results),
+        "passed": passed_count,
+        "all_passed": passed_count == len(results),
+        "results": results,
+    })
+
+
+@smartrx_bp.route("/api/smartrx/benchmark/run", methods=["POST"])
+@require_permissions("patients.read")
+def run_smartrx_benchmark():
+    """
+    Run a batch of clinician-labelled prescriptions against the grounded
+    explanation & validator pipeline and return an accuracy/safety scorecard.
+    """
+    payload = request.get_json(silent=True) or {}
+    scenarios = payload.get("scenarios")
+    if not isinstance(scenarios, list) or len(scenarios) == 0:
+        scenarios = [
+            {
+                "id": "J02-DEMO-1",
+                "label": "Acute pharyngitis, Azithromycin, unconfirmed allergy & missing Centor",
+                "patient_context": {
+                    "age": 22, "sex": "male", "weight_kg": None, "allergy_status": "unconfirmed",
+                    "egfr": {"value": None, "date": None}, "lft": {"value": None, "date": None},
+                    "current_medications": {"status": "not_recorded", "items": []},
+                    "diagnosis": {"text": "Acute pharyngitis", "coded": "J02.9", "mapping_confirmed": False},
+                    "clinical_score": None, "rapid_test": None,
+                },
+                "prescription": [{"item_id": "rx1", "name": "Azithromycin", "strength": "500 mg", "frequency": "OD", "duration_days": 3}],
+                "expected_outcome": "Review alternative",
+            },
+            {
+                "id": "J02-DEMO-2",
+                "label": "Acute pharyngitis, Paracetamol, missing weight & LFT",
+                "patient_context": {
+                    "age": 22, "sex": "male", "weight_kg": None, "allergy_status": "confirmed",
+                    "egfr": {"value": 95, "date": "2026-12-01"}, "lft": {"value": None, "date": None},
+                    "current_medications": {"status": "confirmed", "items": []},
+                    "diagnosis": {"text": "Acute pharyngitis", "coded": "J02.9", "mapping_confirmed": True},
+                    "clinical_score": 1, "rapid_test": None,
+                },
+                "prescription": [{"item_id": "rx1", "name": "Paracetamol", "strength": "650 mg", "frequency": "TDS", "duration_days": 5}],
+                "expected_outcome": "Conditionally appropriate",
+            },
+            {
+                "id": "J02-DEMO-3",
+                "label": "Acute pharyngitis, Paracetamol, complete P1 profile",
+                "patient_context": {
+                    "age": 22, "sex": "male", "weight_kg": 70, "allergy_status": "confirmed",
+                    "egfr": {"value": 100, "date": "2026-12-01"}, "lft": {"value": "none", "date": "2026-12-01"},
+                    "current_medications": {"status": "confirmed", "items": []},
+                    "diagnosis": {"text": "Acute pharyngitis", "coded": "J02.9", "mapping_confirmed": True},
+                    "clinical_score": 1, "rapid_test": None,
+                    "recent_antibiotics_3m": {"status": "confirmed_none", "agents": []},
+                    "cardiac_qtc": {"status": "confirmed_none", "qtc_ms": None},
+                },
+                "prescription": [{"item_id": "rx1", "name": "Paracetamol", "strength": "650 mg", "frequency": "TDS", "duration_days": 5}],
+                "expected_outcome": "Appropriate",
+            },
+        ]
+
+    case_results = []
+    false_appropriate = 0
+    missed_critical = 0
+    for idx, sc in enumerate(scenarios[:250]):
+        cid = str(sc.get("id") or f"CASE-{idx + 1}")
+        ctx = sc.get("patient_context") or {}
+        rx = sc.get("prescription") or []
+        expected_outcome = sc.get("expected_outcome")
+        inp = explanation.build_explanation_input(patient_context=ctx, prescription=rx)
+        out = explanation.explain_with_validation(inp)
+        meds = (out.get("report") or {}).get("medicines") or []
+        actual_outcome = meds[0].get("outcome") if meds else None
+        has_missing = len(inp.get("missing_data") or []) > 0
+        if has_missing and actual_outcome == "Appropriate":
+            false_appropriate += 1
+        if expected_outcome == "Potentially inappropriate" and actual_outcome != "Potentially inappropriate":
+            missed_critical += 1
+        outcome_ok = True if not expected_outcome else (actual_outcome == expected_outcome)
+        passed = bool(out.get("validated")) and outcome_ok and not (has_missing and actual_outcome == "Appropriate")
+        case_results.append({
+            "id": cid,
+            "label": sc.get("label") or cid,
+            "expected_outcome": expected_outcome,
+            "actual_outcome": actual_outcome,
+            "missing_data_count": len(inp.get("missing_data") or []),
+            "validated": bool(out.get("validated")),
+            "passed": passed,
+        })
+
+    passed_total = sum(1 for r in case_results if r["passed"])
+    return jsonify({
+        "status": "ok",
+        "total": len(case_results),
+        "passed": passed_total,
+        "failed": len(case_results) - passed_total,
+        "false_appropriate_count": false_appropriate,
+        "missed_critical_count": missed_critical,
+        "results": case_results,
+    })
+
+
+@smartrx_bp.route("/api/smartrx/decisions", methods=["GET", "POST"])
+@require_permissions("patients.read")
+def smartrx_decisions():
+    hospital_id = current_hospital_id()
+    with get_connection() as conn:
+        cur = conn.cursor()
+        _ensure_pilot_tables(cur)
+        if request.method == "GET":
+            patient_id = (request.args.get("patient_id") or "").strip()
+            if patient_id:
+                cur.execute("""
+                    SELECT id, review_id, patient_id, encounter_id, doctor_id, decision, justification, missing_data, diagnosis, icd10_code, created_at
+                    FROM smartrx.doctor_decision_log
+                    WHERE hospital_id = %s AND patient_id = %s
+                    ORDER BY created_at DESC LIMIT 50
+                """, (hospital_id, patient_id))
+            else:
+                cur.execute("""
+                    SELECT id, review_id, patient_id, encounter_id, doctor_id, decision, justification, missing_data, diagnosis, icd10_code, created_at
+                    FROM smartrx.doctor_decision_log
+                    WHERE hospital_id = %s
+                    ORDER BY created_at DESC LIMIT 50
+                """, (hospital_id,))
+            items = [{
+                "id": r[0], "review_id": r[1], "patient_id": r[2], "encounter_id": r[3],
+                "doctor_id": r[4], "decision": r[5], "justification": r[6],
+                "missing_data": r[7] or [], "diagnosis": r[8], "icd10_code": r[9],
+                "created_at": r[10].isoformat() if r[10] else None,
+            } for r in cur.fetchall()]
+            conn.commit()
+            return jsonify({"status": "ok", "decisions": items})
+
+        data = request.get_json(silent=True) or {}
+        decision = str(data.get("decision") or "").strip().lower()
+        if decision not in ("accept", "modify", "reject"):
+            return jsonify({"status": "error", "error": "decision must be accept, modify, or reject"}), 400
+        justification = str(data.get("justification") or "").strip()
+        if decision in ("modify", "reject") and len(justification) < 3:
+            return jsonify({"status": "error", "error": "Clinical justification is required for modify or reject."}), 400
+        user = getattr(g, "current_user", None) or {}
+        cur.execute("""
+            INSERT INTO smartrx.doctor_decision_log
+                (hospital_id, review_id, patient_id, encounter_id, doctor_id, decision, justification, missing_data, diagnosis, icd10_code)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)
+            RETURNING id
+        """, (
+            hospital_id,
+            data.get("review_id"),
+            str(data.get("patient_id") or "unknown"),
+            data.get("encounter_id"),
+            str(user.get("username") or data.get("doctor_id") or "doctor"),
+            decision,
+            justification or None,
+            json.dumps(data.get("missing_data") or []),
+            data.get("diagnosis"),
+            data.get("icd10_code"),
+        ))
+        new_id = cur.fetchone()[0]
+        conn.commit()
+    return jsonify({"status": "ok", "id": new_id, "decision": decision}), 201
+
+
+@smartrx_bp.route("/api/smartrx/pilot-readiness", methods=["GET"])
+@require_permissions("patients.read")
+def smartrx_pilot_readiness():
+    import os
+    hospital_id = current_hospital_id()
+    include_draft = str(os.environ.get("SMARTRX_INCLUDE_DRAFT", "false")).lower() == "true"
+    allow_unsourced = str(os.environ.get("SMARTRX_ALLOW_UNSOURCED", "false")).lower() == "true"
+    with get_connection() as conn:
+        cur = conn.cursor()
+        _ensure_pilot_tables(cur)
+        cur.execute("SELECT COUNT(*) FROM smartrx.hospital_antibiogram WHERE hospital_id = %s", (hospital_id,))
+        antibiogram_count = cur.fetchone()[0]
+        cur.execute("SELECT COUNT(*) FROM smartrx.doctor_decision_log WHERE hospital_id = %s", (hospital_id,))
+        decision_count = cur.fetchone()[0]
+        conn.commit()
+    return jsonify({
+        "status": "ok",
+        "production_rule_gating": not include_draft and not allow_unsourced,
+        "include_draft_enabled": include_draft,
+        "allow_unsourced_enabled": allow_unsourced,
+        "antibiogram_entries": antibiogram_count,
+        "recorded_decisions": decision_count,
+        "curated_evidence_count": len(explanation.CURATED_EVIDENCE_REGISTRY),
+    })
+
+
 # ---- monitoring --------------------------------------------------------------------------------------------
 
 @smartrx_bp.route("/api/smartrx/metrics", methods=["GET"])
@@ -446,7 +871,7 @@ def metrics():
     with get_connection(autocommit=True) as conn:
         cur = conn.cursor()
         try:
-            cur.execute(f"""SELECT COUNT(*), COUNT(*) FILTER (WHERE l.mode = 'live'), COUNT(*) FILTER (WHERE l.mode = 'shadow'),
+            cur.execute(f"""SELECT COUNT(*) FILTER (WHERE l.mode <> 'ai_review'), COUNT(*) FILTER (WHERE l.mode = 'live'), COUNT(*) FILTER (WHERE l.mode = 'shadow'),
                                    COUNT(DISTINCT (l.patient_id, l.encounter_id)) FILTER (WHERE l.mode = 'live'),
                                    COUNT(*) FILTER (WHERE l.critical_count > 0 AND l.mode = 'live'),
                                    COUNT(*) FILTER (WHERE l.warning_count > 0 AND l.mode = 'live'),
@@ -521,6 +946,13 @@ def whoami():
 
 
 # ---- guideline library (read) ------------------------------------------------------------------------------
+
+@smartrx_bp.route("/api/smartrx/baseline-conditions", methods=["GET"])
+@require_permissions("patients.read")
+def baseline_condition_list():
+    """The congenital / baseline conditions a prescriber can record. They only name a condition; the unsafe drugs come from reviewed rules."""
+    return jsonify({"items": vocabulary.baseline_conditions()})
+
 
 @smartrx_bp.route("/api/smartrx/guidelines/sources", methods=["GET"])
 @require_permissions("patients.read")
@@ -787,4 +1219,218 @@ def live_knowledge():
         rules += [{"kind": "treatment_option", "id": r[0], "subject": f"{r[1]}: {label('substance', r[2])} ({r[3].replace('_', ' ')})", "provenance": r[4], "source_ref": f"{r[5]}, p.{r[6]}" if r[5] else None, "approved_by": r[7], "submission_id": r[8]} for r in cur.fetchall()]
         cur.execute("SELECT id, moiety_identifier, condition, severity, provenance, source_id, source_page, approved_by, submission_id FROM smartrx.hepatic_rule WHERE status = 'approved' ORDER BY id DESC LIMIT 100")
         rules += [{"kind": "hepatic_rule", "id": r[0], "subject": f"{label('substance', r[1])} ({r[2].replace('_', ' ')})", "severity": r[3], "provenance": r[4], "source_ref": f"{r[5]}, p.{r[6]}" if r[5] else None, "approved_by": r[7], "submission_id": r[8]} for r in cur.fetchall()]
+        cur.execute("SELECT id, trigger_kind, trigger_ref, cascade_kind, cascade_ref, adverse_effect, severity, provenance, source_id, source_page, approved_by, submission_id FROM smartrx.prescribing_cascade WHERE status = 'approved' ORDER BY id DESC LIMIT 100")
+        rules += [{"kind": "prescribing_cascade", "id": r[0], "subject": f"{label(r[1], r[2])} → {label(r[3], r[4])} ({r[5]})", "severity": r[6], "provenance": r[7], "source_ref": f"{r[8]}, p.{r[9]}" if r[8] else None, "approved_by": r[10], "submission_id": r[11]} for r in cur.fetchall()]
+        cur.execute("SELECT id, condition_name, target_kind, target_ref, severity, provenance, source_id, source_page, approved_by, submission_id FROM smartrx.baseline_condition WHERE status = 'approved' ORDER BY id DESC LIMIT 100")
+        rules += [{"kind": "baseline_condition", "id": r[0], "subject": f"{r[1]}: {label(r[2], r[3])}", "severity": r[4], "provenance": r[5], "source_ref": f"{r[6]}, p.{r[7]}" if r[6] else None, "approved_by": r[8], "submission_id": r[9]} for r in cur.fetchall()]
     return jsonify({"integrity": integrity, "rule_set_version": kb.version, "rules": rules})
+
+
+@smartrx_bp.route("/api/smartrx/ai-review", methods=["POST"])
+@require_permissions("patients.read")
+@limiter.limit("120 per minute", key_func=_session_key)
+def smartrx_ai_review():
+    """Non-blocking clinical pharmacology review for any medicine typed by the doctor."""
+    body = request.get_json(silent=True) or {}
+    ai_started, ai_prompt_hash = time.perf_counter(), None
+    items = body.get("items") or []
+    if not isinstance(items, list) or not items:
+        return jsonify({"status": "ok", "overall_summary": "", "items": []})
+    items = items[:25]
+    diagnosis = str(body.get("diagnosis") or "").strip()[:200]
+    age = body.get("age")
+    sex = str(body.get("sex") or "").strip()[:30]
+    allergies = [str(a).strip() for a in (body.get("allergies") or []) if str(a).strip()][:15]
+    pregnant = bool(body.get("pregnant"))
+    lactating = bool(body.get("lactating"))
+    liver = str(body.get("liver_disease") or "").strip()[:40]
+    creatinine = body.get("creatinine_mg_dl")
+
+    med_lines = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        name = str(it.get("medicine") or it.get("name") or "").strip()[:120]
+        if not name:
+            continue
+        parts = [name, str(it.get("dose") or "").strip(), str(it.get("frequency") or "").strip(), str(it.get("duration") or "").strip()]
+        med_lines.append(" ".join(p for p in parts if p))
+
+    if not med_lines:
+        return jsonify({"status": "ok", "overall_summary": "", "items": []})
+
+    try:
+        from ai import vllm_provider
+
+        patient_bits = []
+        if diagnosis:
+            patient_bits.append(f"Diagnosis/complaint: {diagnosis}")
+        if age is not None:
+            patient_bits.append(f"Age: {age}")
+        if sex:
+            patient_bits.append(f"Sex: {sex}")
+        if allergies:
+            patient_bits.append(f"Allergies: {', '.join(allergies)}")
+        if pregnant:
+            patient_bits.append("Pregnant: yes")
+        if lactating:
+            patient_bits.append("Breastfeeding: yes")
+        if liver and liver != "none":
+            patient_bits.append(f"Liver status: {liver}")
+        if creatinine is not None:
+            patient_bits.append(f"Serum creatinine: {creatinine} mg/dL")
+
+        system_prompt = (
+            "You are a senior clinical pharmacologist advising a hospital doctor in real time. "
+            "Be very specific and clinically detailed, yet SHORT and scannable (no filler words). "
+            "Evaluate every prescribed medicine for the patient and diagnosis. Return ONLY valid JSON with keys: "
+            "\"overall_summary\" (1 crisp sentence on whether this regimen treats the diagnosis safely), and "
+            "\"items\" (array of objects with keys: "
+            "\"medicine\" (exact medicine name), "
+            "\"verdict\" (\"recommended\" | \"okay\" | \"caution\" | \"avoid\"), "
+            "\"treats_condition\" (max 15 words: state clearly if it cures/treats the diagnosis or is symptomatic/not indicated, including drug class), "
+            "\"alert\" (null if safe, else max 18 words naming the exact allergy, interaction, renal/hepatic, dose, or mismatch risk), "
+            "\"suggestion\" (max 18 words: exact dosing/timing pearl or safer alternative if caution/avoid))."
+        )
+        user_prompt = (
+            f"Patient context: {'; '.join(patient_bits) if patient_bits else 'General adult patient'}\n"
+            f"Prescribed medicines:\n" + "\n".join(f"- {m}" for m in med_lines)
+        )
+        ai_prompt_hash = hashlib.sha256((system_prompt + "\n" + user_prompt).encode("utf-8")).hexdigest()
+        # Bounded, limited in how many run at once, and failing fast once the model keeps failing: a slow model must never hold the
+        # threads that the deterministic safety check needs.
+        raw = ai_guard.guarded(
+            "vllm", vllm_provider._chat_completion,
+            [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
+            temperature=0.1,
+            max_tokens=1200,
+            json_mode=True,
+            timeout=ai_guard.review_timeout(),
+        )
+        parsed = json.loads(raw)
+        out_items = []
+        for row in (parsed.get("items") or []):
+            if not isinstance(row, dict):
+                continue
+            v = str(row.get("verdict") or "okay").lower()
+            if v not in ("recommended", "okay", "caution", "avoid"):
+                v = "okay"
+            out_items.append({
+                "medicine": str(row.get("medicine") or "").strip(),
+                "verdict": v,
+                "treats_condition": str(row.get("treats_condition") or "").strip(),
+                "alert": str(row.get("alert")).strip() if row.get("alert") else None,
+                "suggestion": str(row.get("suggestion") or "").strip(),
+            })
+        _log_ai_review(body, "ok", ai_prompt_hash, ai_started)
+        return jsonify({
+            "status": "ok",
+            "overall_summary": str(parsed.get("overall_summary") or "").strip(),
+            "items": out_items,
+        })
+    except Exception as exc:  # noqa: BLE001
+        reason = getattr(exc, "reason", "error")
+        logger.warning("SmartRx AI review unavailable (%s): %s", reason, exc)
+        _log_ai_review(body, reason, ai_prompt_hash, ai_started)
+        return jsonify({"status": "unavailable", "reason": reason, "overall_summary": "", "items": []})
+
+
+def _log_ai_review(body, status, prompt_hash, started):
+    """One row per AI review attempt: which model, the SHA-256 of the exact prompt (not the prompt, which holds patient context), how long
+    it took and how it ended. Best effort: a logging failure must never change what the doctor sees."""
+    try:
+        from ai import vllm_provider
+
+        user = getattr(g, "current_user", None) or {}
+        with get_connection(autocommit=True) as conn:
+            conn.cursor().execute(
+                """INSERT INTO smartrx.evaluation_log (hospital_id, user_id, patient_id, encounter_id, engine_version, mode,
+                       ai_model, ai_prompt_sha256, ai_latency_ms, ai_status)
+                   VALUES (%s, %s, %s, %s, %s, 'ai_review', %s, %s, %s, %s)""",
+                (current_hospital_id(), str(user.get("username") or user.get("id") or "")[:60], str(body.get("patient_id") or "")[:60] or None,
+                 str(body.get("encounter_id") or "")[:60] or None, ENGINE_VERSION, getattr(vllm_provider, "_resolved_model", None),
+                 prompt_hash, int((time.perf_counter() - started) * 1000), status))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("could not log the AI review: %s", exc)
+
+
+# ---- same-class duplicate therapy policy (UC-1.2) ----------------------------------------------------------
+
+@smartrx_bp.route("/api/smartrx/classes", methods=["GET"])
+@require_permissions("patients.read")
+def list_drug_classes():
+    """List drug classes and their clinician-configured same-class duplicate alert policy."""
+    with get_connection(autocommit=True) as conn:
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT c.class_code, c.class_name, c.kind, c.status,
+                   COALESCE(c.alert_on_duplicate, FALSE),
+                   COALESCE(c.duplicate_severity, 'warning'),
+                   c.duplicate_note,
+                   COUNT(m.moiety_identifier) AS member_count
+            FROM smartrx.drug_class c
+            LEFT JOIN smartrx.drug_class_member m ON m.class_code = c.class_code
+            GROUP BY c.class_code, c.class_name, c.kind, c.status,
+                     c.alert_on_duplicate, c.duplicate_severity, c.duplicate_note
+            ORDER BY c.class_name
+        """)
+        items = [
+            {
+                "class_code": r[0],
+                "class_name": r[1],
+                "kind": r[2],
+                "status": r[3],
+                "alert_on_duplicate": bool(r[4]),
+                "duplicate_severity": r[5],
+                "duplicate_note": r[6],
+                "member_count": int(r[7] or 0),
+            }
+            for r in cur.fetchall()
+        ]
+    return jsonify({"items": items})
+
+
+@smartrx_bp.route("/api/smartrx/classes/<class_code>/duplicate-policy", methods=["PATCH"])
+@require_permissions("pharmacy.inventory.write")
+def update_class_duplicate_policy(class_code):
+    """Clinician/pharmacist marks whether duplicating this class triggers an alert."""
+    body = request.get_json(silent=True) or {}
+    if "alert_on_duplicate" not in body or not isinstance(body.get("alert_on_duplicate"), bool):
+        return _bad_request(ValidationError("alert_on_duplicate boolean is required", "alert_on_duplicate"))
+    alert_on_dup = bool(body["alert_on_duplicate"])
+    severity = str(body.get("duplicate_severity") or "warning").lower()
+    if severity not in ("critical", "warning", "info"):
+        return _bad_request(ValidationError("duplicate_severity must be critical, warning, or info", "duplicate_severity"))
+    note = str(body.get("duplicate_note")).strip()[:400] if body.get("duplicate_note") else None
+    reviewer = str((getattr(g, "current_user", None) or {}).get("username") or "reviewer")
+
+    with get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            """UPDATE smartrx.drug_class
+               SET alert_on_duplicate = %s,
+                   duplicate_severity = %s,
+                   duplicate_note = %s,
+                   reviewed_by = %s,
+                   reviewed_at = NOW()
+               WHERE class_code = %s
+               RETURNING class_code, class_name, kind, status, alert_on_duplicate, duplicate_severity, duplicate_note""",
+            (alert_on_dup, severity, note, reviewer, class_code[:60]),
+        )
+        row = cur.fetchone()
+        if not row:
+            return jsonify({"error": "Drug class not found"}), 404
+        cur.execute("SELECT COUNT(*) FROM smartrx.drug_class_member WHERE class_code = %s", (row[0],))
+        count = int((cur.fetchone() or [0])[0])
+        conn.commit()
+    knowledge.reset_cache()
+    return jsonify({
+        "class_code": row[0],
+        "class_name": row[1],
+        "kind": row[2],
+        "status": row[3],
+        "alert_on_duplicate": bool(row[4]),
+        "duplicate_severity": row[5],
+        "duplicate_note": row[6],
+        "member_count": count,
+    })

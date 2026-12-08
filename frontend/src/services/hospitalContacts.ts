@@ -7,6 +7,8 @@
  * server only accepts writes to it from an administrator (server/sync/acl.mjs).
  */
 
+import { volatileGetItem, volatileSetItem } from "../lib/volatileStore"
+
 const KEY = "hospai_hospital_contacts_v1"
 /** Fired on this window when the numbers change; other tabs get the storage event. */
 export const CONTACTS_EVENT = "hospai:contacts-changed"
@@ -28,7 +30,7 @@ const listeners = new Set<() => void>()
 
 function load(): ContactsState {
   try {
-    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(KEY) : null
+    const raw = volatileGetItem(KEY)
     if (raw) {
       const p = JSON.parse(raw) as Partial<ContactsState>
       const numbers = (Array.isArray(p.numbers) ? p.numbers : [])
@@ -44,7 +46,7 @@ function load(): ContactsState {
 
 function save(s: ContactsState) {
   try {
-    localStorage.setItem(KEY, JSON.stringify(s))
+    volatileSetItem(KEY, JSON.stringify(s))
   } catch {
     throw new Error("The browser could not store the numbers.")
   }

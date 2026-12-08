@@ -133,9 +133,9 @@ def bulk_import_upload():
     job_id = create_bulk_import_job(hospital_id, username, filename, storage_path)
 
     if is_document_file(filename):
-        extract_document_task.delay(job_id)
+        extract_document_task.delay(job_id, hospital_id=hospital_id)
     else:
-        suggest_mapping_task.delay(job_id)
+        suggest_mapping_task.delay(job_id, hospital_id=hospital_id)
     log_audit_event("create", "bulk_import_jobs", str(job_id), {"filename": filename})
 
     return jsonify({"job_id": job_id})
@@ -205,7 +205,7 @@ def bulk_import_confirm_mapping(job_id):
         )
 
     update_bulk_import_job(job_id, status="IMPORTING")
-    import_rows_task.delay(job_id, mapping)
+    import_rows_task.delay(job_id, mapping, hospital_id=hospital_id)
     return jsonify({"status": "IMPORTING"})
 
 
@@ -466,7 +466,7 @@ def bulk_import_whatsapp_broadcast(job_id):
         recipients,
         g.current_user.get("username"),
     )
-    send_broadcast_task.delay(broadcast_id)
+    send_broadcast_task.delay(broadcast_id, hospital_id=hospital_id)
     log_audit_event(
         "create",
         "whatsapp_broadcasts",
@@ -590,7 +590,7 @@ def bulk_import_broadcast():
         g.current_user.get("username"),
         channel=channel,
     )
-    send_broadcast_task.delay(broadcast_id)
+    send_broadcast_task.delay(broadcast_id, hospital_id=hospital_id)
     log_audit_event(
         "create",
         "whatsapp_broadcasts",
