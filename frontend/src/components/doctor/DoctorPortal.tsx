@@ -554,7 +554,8 @@ export default function DoctorPortal({
     notification: DoctorNotification,
     landOn: PortalTab = "patient",
   ) => {
-    if (landOn === "sheet") {
+    // On a phone the patient list would sit above the patient and push their details off the screen.
+    if (landOn === "sheet" || (typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches)) {
       setPatientsBarOpen(false)
     }
     setSelectedEncounterId(notification.encounterId)

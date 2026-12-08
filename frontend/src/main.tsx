@@ -7,7 +7,11 @@ import PatientRecordPage from "./components/patientRecord/PatientRecordPage"
 import { cardTokenFromHash, patientCodeFromHash } from "./components/patientRecord/patientRecord"
 import { startServerSync } from "./lib/serverSync"
 import { installAutoCorrect } from "./lib/autocorrect/install"
+import { registerServiceWorker } from "./lib/pwa"
 import "./index.css"
+
+// Installable app + offline shell. Production builds only; patient data is never cached (see public/sw.js).
+registerServiceWorker()
 
 // After a new version is deployed, a tab that was already open still points at the OLD
 // lazy-loaded files (lab screens, reports ...), which no longer exist, so the page

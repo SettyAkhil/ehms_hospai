@@ -586,7 +586,7 @@ export default function Registration({
   return (
     <div className="flex-1 flex flex-col h-full bg-[#F0F2F5] overflow-hidden">
       {/* Top Header */}
-      <div className="bg-white border-b border-[#DDE2EC] px-6 py-3.5 flex items-center justify-between flex-shrink-0">
+      <div className="bg-white border-b border-[#DDE2EC] px-4 md:px-6 py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 flex-shrink-0">
         <div className="flex items-center gap-3">
           {onBack && (
             <button
@@ -597,10 +597,10 @@ export default function Registration({
             </button>
           )}
           <div>
-            <h1 className="text-base font-semibold text-gray-900">
+            <h1 className="text-[20px] md:text-base font-bold md:font-semibold text-gray-900">
               Patient Registration Desk
             </h1>
-            <p className="text-[11.5px] text-[#64748B]">
+            <p className="hidden md:block text-[11.5px] text-[#64748B]">
               Register new patients, issue permanent UMR &amp; OP passes, or
               manage return revisits.
             </p>
@@ -608,11 +608,11 @@ export default function Registration({
         </div>
 
         {/* Tab Switcher */}
-        <div className="flex items-center gap-2">
-          <div className="flex items-center bg-gray-100 p-1 rounded-lg border border-[#DDE2EC]">
+        <div className="flex items-center gap-2 min-w-0 max-w-full">
+          <div className="flex items-center bg-gray-100 p-1 rounded-full md:rounded-lg border border-[#DDE2EC] overflow-x-auto no-scrollbar max-w-full">
             <button
               onClick={() => setActiveTab("new")}
-              className={`px-3 py-1 rounded-md text-[12px] font-semibold transition-all cursor-pointer ${
+              className={`shrink-0 whitespace-nowrap px-3.5 md:px-3 py-2 md:py-1 rounded-full md:rounded-md text-[12px] font-semibold transition-all cursor-pointer ${
                 activeTab === "new"
                   ? "bg-white text-[#1B4FD8] shadow-xs"
                   : "text-gray-600 hover:text-gray-900"
@@ -622,7 +622,7 @@ export default function Registration({
             </button>
             <button
               onClick={() => setActiveTab("revisit")}
-              className={`px-3 py-1 rounded-md text-[12px] font-semibold transition-all cursor-pointer ${
+              className={`shrink-0 whitespace-nowrap px-3.5 md:px-3 py-2 md:py-1 rounded-full md:rounded-md text-[12px] font-semibold transition-all cursor-pointer ${
                 activeTab === "revisit"
                   ? "bg-white text-[#1B4FD8] shadow-xs"
                   : "text-gray-600 hover:text-gray-900"
@@ -632,7 +632,7 @@ export default function Registration({
             </button>
             <button
               onClick={() => setActiveTab("appointment")}
-              className={`px-3 py-1 rounded-md text-[12px] font-semibold transition-all cursor-pointer ${
+              className={`shrink-0 whitespace-nowrap px-3.5 md:px-3 py-2 md:py-1 rounded-full md:rounded-md text-[12px] font-semibold transition-all cursor-pointer ${
                 activeTab === "appointment"
                   ? "bg-white text-[#1B4FD8] shadow-xs"
                   : "text-gray-600 hover:text-gray-900"
@@ -642,7 +642,7 @@ export default function Registration({
             </button>
             <button
               onClick={() => setActiveTab("records")}
-              className={`px-3 py-1 rounded-md text-[12px] font-semibold transition-all cursor-pointer ${
+              className={`shrink-0 whitespace-nowrap px-3.5 md:px-3 py-2 md:py-1 rounded-full md:rounded-md text-[12px] font-semibold transition-all cursor-pointer ${
                 activeTab === "records"
                   ? "bg-white text-[#1B4FD8] shadow-xs"
                   : "text-gray-600 hover:text-gray-900"
@@ -840,7 +840,7 @@ export default function Registration({
       )}
 
       {/* Main Workspace */}
-      <div className="flex-1 overflow-y-auto p-6 w-full space-y-6">
+      <div className="flex-1 overflow-y-auto p-3.5 md:p-6 w-full space-y-6">
         {/* ── GENERATION AUDIT BANNER ─────────────────────────────────── */}
         {bookingOpen && (
           <AppointmentBookingModal
@@ -1786,7 +1786,7 @@ export default function Registration({
             {selectedEncounter && (
               <div
                 ref={cardPreviewRef}
-                className="bg-white border-2 border-[#CBD5E1] rounded p-6 shadow-md space-y-4"
+                className="bg-white border-2 border-[#CBD5E1] rounded p-4 md:p-6 shadow-md space-y-4"
               >
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-2 border-b border-[#E2E8F0] pb-3">
                   <div>

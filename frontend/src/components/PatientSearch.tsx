@@ -113,12 +113,12 @@ export default function PatientSearch({
   return (
     <div className="flex-1 overflow-y-auto bg-[#F0F2F5]">
       {/* Header */}
-      <div className="bg-white border-b border-[#DDE2EC] px-6 py-3.5 flex items-center justify-between">
+      <div className="bg-white border-b border-[#DDE2EC] px-4 md:px-6 py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
-          <h1 className="text-base font-semibold text-gray-900">
+          <h1 className="text-[22px] md:text-base font-bold md:font-semibold text-gray-900">
             Patient Directory &amp; Master Search
           </h1>
-          <p className="text-[11.5px] text-[#64748B]">
+          <p className="text-[13px] md:text-[11.5px] text-[#64748B]">
             {patients.length} registered patients in database · Search by
             patient name, permanent UMR, visit OP number, or phone
           </p>
@@ -127,18 +127,18 @@ export default function PatientSearch({
           variant="primary"
           size="sm"
           onClick={onRegister}
-          className="rounded-none"
+          className="rounded-none w-full md:w-auto justify-center min-h-[46px] md:min-h-0"
         >
           <Icon.Plus /> + Register New Patient
         </Btn>
       </div>
 
-      <div className="p-6 w-full space-y-4">
+      <div className="p-3.5 md:p-6 w-full space-y-4">
         {/* Search & Filter Bar */}
-        <div className="bg-white border-2 border-[#CBD5E1] rounded-none p-5 shadow-sm space-y-3">
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+        <div className="bg-white border-2 border-[#CBD5E1] rounded-none p-4 md:p-5 shadow-sm space-y-3">
+          <div className="grid grid-cols-2 md:grid-cols-12 gap-3">
             {/* Query input */}
-            <div className="md:col-span-6">
+            <div className="col-span-2 md:col-span-6">
               <label className="text-[11px] font-bold text-[#64748B] uppercase tracking-wide block mb-1">
                 Search Patient (Name / UMR / OP No / Phone)
               </label>
@@ -157,7 +157,7 @@ export default function PatientSearch({
             </div>
 
             {/* Department Filter */}
-            <div className="md:col-span-2">
+            <div className="col-span-2 md:col-span-2">
               <label className="text-[11px] font-bold text-[#64748B] uppercase tracking-wide block mb-1">
                 Department
               </label>
@@ -242,7 +242,7 @@ export default function PatientSearch({
             return (
               <div
                 key={p.umr}
-                className="bg-white border-2 border-[#E2E8F0] hover:border-[#1B4FD8] rounded-none p-5 shadow-sm transition-all hover:shadow-md"
+                className="bg-white border-2 border-[#E2E8F0] hover:border-[#1B4FD8] rounded-none p-4 md:p-5 shadow-sm transition-all hover:shadow-md"
               >
                 <div className="flex items-start gap-4">
                   {/* Avatar */}

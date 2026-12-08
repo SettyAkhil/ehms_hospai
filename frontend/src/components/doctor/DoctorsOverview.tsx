@@ -181,15 +181,15 @@ export default function DoctorsOverview({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-[#F0F2F5]">
-      <div className="px-5 lg:px-6 py-4 text-white flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-slate-700/40" style={{ background: "linear-gradient(135deg, #0F172A 0%, #1E293B 55%, #29384E 100%)" }}>
-        <span className="w-11 h-11 rounded-[12px] bg-white/15 ring-1 ring-white/25 flex items-center justify-center shrink-0">
+      <div className="px-4 lg:px-6 py-2.5 lg:py-4 text-white flex flex-wrap items-center gap-x-4 lg:gap-x-6 gap-y-2 border-b border-slate-700/40 shrink-0" style={{ background: "linear-gradient(135deg, #0F172A 0%, #1E293B 55%, #29384E 100%)" }}>
+        <span className="hidden sm:flex w-11 h-11 rounded-[12px] bg-white/15 ring-1 ring-white/25 items-center justify-center shrink-0">
           <Stethoscope size={22} />
         </span>
         <div className="min-w-0">
-          <h1 className="text-[18px] font-bold tracking-[-0.01em]">Complete Doctors Workspace & Patient Allocation</h1>
-          <p className="text-[12.5px] text-white/80">Super Admin oversight: View all {totalRegisteredDoctors} doctors, live patient queue assignments, and department workloads.</p>
+          <h1 className="text-[16px] lg:text-[18px] font-bold tracking-[-0.01em]">Doctors Workspace<span className="hidden lg:inline"> &amp; Patient Allocation</span></h1>
+          <p className="hidden md:block text-[12.5px] text-white/80">Super Admin oversight: View all {totalRegisteredDoctors} doctors, live patient queue assignments, and department workloads.</p>
         </div>
-        <div className="ml-auto flex items-center gap-3 text-[12px] text-white/90">
+        <div className="ml-auto flex items-center gap-2 lg:gap-3 text-[12px] text-white/90 shrink-0">
           {onOpenAdminMaster && (
             <button
               type="button"

@@ -4,6 +4,7 @@ import { DoctorPortalDatabase, type DoctorAccount, type DoctorNotification } fro
 import { LabOrderDatabase } from "../../services/labOrdersDb"
 import { useLiveClinic } from "../../hooks/useLiveClinic"
 import VisitTimeline from "./VisitTimeline"
+import { useMediaQuery } from "../../hooks/useMediaQuery"
 
 /**
  * "My Patients": the doctor's queue and a one-page summary of the selected patient, before the consultation itself.
@@ -33,6 +34,9 @@ export default function MyPatients({ doctor, onStart, onOpenFullWorkspace }: { d
   const [query, setQuery] = useState("")
   const [pickedId, setPickedId] = useState<string | null>(null)
   const [subTab, setSubTab] = useState<SubTab>("summary")
+  // Phones show one thing at a time: the queue, or the chosen patient full-screen (with a back button).
+  const isPhone = useMediaQuery("(max-width: 767px)")
+  const [detailOpen, setDetailOpen] = useState(false)
 
   // One row per patient: their open visit if they have one, otherwise the latest. Every patient ever booked with the doctor is here.
   const { open, finished } = useMemo(() => {
@@ -72,13 +76,13 @@ export default function MyPatients({ doctor, onStart, onOpenFullWorkspace }: { d
 
   return (
     <div className="flex-1 flex flex-col lg:h-full lg:min-h-0 lg:overflow-hidden gap-3 p-3 lg:p-4 bg-[#F4F7FB]">
-      <header className="mp-rise shrink-0 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-none border border-[#E2E8F0] bg-white px-4 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,.04)]">
+      <header className={`mp-rise shrink-0 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-none border border-[#E2E8F0] bg-white px-4 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,.04)] ${isPhone && detailOpen ? "hidden" : ""}`}>
         <span className="flex h-9 w-9 items-center justify-center rounded-none bg-[#EAF2FF] text-[#1B4FD8]"><Stethoscope className="h-[18px] w-[18px]" /></span>
         <div className="mr-auto min-w-0">
           <h1 className="text-[15px] font-bold leading-tight text-[#0F172A]">Patient Consultation</h1>
           <p className="truncate text-[11.5px] text-[#64748B]">{greeting}, {doctor.name} · {today.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto">
           {([
             ["all", "All", counts.all, Users, "text-[#0F766E] bg-[#CCFBF1]"],
             ["waiting", "Waiting", counts.waiting, Clock3, "text-[#1D4ED8] bg-[#DBEAFE]"],
@@ -93,7 +97,7 @@ export default function MyPatients({ doctor, onStart, onOpenFullWorkspace }: { d
             >
               <span className={`flex h-6 w-6 items-center justify-center rounded-none ${tone}`}><Icon className="h-3.5 w-3.5" /></span>
               <span className="text-[15px] font-bold leading-none tabular-nums text-[#0F172A]">{count}</span>
-              <span className="hidden xl:inline text-[11.5px] font-medium text-[#64748B]">{label}</span>
+              <span className="hidden max-md:inline xl:inline text-[12px] font-medium text-[#64748B]">{label}</span>
             </button>
           ))}
         </div>
@@ -115,7 +119,7 @@ export default function MyPatients({ doctor, onStart, onOpenFullWorkspace }: { d
 
       <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[330px_minmax(0,1fr)] gap-3">
         {/* ── Queue ── */}
-        <aside className="mp-rise flex min-h-[320px] lg:min-h-0 flex-col rounded-none border border-[#E2E8F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,.04)]" style={{ animationDelay: "80ms" }}>
+        <aside className={`mp-rise flex min-h-[320px] lg:min-h-0 flex-col ${isPhone && detailOpen ? "hidden" : ""}  rounded-none border border-[#E2E8F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,.04)]`} style={{ animationDelay: "80ms" }}>
           <div className="shrink-0 space-y-2.5 border-b border-[#EEF1F6] p-3">
             <div className="flex items-center justify-between">
               <h2 className="inline-flex items-center gap-1.5 text-[13px] font-bold text-[#0F172A]">
@@ -166,7 +170,7 @@ export default function MyPatients({ doctor, onStart, onOpenFullWorkspace }: { d
                 <button
                   key={`${filter}-${n.id}`}
                   type="button"
-                  onClick={() => { setPickedId(n.encounterId); setSubTab("summary") }}
+                  onClick={() => { setPickedId(n.encounterId); setSubTab("summary"); setDetailOpen(true) }}
                   style={{ animationDelay: `${Math.min(idx, 10) * 35}ms` }}
                   className={`mp-rise flex w-full items-center gap-2.5 rounded-none border-l-[3px] px-2.5 py-2 text-left cursor-pointer transition-colors ${active ? "border-l-[#1B4FD8] bg-[#EAF2FF]" : "border-l-transparent hover:bg-[#F8FAFC]"}`}
                 >
@@ -186,7 +190,16 @@ export default function MyPatients({ doctor, onStart, onOpenFullWorkspace }: { d
         </aside>
 
         {/* ── Selected patient ── */}
-        <section className="min-h-0 min-w-0 lg:overflow-y-auto lg:pr-1">
+        <section className={`min-h-0 min-w-0 lg:overflow-y-auto lg:pr-1 ${isPhone && !detailOpen ? "hidden" : ""}`}>
+          {isPhone && detailOpen && (
+            <button
+              type="button"
+              onClick={() => setDetailOpen(false)}
+              className="mb-3 inline-flex min-h-[44px] items-center gap-2 rounded-full bg-white px-4 text-[14px] font-semibold text-[#0F172A] shadow-[0_1px_3px_rgba(15,23,42,.12)] cursor-pointer"
+            >
+              <span aria-hidden="true">←</span> Patients
+            </button>
+          )}
           {!selected || !context ? (
             <div className="bg-white border border-[#E2E8F0] rounded-none p-12 text-center text-[#64748B]">
               <Stethoscope className="w-8 h-8 mx-auto text-[#CBD5E1]" />

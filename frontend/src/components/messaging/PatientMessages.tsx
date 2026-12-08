@@ -70,21 +70,21 @@ export default function PatientMessages() {
   return (
     <div className="flex-1 flex flex-col h-full bg-[#F0F2F5] min-w-0">
       <div className="bg-white border-b border-[#DDE2EC] px-4 sm:px-6 py-4">
-        <h1 className="text-lg font-semibold text-gray-900">Patient Messages</h1>
-        <p className="text-[12.5px] text-[#64748B]">
+        <h1 className="text-[22px] md:text-lg font-bold md:font-semibold text-gray-900">Patient Messages</h1>
+        <p className="hidden md:block text-[12.5px] text-[#64748B]">
           SMS and WhatsApp to patients -- appointment and OP updates, bills, discharge
           summaries, reports and feedback requests.
         </p>
         <StatusStrip status={status} />
       </div>
 
-      <div className="bg-white border-b border-[#DDE2EC] px-4 sm:px-6 flex gap-1 overflow-x-auto">
+      <div className="bg-white border-b border-[#DDE2EC] px-4 sm:px-6 flex gap-1 overflow-x-auto no-scrollbar">
         {TABS.map((t) => (
           <button
             key={t.key}
             type="button"
             onClick={() => setTab(t.key)}
-            className={`px-3 py-2.5 text-[13px] whitespace-nowrap border-b-2 -mb-px ${
+            className={`px-3.5 py-3 md:py-2.5 text-[14px] md:text-[13px] whitespace-nowrap border-b-2 -mb-px transition-colors ${
               tab === t.key
                 ? "border-[#1B4FD8] text-[#1B4FD8] font-medium"
                 : "border-transparent text-[#64748B] hover:text-gray-900"

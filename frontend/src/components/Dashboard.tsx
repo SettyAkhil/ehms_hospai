@@ -101,14 +101,14 @@ function KpiCard({
   const today = weekTrend ? weekTrend[weekTrend.length - 1] : undefined
   const diff = yday !== undefined && today !== undefined ? today - yday : 0
   return (
-    <div title={title} className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs flex flex-col justify-between hover:shadow-sm transition-shadow">
+    <div title={title} className="min-w-[80%] sm:min-w-[46%] snap-start shrink-0 md:min-w-0 md:shrink bg-white border border-slate-200/80 rounded-3xl md:rounded-2xl p-4 shadow-[0_2px_10px_rgba(15,22,36,0.06)] md:shadow-xs flex flex-col justify-between hover:shadow-sm transition-shadow">
       <div>
         <div className="flex items-center justify-between mb-2">
           <span className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider">{label}</span>
-          <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${tint}`}>{icon}</div>
+          <div className={`w-9 h-9 md:w-7 md:h-7 rounded-xl md:rounded-lg flex items-center justify-center ${tint}`}>{icon}</div>
         </div>
         <div className="flex items-baseline gap-2 flex-wrap">
-          <span className="text-2xl font-extrabold text-slate-900 leading-none tabular-nums">{value}</span>
+          <span className="text-4xl md:text-2xl font-extrabold text-slate-900 leading-none tabular-nums">{value}</span>
           <span className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full ${badge.tone}`}>{badge.text}</span>
         </div>
         <p className="text-[11px] text-slate-500 mt-1 leading-snug">{sub}</p>
@@ -120,7 +120,7 @@ function KpiCard({
           </div>
         )}
       </div>
-      <button type="button" onClick={onAction} className={`text-[11px] font-semibold flex items-center gap-1 mt-3 pt-2 border-t border-slate-100 cursor-pointer ${actionTone}`}>
+      <button type="button" onClick={onAction} className={`text-[13px] md:text-[11px] min-h-[40px] md:min-h-0 font-semibold flex items-center gap-1 mt-3 pt-2 border-t border-slate-100 cursor-pointer ${actionTone}`}>
         <span>{action}</span>
         <ArrowRight size={11} />
       </button>
@@ -566,11 +566,21 @@ export default function Dashboard({
     )
   }, [tick])
 
+  const greeting = useMemo(() => {
+    const h = new Date().getHours()
+    return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"
+  }, [tick])
+
   return (
     <div className="flex-1 bg-[#F4F6FA] text-slate-800 p-4 md:p-6 overflow-y-auto space-y-4">
       {/* ── 1. DASHBOARD HEADER & COMMAND BAR ───────────────────────────── */}
+      <div className="md:hidden pt-1">
+        <p className="text-[13px] text-slate-500 font-medium">{greeting},</p>
+        <h1 className="text-[26px] leading-tight font-bold text-slate-900">{activeStaff?.name || "System Administrator"}</h1>
+        <p className="text-[12.5px] text-slate-500 mt-0.5">{roleLabel} • {currentDateStr}</p>
+      </div>
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
+        <div className="hidden md:flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 border border-blue-100 flex items-center justify-center shrink-0 shadow-2xs">
             <Building2 size={20} />
           </div>
@@ -591,18 +601,18 @@ export default function Dashboard({
         </div>
 
         {/* Right Badges & Refresh */}
-        <div className="flex items-center gap-2 self-start md:self-auto">
+        <div className="flex items-center gap-2 md:self-auto w-full md:w-auto overflow-x-auto no-scrollbar">
           <div
-            className={`flex items-center gap-1.5 px-3 py-1 border rounded-full text-xs font-semibold ${
+            className={`shrink-0 flex items-center gap-1.5 px-3 py-1.5 md:py-1 border rounded-full text-xs font-semibold ${
               server === "up" ? "bg-emerald-50 text-emerald-700 border-emerald-200" : server === "down" ? "bg-rose-50 text-rose-700 border-rose-200" : "bg-slate-100 text-slate-600 border-slate-200"
             }`}
           >
             <span className={`w-2 h-2 rounded-full ${server === "up" ? "bg-emerald-500 animate-pulse" : server === "down" ? "bg-rose-500" : "bg-slate-400"}`} />
-            <span>{server === "up" ? "Server connected" : server === "down" ? "Server unreachable: showing last saved data" : "Checking server…"}</span>
+            <span><span className="md:hidden">{server === "up" ? "Live" : server === "down" ? "Offline data" : "Checking…"}</span><span className="hidden md:inline">{server === "up" ? "Server connected" : server === "down" ? "Server unreachable: showing last saved data" : "Checking server…"}</span></span>
           </div>
 
           <div
-            className={`flex items-center gap-1.5 px-3 py-1 ${
+            className={`shrink-0 flex items-center gap-1.5 px-3 py-1.5 md:py-1 ${
               edActiveCount > 0
                 ? "bg-rose-50 text-rose-700 border-rose-200"
                 : "bg-slate-100 text-slate-600 border-slate-200"
@@ -618,7 +628,7 @@ export default function Dashboard({
 
           <button
             onClick={handleRefresh}
-            className="flex items-center gap-1.5 px-3 py-1 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-lg text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+            className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 md:py-1 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-full md:rounded-lg text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
           >
             <RefreshCw
               size={13}
@@ -626,6 +636,34 @@ export default function Dashboard({
             />
             <span>Refresh</span>
           </button>
+        </div>
+      </div>
+
+      {/* ── Phone: quick actions first, as big tappable tiles ─────────── */}
+      <div className="md:hidden">
+        <div className="flex items-center justify-between mb-2">
+          <span className="text-[12px] font-bold text-slate-500 uppercase tracking-wider">Quick actions</span>
+          <button type="button" onClick={() => setIsCustomizeOpen(true)} className="text-[12px] font-semibold text-slate-500 cursor-pointer">
+            Customize
+          </button>
+        </div>
+        <div className="grid grid-cols-4 gap-2.5">
+          {activeQuickActions.map((action) => {
+            const IconComponent = ICON_MAP[action.iconName] || SlidersHorizontal
+            return (
+              <button
+                key={action.id}
+                type="button"
+                onClick={() => navigate(action.module, action.subModule)}
+                className="flex flex-col items-center gap-1.5 py-3 px-1 bg-white rounded-2xl shadow-[0_2px_8px_rgba(15,22,36,0.06)] active:scale-95 transition-transform cursor-pointer text-center"
+              >
+                <span className={`w-11 h-11 rounded-2xl ${action.iconBg} text-white flex items-center justify-center`}>
+                  <IconComponent size={20} />
+                </span>
+                <span className="text-[11px] font-semibold text-slate-800 leading-tight line-clamp-2">{action.label}</span>
+              </button>
+            )
+          })}
         </div>
       </div>
 
@@ -712,7 +750,7 @@ export default function Dashboard({
             ))}
           </div>
         </div>
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+        <div className="flex md:grid overflow-x-auto md:overflow-visible snap-x snap-mandatory no-scrollbar -mx-4 px-4 md:mx-0 md:px-0 pb-1 md:pb-0 md:grid-cols-3 lg:grid-cols-6 gap-3">
           <KpiCard
             label="Patients Today"
             icon={<Users size={14} />}
@@ -798,7 +836,7 @@ export default function Dashboard({
             title="Open ER patients triaged ESI-1 or ESI-2, plus lab results flagged Critical in the last 24 hours. STAT orders still open are shown separately; they are urgent but not critical results."
           />
         </div>
-        <div className="mt-1.5 text-[10.5px] text-slate-400 text-right">
+        <div className="hidden sm:block mt-1.5 text-[10.5px] text-slate-400 text-right">
           Live from the hospital records · updated {new Date(updatedAt).toLocaleTimeString("en-IN")} · re-checked every 15 s · {mode === "day" ? "lines are running totals for today, rising as patients and data arrive" : "lines show the last 7 days"}
         </div>
       </div>
@@ -806,7 +844,7 @@ export default function Dashboard({
       {/* ── 4. MIDDLE SECTION: CENSUS & CAPACITY + APPOINTMENTS ─────────── */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
         {/* Left (2 Cols): Department Census & Capacity */}
-        <div className="xl:col-span-2 bg-white border border-slate-200/80 rounded-2xl shadow-xs p-5 flex flex-col justify-between">
+        <div className="xl:col-span-2 bg-white border border-slate-200/80 rounded-3xl md:rounded-2xl shadow-[0_2px_10px_rgba(15,22,36,0.05)] md:shadow-xs p-4 md:p-5 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-100">
               <div className="flex items-center gap-2.5">
@@ -814,7 +852,7 @@ export default function Dashboard({
                   <BedDouble size={16} />
                 </div>
                 <div>
-                  <h3 className="text-xs md:text-sm font-bold text-slate-900">
+                  <h3 className="text-[15px] md:text-sm font-bold text-slate-900">
                     Department Census &amp; Capacity
                   </h3>
                   <p className="text-[11px] text-slate-400">
@@ -832,7 +870,7 @@ export default function Dashboard({
             </div>
 
             {/* Table */}
-            <div className="overflow-x-auto">
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="text-[10px] font-bold text-slate-400 uppercase tracking-wider border-b border-slate-100">
@@ -942,18 +980,72 @@ export default function Dashboard({
                 </tbody>
               </table>
             </div>
+
+            {/* Phone: one card per care unit */}
+            <ul className="md:hidden space-y-2.5">
+              {departmentCensus.length === 0 ? (
+                <li className="py-6 text-center text-xs text-slate-400">No active clinical care departments or units configured.</li>
+              ) : (
+                departmentCensus.map((row) => (
+                  <li key={row.id} className="rounded-2xl bg-slate-50 p-3.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[15px] font-bold text-slate-900 truncate">{row.name}</div>
+                        <div className="text-[12px] text-slate-500 truncate">{row.sub}</div>
+                      </div>
+                      {row.critical !== "—" && (
+                        <span className="shrink-0 bg-rose-100 text-rose-700 font-bold px-2.5 py-1 rounded-full text-[11px]">{row.critical} critical</span>
+                      )}
+                    </div>
+                    <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+                      <div className="rounded-xl bg-white py-2">
+                        <div className="text-[18px] font-extrabold text-slate-900 leading-none">{row.inCare}</div>
+                        <div className="text-[10.5px] text-slate-500 mt-1">In care</div>
+                      </div>
+                      <div className="rounded-xl bg-white py-2">
+                        <div className="text-[18px] font-extrabold text-slate-900 leading-none">{row.waiting}</div>
+                        <div className="text-[10.5px] text-slate-500 mt-1">Waiting</div>
+                      </div>
+                      <div className="rounded-xl bg-white py-2">
+                        <div className="text-[18px] font-extrabold text-slate-900 leading-none">{row.capacityStr === "—" ? "—" : row.available}</div>
+                        <div className="text-[10.5px] text-slate-500 mt-1">Beds free</div>
+                      </div>
+                    </div>
+                    <div className="mt-3 flex items-center gap-3">
+                      {row.occupancyPct === null ? (
+                        <span className="flex-1 text-[12px] text-slate-400">No bed capacity</span>
+                      ) : (
+                        <div className="flex-1 flex items-center gap-2">
+                          <div className="flex-1 h-2 rounded-full bg-slate-200 overflow-hidden">
+                            <div className={`h-full ${row.barColor} rounded-full`} style={{ width: `${row.occupancyPct}%` }} />
+                          </div>
+                          <span className="text-[12px] font-semibold text-slate-600">{row.occupancyPct}%</span>
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => navigate(row.actionNav)}
+                        className="shrink-0 min-h-[40px] px-4 rounded-full bg-slate-900 text-white text-[12.5px] font-semibold cursor-pointer"
+                      >
+                        {row.actionLabel}
+                      </button>
+                    </div>
+                  </li>
+                ))
+              )}
+            </ul>
           </div>
         </div>
 
         {/* Right (1 Col): Today's Appointments */}
-        <div className="bg-white border border-slate-200/80 rounded-2xl shadow-xs p-5 flex flex-col justify-between">
+        <div className="bg-white border border-slate-200/80 rounded-3xl md:rounded-2xl shadow-[0_2px_10px_rgba(15,22,36,0.05)] md:shadow-xs p-4 md:p-5 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-100">
               <div className="flex items-center gap-2">
                 <div className="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
                   <Calendar size={15} />
                 </div>
-                <h3 className="text-xs md:text-sm font-bold text-slate-900">
+                <h3 className="text-[15px] md:text-sm font-bold text-slate-900">
                   Today's Appointments
                 </h3>
               </div>
@@ -1057,7 +1149,7 @@ export default function Dashboard({
       {/* ── 5. LOWER SECTION: PENDING LABS + QUICK ACTIONS ──────────────── */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
         {/* Left (2 Cols): Pending Diagnostic Labs */}
-        <div className="xl:col-span-2 bg-white border border-slate-200/80 rounded-2xl shadow-xs p-5 flex flex-col justify-between">
+        <div className="xl:col-span-2 bg-white border border-slate-200/80 rounded-3xl md:rounded-2xl shadow-[0_2px_10px_rgba(15,22,36,0.05)] md:shadow-xs p-4 md:p-5 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-100">
               <div className="flex items-center gap-2.5">
@@ -1065,7 +1157,7 @@ export default function Dashboard({
                   <FlaskConical size={16} />
                 </div>
                 <div>
-                  <h3 className="text-xs md:text-sm font-bold text-slate-900">
+                  <h3 className="text-[15px] md:text-sm font-bold text-slate-900">
                     Pending Diagnostic Labs
                   </h3>
                   <p className="text-[11px] text-slate-400">
@@ -1083,7 +1175,7 @@ export default function Dashboard({
             </div>
 
             {/* Table */}
-            <div className="overflow-x-auto">
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="text-[10px] font-bold text-slate-400 uppercase tracking-wider border-b border-slate-100">
@@ -1175,18 +1267,60 @@ export default function Dashboard({
                 </tbody>
               </table>
             </div>
+
+            {/* Phone: one card per lab order */}
+            <ul className="md:hidden space-y-2.5">
+              {recentLabs.length === 0 ? (
+                <li className="py-6 text-center text-xs text-slate-400">No pending diagnostic lab orders.</li>
+              ) : (
+                recentLabs.map((lab) => {
+                  const testSummary = lab.tests?.map((t) => t.name).join(", ") || "Diagnostic Test Panel"
+                  const isCritical = (lab.status as string) === "Critical"
+                  const isPendingBilling = lab.billing?.status === "Pending"
+                  return (
+                    <li key={lab.id} className={`rounded-2xl p-3.5 ${isCritical ? "bg-rose-50" : "bg-slate-50"}`}>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-[15px] font-bold text-slate-900 truncate">{lab.patientName}</div>
+                          <div className="text-[11.5px] font-mono text-slate-500">#{lab.umr || lab.opNumber || "PAT-001"}</div>
+                        </div>
+                        <span
+                          className={`shrink-0 font-bold px-2.5 py-1 rounded-full text-[11px] ${
+                            isCritical ? "bg-rose-100 text-rose-700" : isPendingBilling ? "bg-amber-100 text-amber-800" : "bg-blue-50 text-blue-700"
+                          }`}
+                        >
+                          {isCritical ? "⚠ Critical" : isPendingBilling ? "Awaiting billing" : lab.status || "In progress"}
+                        </span>
+                      </div>
+                      <p className="mt-2 text-[13px] text-slate-700 line-clamp-2">{testSummary}</p>
+                      <div className="mt-1 text-[11.5px] text-slate-500">
+                        {lab.tests?.[0]?.category || "Pathology"}
+                        {lab.createdAt ? ` • ${new Date(lab.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => navigate(isPendingBilling ? "billing" : "laboratory")}
+                        className="mt-3 w-full min-h-[42px] rounded-full bg-white border border-slate-200 text-slate-900 text-[13px] font-semibold cursor-pointer"
+                      >
+                        {isPendingBilling ? "Open billing" : "Open in laboratory"}
+                      </button>
+                    </li>
+                  )
+                })
+              )}
+            </ul>
           </div>
         </div>
 
         {/* Right (1 Col): Hospital Quick Actions (Dynamic Grid) */}
-        <div className="bg-white border border-slate-200/80 rounded-2xl shadow-xs p-5 flex flex-col justify-between">
+        <div className="hidden md:flex bg-white border border-slate-200/80 rounded-3xl md:rounded-2xl shadow-[0_2px_10px_rgba(15,22,36,0.05)] md:shadow-xs p-4 md:p-5 flex-col justify-between">
           <div>
             <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-100">
               <div className="flex items-center gap-2">
                 <div className="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
                   <SlidersHorizontal size={14} />
                 </div>
-                <h3 className="text-xs md:text-sm font-bold text-slate-900">
+                <h3 className="text-[15px] md:text-sm font-bold text-slate-900">
                   Hospital Quick Actions
                 </h3>
               </div>
@@ -1248,14 +1382,14 @@ export default function Dashboard({
       </div>
 
       {/* ── 6. BOTTOM ROW: HOSPITAL UNIT OCCUPANCY & CAPACITY OVERVIEW ──── */}
-      <div className="bg-white border border-slate-200/80 rounded-2xl shadow-xs p-5">
+      <div className="bg-white border border-slate-200/80 rounded-3xl md:rounded-2xl shadow-[0_2px_10px_rgba(15,22,36,0.05)] md:shadow-xs p-4 md:p-5">
         <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-100">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center">
               <Building2 size={16} />
             </div>
             <div>
-              <h3 className="text-xs md:text-sm font-bold text-slate-900">
+              <h3 className="text-[15px] md:text-sm font-bold text-slate-900">
                 Hospital Unit Occupancy &amp; Capacity Overview
               </h3>
               <p className="text-[11px] text-slate-400">

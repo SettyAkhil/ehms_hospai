@@ -174,6 +174,12 @@ import GenericReportPage, {
 
 const MessagesPanel = lazy(() => import("./components/MessagesPanel"))
 import { useMediaQuery } from "./hooks/useMediaQuery"
+import { PwaBanners, ConnectivityPill, OfflineQueueModal, NeedsConnection } from "./components/pwa/PwaChrome"
+import MobileNav, { type MobileNavItem } from "./components/pwa/MobileNav"
+import { clearPwaCaches, useOnline } from "./lib/pwa"
+import { clearQueue, flushQueue, pendingCount, useQueueAutoSync } from "./lib/offlineQueue"
+import { LockScreen, DeviceLockSettings } from "./components/pwa/DeviceLock"
+import { forgetPinIfNotOwner, lockNow, removePin, useAutoLock, useDeviceLock } from "./lib/deviceLock"
 import PageErrorBoundary from "./components/PageErrorBoundary"
 
 import {
@@ -246,6 +252,15 @@ const HR_MODULE_SECTION_MAP: Record<string, HrSection> = {
   my_hr: "leave",
 }
 
+
+// Screens whose actions must never run offline: payments, claims, dispensing, discharge, administration.
+function isOnlineOnlyModule(m: string): boolean {
+  return (
+    m === "billing" || m.startsWith("billing_") || m === "payments" || m === "lab_billing" ||
+    m === "insurance" || m.startsWith("insurance_") || m === "admin" || m === "admin_doctors" ||
+    m === "pharmacy_dispensing" || m === "pharmacy_returns" || m === "discharge"
+  )
+}
 
 interface NavItem {
   key: Module
@@ -1500,6 +1515,11 @@ export default function App() {
   // small laptops (lg..xl) it starts as the icon rail so the page keeps most
   // of the width; the toggle still expands it.
   const isCompactViewport = useMediaQuery("(max-width: 1023px)")
+  const isPhone = useMediaQuery("(max-width: 767px)")
+  const online = useOnline()
+  const [queueOpen, setQueueOpen] = useState(false)
+  const [lockSettingsOpen, setLockSettingsOpen] = useState(false)
+  const deviceLock = useDeviceLock()
   const isNarrowLaptop = useMediaQuery("(max-width: 1279px)")
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(isNarrowLaptop)
@@ -1615,8 +1635,6 @@ export default function App() {
 
   const [globalSearch, setGlobalSearch] = useState("")
 
-  const [isFullscreen, setIsFullscreen] = useState(false)
-
   const [zoomLevel, setZoomLevel] = useState(() => {
     // Persisted so a chosen text size survives a reload; storage can throw in
 
@@ -1721,6 +1739,50 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [isSuperAdminUser, userRole],
   )
+
+  // ── PWA: phone navigation, offline sync, home-screen shortcuts ──────────────
+  useQueueAutoSync(loggedIn)
+
+  // Device PIN lock: belongs to whoever set it; locks after inactivity.
+  const lockOwner = String(activeDoctor?.username || activeStaff?.id || userRole || "")
+  useEffect(() => {
+    if (loggedIn && lockOwner) forgetPinIfNotOwner(lockOwner)
+  }, [loggedIn, lockOwner])
+  useAutoLock(loggedIn && deviceLock.enabled && !deviceLock.locked, deviceLock.autoLockMinutes)
+
+  const mobileNavItems = React.useMemo<MobileNavItem[]>(
+    () =>
+      NAV.flatMap((item) => {
+        const allowed = canOpenNoticeModule(item.key)
+        if (!allowed && (!showAllDepartments || item.key === "admin")) return [] // hidden, as in the sidebar
+        return [{ key: item.key, label: WardCustomizationService.getDisplayName(item.label), Icon: item.Icon, locked: !allowed }]
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [canOpenNoticeModule, showAllDepartments, userRole, userPermissions, activeStaff],
+  )
+  // Bottom bar: Home, three fixed shortcuts chosen by role, and More. It never re-orders itself while you tap around.
+  const mobileActiveKey = React.useMemo(() => {
+    const parent = NAV.find((n) => n.key === module || n.children?.some((c) => c.key === module))
+    return parent ? parent.key : module
+  }, [module])
+  const mobileQuickItems = React.useMemo<MobileNavItem[]>(() => {
+    const priority = ["doctor_portal", "patients", "outpatient", "emergency", "inpatient", "pharmacy", "laboratory", "billing", "insurance", "radiology", "hrms"]
+    const allowed = new Set(mobileNavItems.filter((i) => !i.locked).map((i) => i.key))
+    const picked = priority.filter((k) => allowed.has(k)).slice(0, 3)
+    return picked.flatMap((k) => mobileNavItems.filter((i) => i.key === k))
+  }, [mobileNavItems])
+
+  // Home-screen shortcuts (manifest) arrive as /?pwa=dashboard|search|queue.
+  useEffect(() => {
+    if (!loggedIn) return
+    const target = new URLSearchParams(window.location.search).get("pwa")
+    if (!target) return
+    if (target === "search") setCmdOpen(true)
+    else if (target === "queue" && canOpenNoticeModule("queue")) navigate("queue")
+    else if (target === "dashboard") navigate("dashboard")
+    window.history.replaceState({}, "", window.location.pathname + window.location.hash)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loggedIn])
   useEffect(() => {
     if (!loggedIn) return
     // A department learns a patient is on the way without opening the bell: new notices pop up once.
@@ -1827,6 +1889,18 @@ export default function App() {
   }, [module, loggedIn, userPermissions, userRole, showAllDepartments, activeStaff])
 
   const handleLogout = async () => {
+    // Offline entries belong to this user and must not stay on a shared device: send them first,
+    // and ask before throwing away anything that could not be sent.
+    if (pendingCount() > 0) {
+      await flushQueue().catch(() => undefined)
+      const left = pendingCount()
+      if (left > 0 && !window.confirm(`${left} offline entr${left === 1 ? "y has" : "ies have"} not synced and will be lost if you sign out. Sign out anyway?`)) {
+        return
+      }
+    }
+    await clearQueue()
+    removePin() // a PIN must not outlive the session on a shared device
+    void clearPwaCaches()
     try {
       await apiFetch("/api/auth/logout", { method: "POST" })
     } catch (error) {
@@ -2030,33 +2104,7 @@ export default function App() {
     return () => window.clearInterval(t)
   }, [loggedIn, refreshAccessNotes])
 
-  const toggleFullscreen = () => {
-    if (!document.fullscreenElement) {
-      document.documentElement
-        .requestFullscreen()
-        .then(() => setIsFullscreen(true))
-        .catch(() => {
-          setIsFullscreen((prev) => !prev)
-        })
-    } else {
-      if (document.exitFullscreen) {
-        document
-          .exitFullscreen()
-          .then(() => setIsFullscreen(false))
-          .catch(() => {
-            setIsFullscreen(false)
-          })
-      }
-    }
-  }
-
-  useEffect(() => {
-    const onFs = () => setIsFullscreen(!!document.fullscreenElement)
-    document.addEventListener("fullscreenchange", onFs)
-    return () => document.removeEventListener("fullscreenchange", onFs)
-  }, [])
-
-  // Global Shortcuts (Ctrl+K, F11, ?, Esc)
+  // Global Shortcuts (Ctrl+K, Esc)
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement
@@ -2069,12 +2117,6 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && e.key === "k") {
         e.preventDefault()
         setCmdOpen(true)
-        return
-      }
-
-      if (e.key === "F11") {
-        e.preventDefault()
-        toggleFullscreen()
         return
       }
 
@@ -2419,7 +2461,7 @@ export default function App() {
             />
           )}
           {/* ── Top Header ───────────────────────────────────────────────── */}
-          <header className="bg-[#0C1524] border-b border-[#1E2D42] h-12 flex items-center gap-1.5 sm:gap-3 px-2 sm:px-3.5 flex-shrink-0 z-40 text-slate-200 shadow-sm">
+          <header className="app-topbar bg-[#0C1524] border-b border-[#1E2D42] h-[calc(3rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] flex items-center gap-1.5 sm:gap-3 px-2 sm:px-3.5 flex-shrink-0 z-40 text-slate-200 shadow-sm">
             {/* Sidebar toggle */}
             <button
               data-sidebar-toggle
@@ -2593,6 +2635,8 @@ export default function App() {
                 </button>
               </div>
 
+              <ConnectivityPill onClick={() => setQueueOpen(true)} />
+
               {/* Notifications */}
               <div className="relative">
                 <button
@@ -2621,15 +2665,6 @@ export default function App() {
                   </NotificationErrorBoundary>
                 )}
               </div>
-
-              {/* Fullscreen */}
-              <button
-                onClick={toggleFullscreen}
-                className="hidden md:flex w-8 h-8 items-center justify-center text-[#94A3B8] hover:text-white rounded-lg hover:bg-white/10 transition-colors cursor-pointer"
-                title="Toggle Fullscreen"
-              >
-                {isFullscreen ? <Icon.Minimize /> : <Icon.Maximize />}
-              </button>
 
               {/* Role Switcher / User Profile */}
               <div className="relative ml-0.5 sm:ml-1 pl-1 sm:pl-2.5 border-l border-[#1E2D42]">
@@ -2712,6 +2747,28 @@ export default function App() {
                         </>
                       )}
                       <button
+                        type="button"
+                        onClick={() => {
+                          setRoleMenuOpen(false)
+                          setLockSettingsOpen(true)
+                        }}
+                        className="w-full text-left px-2.5 py-1.5 text-[11px] text-[#1E3A6E] hover:bg-slate-100 font-semibold rounded transition-colors cursor-pointer"
+                      >
+                        🔒 Device lock (PIN)
+                      </button>
+                      {deviceLock.enabled && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRoleMenuOpen(false)
+                            lockNow()
+                          }}
+                          className="w-full text-left px-2.5 py-1.5 text-[11px] text-[#1E3A6E] hover:bg-slate-100 font-semibold rounded transition-colors cursor-pointer"
+                        >
+                          Lock screen now
+                        </button>
+                      )}
+                      <button
                         onClick={handleLogout}
                         className="w-full text-left px-2.5 py-1 text-[11px] text-[#B91C1C] hover:bg-red-50 font-semibold rounded transition-colors"
                       >
@@ -2739,6 +2796,8 @@ export default function App() {
               </button>
             </div>
           )}
+
+          <PwaBanners />
 
           {/* ── Body ─────────────────────────────────────────────────────── */}
           <div className="flex flex-1 overflow-hidden">
@@ -3247,7 +3306,7 @@ export default function App() {
             {/* ── Main Workspace ───────────────────────────────────────── */}
             <main
               ref={mainRef}
-              className="app-main flex-1 flex flex-col min-h-0 min-w-0 overflow-y-auto overflow-x-auto"
+              className={`app-main flex-1 flex flex-col min-h-0 min-w-0 overflow-y-auto overflow-x-auto ${isPhone ? "bg-[#EEF2FB]" : ""}`}
             >
               {/* Breadcrumb strip with dynamic workflow history & quick back navigation */}
               <BreadcrumbsBar
@@ -3259,7 +3318,9 @@ export default function App() {
                 onGoBack={handleBreadcrumbGoBack}
               />
 
-              {(() => {
+              {!online && isOnlineOnlyModule(module) ? (
+                <NeedsConnection what={WardCustomizationService.getDisplayName(module)} />
+              ) : (() => {
                 const isSuperAdminUser =
                   userRole === "ROLE_ADMIN" ||
                   userRole === "ROLE_SUPERADMIN" ||
@@ -3958,6 +4019,21 @@ export default function App() {
           </div>
 
           {/* ── Overlays ─────────────────────────────────────────────────── */}
+          <OfflineQueueModal open={queueOpen} onClose={() => setQueueOpen(false)} />
+          <DeviceLockSettings open={lockSettingsOpen} onClose={() => setLockSettingsOpen(false)} owner={lockOwner} />
+          <LockScreen
+            userLabel={String(activeDoctor?.name || activeStaff?.name || "Signed in")}
+            onSignOut={() => void handleLogout()}
+          />
+          {isPhone && (
+            <MobileNav
+              items={mobileNavItems}
+              quickItems={mobileQuickItems}
+              activeKey={mobileActiveKey}
+              homeKey="dashboard"
+              onOpenModule={(key) => navigate(key)}
+            />
+          )}
           <OrderDrawer open={orderOpen} onClose={() => setOrderOpen(false)} />
           <CommandPalette
             open={cmdOpen}

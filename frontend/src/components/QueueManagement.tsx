@@ -753,30 +753,30 @@ ${
       )}
 
       {/* ── MINIMALIST COLORFUL HEADER ── */}
-      <div className="bg-white border-b border-[#CBD5E1] px-6 py-3 flex items-center justify-between gap-3 flex-shrink-0 shadow-2xs">
+      <div className="bg-white border-b border-[#CBD5E1] px-4 md:px-6 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3 flex-shrink-0 shadow-2xs">
         <div className="flex items-center gap-3">
           <div className="w-9 h-9 bg-blue-600 text-white font-bold flex items-center justify-center text-base rounded-none shadow-xs">
             📢
           </div>
           <div>
-            <h1 className="text-base font-bold text-slate-900 tracking-tight flex items-center gap-2">
+            <h1 className="text-xl md:text-base font-bold text-slate-900 tracking-tight flex flex-wrap items-center gap-2">
               Outpatient Live Queue Board
               <span className="text-[10.5px] bg-blue-100 text-blue-800 border border-blue-300 px-2 py-0.5 rounded-none font-mono uppercase font-bold">
                 {filteredQueue.length} Active Records
               </span>
             </h1>
-            <p className="text-[11.5px] text-slate-500">
+            <p className="hidden md:block text-[11.5px] text-slate-500">
               Real-time outpatient patient flow, doctor queue allocations, room
               assignments, and live waiting room broadcasts.
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-shrink-0">
+        <div className="flex items-center gap-2 md:flex-shrink-0 w-full md:w-auto">
           <button
             type="button"
             onClick={() => setIsTvKioskMode(true)}
-            className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-[12px] font-bold rounded-none transition-colors flex items-center gap-1.5 shadow-2xs cursor-pointer"
+            className="flex-1 md:flex-none justify-center min-h-[46px] md:min-h-0 px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-[13px] md:text-[12px] font-bold rounded-full md:rounded-none transition-colors flex items-center gap-1.5 shadow-2xs cursor-pointer"
             title="Open Waiting Room Kiosk TV Mode"
           >
             <span>📺</span> TV Display Mode
@@ -785,7 +785,7 @@ ${
           <button
             type="button"
             onClick={() => setIsIssueTokenOpen(true)}
-            className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-[12px] font-bold rounded-none transition-colors flex items-center gap-1.5 shadow-2xs cursor-pointer"
+            className="flex-1 md:flex-none justify-center min-h-[46px] md:min-h-0 px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-[13px] md:text-[12px] font-bold rounded-full md:rounded-none transition-colors flex items-center gap-1.5 shadow-[0_6px_16px_rgba(37,99,235,0.35)] md:shadow-2xs cursor-pointer"
           >
             <Icon.Plus /> Issue Queue Token
           </button>
@@ -793,8 +793,8 @@ ${
       </div>
 
       {/* ── DEPARTMENT PILL TABS BAR ── */}
-      <div className="bg-white border-b border-[#CBD5E1] px-6 py-2 flex items-center gap-1.5 overflow-x-auto flex-shrink-0 no-scrollbar">
-        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600 mr-1 flex items-center gap-1 flex-shrink-0">
+      <div className="bg-white border-b border-[#CBD5E1] px-4 md:px-6 py-2.5 md:py-2 flex items-center gap-1.5 overflow-x-auto flex-shrink-0 no-scrollbar">
+        <span className="hidden md:flex text-[11px] font-bold uppercase tracking-wider text-slate-600 mr-1 items-center gap-1 flex-shrink-0">
           <span>🏥</span> Dept:
         </span>
         {DEPARTMENTS.filter(
@@ -810,7 +810,7 @@ ${
               key={dept}
               type="button"
               onClick={() => setSelectedDept(dept)}
-              className={`px-3 py-1 text-[11.5px] font-bold rounded-none whitespace-nowrap transition-all cursor-pointer flex items-center gap-1.5 border flex-shrink-0 ${
+              className={`px-3.5 md:px-3 py-2 md:py-1 text-[12.5px] md:text-[11.5px] font-bold rounded-full md:rounded-none whitespace-nowrap transition-all cursor-pointer flex items-center gap-1.5 border flex-shrink-0 ${
                 isSelected
                   ? "bg-blue-600 text-white border-blue-700 shadow-xs"
                   : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
@@ -832,17 +832,17 @@ ${
       </div>
 
       {/* ── MAIN WORKSPACE ── */}
-      <div className="flex-1 overflow-y-auto p-5 flex flex-col lg:flex-row gap-4 w-full">
+      <div className="flex-1 overflow-y-auto p-3.5 md:p-5 flex flex-col lg:flex-row gap-4 w-full">
         {/* Left Side: Active Queue & Department Metrics */}
         <div className="flex-1 flex flex-col gap-4 min-w-0">
           {/* Department KPI Stats */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="bg-amber-50/80 border border-amber-200 border-l-4 border-l-amber-500 rounded-none p-3 shadow-2xs">
+            <div className="bg-amber-50/80 border border-amber-200 md:border-l-4 md:border-l-amber-500 rounded-3xl md:rounded-none p-3.5 md:p-3 shadow-2xs">
               <div className="text-[10.5px] font-bold text-amber-900 uppercase tracking-wider mb-0.5 flex items-center justify-between">
                 <span>Waiting</span>
                 <span className="text-amber-600">⏳</span>
               </div>
-              <div className="text-2xl font-bold font-mono text-amber-950 mt-1">
+              <div className="text-3xl md:text-2xl font-bold font-mono text-amber-950 mt-1">
                 {metrics.waiting}
               </div>
               <div className="text-[11px] text-amber-800 font-semibold mt-0.5">
@@ -850,12 +850,12 @@ ${
               </div>
             </div>
 
-            <div className="bg-blue-50/80 border border-blue-200 border-l-4 border-l-blue-600 rounded-none p-3 shadow-2xs">
+            <div className="bg-blue-50/80 border border-blue-200 md:border-l-4 md:border-l-blue-600 rounded-3xl md:rounded-none p-3.5 md:p-3 shadow-2xs">
               <div className="text-[10.5px] font-bold text-blue-900 uppercase tracking-wider mb-0.5 flex items-center justify-between">
                 <span>In Consult</span>
                 <span className="text-blue-600">🩺</span>
               </div>
-              <div className="text-2xl font-bold font-mono text-blue-950 mt-1">
+              <div className="text-3xl md:text-2xl font-bold font-mono text-blue-950 mt-1">
                 {metrics.inConsult}
               </div>
               <div className="text-[11px] text-blue-800 font-semibold mt-0.5">
@@ -863,12 +863,12 @@ ${
               </div>
             </div>
 
-            <div className="bg-purple-50/80 border border-purple-200 border-l-4 border-l-purple-600 rounded-none p-3 shadow-2xs">
+            <div className="bg-purple-50/80 border border-purple-200 md:border-l-4 md:border-l-purple-600 rounded-3xl md:rounded-none p-3.5 md:p-3 shadow-2xs">
               <div className="text-[10.5px] font-bold text-purple-900 uppercase tracking-wider mb-0.5 flex items-center justify-between">
                 <span>Avg Wait Time</span>
                 <span className="text-purple-600">⏱️</span>
               </div>
-              <div className="text-2xl font-bold font-mono text-purple-950 mt-1">
+              <div className="text-3xl md:text-2xl font-bold font-mono text-purple-950 mt-1">
                 {metrics.avgWait}
               </div>
               <div className="text-[11px] text-purple-800 font-semibold mt-0.5 font-mono">
@@ -876,12 +876,12 @@ ${
               </div>
             </div>
 
-            <div className="bg-emerald-50/80 border border-emerald-200 border-l-4 border-l-emerald-600 rounded-none p-3 shadow-2xs">
+            <div className="bg-emerald-50/80 border border-emerald-200 md:border-l-4 md:border-l-emerald-600 rounded-3xl md:rounded-none p-3.5 md:p-3 shadow-2xs">
               <div className="text-[10.5px] font-bold text-emerald-900 uppercase tracking-wider mb-0.5 flex items-center justify-between">
                 <span>Completed</span>
                 <span className="text-emerald-600">✓</span>
               </div>
-              <div className="text-2xl font-bold font-mono text-emerald-950 mt-1">
+              <div className="text-3xl md:text-2xl font-bold font-mono text-emerald-950 mt-1">
                 {metrics.completed}
               </div>
               <div className="text-[11px] text-emerald-800 font-semibold mt-0.5">
@@ -891,9 +891,9 @@ ${
           </div>
 
           {/* Department Queue Table Container */}
-          <div className="bg-white border border-[#CBD5E1] rounded-none shadow-2xs overflow-hidden flex-1 flex flex-col min-h-[360px]">
+          <div className="bg-white border border-[#CBD5E1] rounded-3xl md:rounded-none shadow-2xs overflow-hidden flex-1 flex flex-col min-h-[240px] md:min-h-[360px]">
             {/* Header & Filter Controls */}
-            <div className="px-5 py-3 border-b border-[#CBD5E1] bg-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="px-4 md:px-5 py-3 border-b border-[#CBD5E1] bg-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <div className="flex items-center gap-2 min-w-0">
                 <h2 className="text-[13.5px] font-bold text-slate-900 truncate flex items-center gap-2">
                   <span className="w-2.5 h-2.5 bg-blue-600 inline-block"></span>
@@ -906,11 +906,11 @@ ${
 
               <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
                 {/* Status Filter Tabs */}
-                <div className="flex items-center bg-slate-200/70 border border-slate-300 rounded-none p-0.5 text-[11px] font-bold">
+                <div className="flex w-full sm:w-auto items-center bg-slate-200/70 border border-slate-300 rounded-full md:rounded-none p-0.5 text-[12px] md:text-[11px] font-bold">
                   <button
                     type="button"
                     onClick={() => setStatusFilter("ALL")}
-                    className={`px-2.5 py-1 rounded-none transition-colors cursor-pointer ${
+                    className={`flex-1 sm:flex-none px-2.5 py-2 md:py-1 rounded-full md:rounded-none transition-colors cursor-pointer ${
                       statusFilter === "ALL"
                         ? "bg-blue-600 text-white shadow-xs"
                         : "text-slate-700 hover:text-slate-900"
@@ -921,7 +921,7 @@ ${
                   <button
                     type="button"
                     onClick={() => setStatusFilter("WAITING")}
-                    className={`px-2.5 py-1 rounded-none transition-colors cursor-pointer ${
+                    className={`flex-1 sm:flex-none px-2.5 py-2 md:py-1 rounded-full md:rounded-none transition-colors cursor-pointer ${
                       statusFilter === "WAITING"
                         ? "bg-blue-600 text-white shadow-xs"
                         : "text-slate-700 hover:text-slate-900"
@@ -932,7 +932,7 @@ ${
                   <button
                     type="button"
                     onClick={() => setStatusFilter("CONSULTING")}
-                    className={`px-2.5 py-1 rounded-none transition-colors cursor-pointer ${
+                    className={`flex-1 sm:flex-none px-2.5 py-2 md:py-1 rounded-full md:rounded-none transition-colors cursor-pointer ${
                       statusFilter === "CONSULTING"
                         ? "bg-blue-600 text-white shadow-xs"
                         : "text-slate-700 hover:text-slate-900"
@@ -943,7 +943,7 @@ ${
                   <button
                     type="button"
                     onClick={() => setStatusFilter("COMPLETED")}
-                    className={`px-2.5 py-1 rounded-none transition-colors cursor-pointer ${
+                    className={`flex-1 sm:flex-none px-2.5 py-2 md:py-1 rounded-full md:rounded-none transition-colors cursor-pointer ${
                       statusFilter === "COMPLETED"
                         ? "bg-blue-600 text-white shadow-xs"
                         : "text-slate-700 hover:text-slate-900"
@@ -954,12 +954,12 @@ ${
                 </div>
 
                 {/* Search Bar */}
-                <div className="relative">
+                <div className="relative w-full sm:w-auto">
                   <input
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search patient, token, doctor..."
-                    className="pl-7 pr-3 py-1 text-[11.5px] border border-[#CBD5E1] rounded-none bg-white focus:outline-none focus:border-blue-600 w-40 sm:w-52 font-medium"
+                    className="pl-9 md:pl-7 pr-3 py-3 md:py-1 text-base md:text-[11.5px] border border-[#CBD5E1] rounded-full md:rounded-none bg-white focus:outline-none focus:border-blue-600 w-full sm:w-52 font-medium"
                   />
                   <span className="absolute left-2 top-1/2 -translate-y-1/2 text-slate-400 text-xs">
                     <Icon.Search />
@@ -1004,7 +1004,8 @@ ${
                   </div>
                 </div>
               ) : (
-                <table className="w-full text-left border-collapse">
+                <>
+                <table className="hidden md:table w-full text-left border-collapse">
                   <thead className="bg-slate-100 border-b border-slate-300 sticky top-0 z-10 text-[11px] font-bold text-slate-700 uppercase tracking-wider">
                     <tr>
                       <th className="px-4 py-3 whitespace-nowrap">
@@ -1201,6 +1202,116 @@ ${
                     })}
                   </tbody>
                 </table>
+
+                {/* Phone: one card per patient instead of a 6-column table */}
+                <ul className="md:hidden divide-y divide-slate-100">
+                  {filteredQueue.map((enc, idx) => {
+                    const token = enc.queueToken || enc.opNumber
+                    const isCallingThis = nowCalling?.token === token
+                    const isCompleted =
+                      enc.status === "Consultation Completed" ||
+                      enc.status === "OP Completed" ||
+                      enc.status === "Billing Completed"
+                    const isInConsult = enc.status === "Under Consultation"
+                    const vitalsMissing = !enc.timestamps?.vitalsRecorded && !enc.vitals?.bp
+                    return (
+                      <li key={enc.id} className={`p-4 ${isCallingThis ? "bg-amber-50" : ""}`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="text-[11px] font-mono font-bold text-slate-400">#{idx + 1}</span>
+                            <span className="font-mono font-extrabold text-[15px] text-blue-900 bg-blue-100 px-3 py-1 rounded-full">
+                              {token}
+                            </span>
+                          </div>
+                          {getStatusBadge(enc)}
+                        </div>
+
+                        <div className="mt-2.5 text-[17px] font-bold text-slate-900 leading-snug">{enc.patientName}</div>
+                        <div className="text-[12px] text-slate-500 font-medium">
+                          {enc.age} yrs, {enc.sex} • {enc.phone} • <span className="font-mono">{enc.umr}</span>
+                        </div>
+                        <div className="mt-1 text-[12px] text-slate-500 truncate">
+                          💬 {enc.chiefComplaint || enc.symptoms.join(", ") || "OP Consultation"}
+                        </div>
+
+                        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                          <span className={`px-2.5 py-1 text-[11px] font-bold uppercase border ${getSpecialtyBadgeStyle(enc.dept)} rounded-full`}>
+                            {enc.dept || "General Medicine"} | {enc.room || "Room 101"}
+                          </span>
+                        </div>
+                        <div className="mt-1.5 flex items-center justify-between text-[12px]">
+                          <span className="font-bold text-slate-900 flex items-center gap-1.5 min-w-0">
+                            <span className="w-1.5 h-1.5 bg-blue-600 rounded-full shrink-0" />
+                            <span className="truncate">{enc.assignedDoctor || "Awaiting doctor allocation"}</span>
+                          </span>
+                          <span className="font-mono font-semibold text-slate-500 shrink-0 ml-2">
+                            {enc.registrationTime || enc.timestamps?.arrival || ""}
+                          </span>
+                        </div>
+
+                        <div className="mt-3 grid grid-cols-2 gap-2">
+                          {!isCompleted && !isInConsult && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleCallToNurse(enc)}
+                                className="min-h-[46px] rounded-full text-[13px] font-bold text-teal-900 bg-teal-100 active:scale-[0.98] cursor-pointer"
+                              >
+                                🩺 Call nurse
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleCallPatient(enc)}
+                                className={`min-h-[46px] rounded-full text-[13px] font-bold active:scale-[0.98] cursor-pointer ${
+                                  vitalsMissing
+                                    ? "text-blue-900 bg-blue-100"
+                                    : "text-white bg-blue-600 shadow-[0_6px_14px_rgba(37,99,235,0.3)]"
+                                }`}
+                              >
+                                📢 Call doctor
+                              </button>
+                            </>
+                          )}
+                          {isInConsult && (
+                            <button
+                              type="button"
+                              onClick={() => handleCompleteConsultation(enc)}
+                              className="col-span-2 min-h-[46px] rounded-full text-[14px] font-bold text-white bg-emerald-600 shadow-[0_6px_14px_rgba(5,150,105,0.3)] active:scale-[0.98] cursor-pointer"
+                            >
+                              ✓ Complete consultation
+                            </button>
+                          )}
+                          {!isCompleted && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenTransfer(enc)}
+                              className="min-h-[42px] rounded-full text-[12.5px] font-bold text-slate-800 bg-slate-100 cursor-pointer"
+                            >
+                              Transfer
+                            </button>
+                          )}
+                          {!isCompleted && onNavigateToDoctorWorkflow && (
+                            <button
+                              type="button"
+                              onClick={() => onNavigateToDoctorWorkflow(enc.id)}
+                              className="min-h-[42px] rounded-full text-[12.5px] font-bold text-indigo-700 bg-indigo-50 cursor-pointer"
+                            >
+                              Doctor
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setSelectedJourneyEncounter(enc)}
+                            className="col-span-2 min-h-[42px] rounded-full text-[12.5px] font-bold text-purple-800 bg-purple-50 cursor-pointer"
+                          >
+                            Journey →
+                          </button>
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+                </>
               )}
             </div>
           </div>

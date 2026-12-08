@@ -940,26 +940,26 @@ export default function Appointments({
       )}
 
       {/* Top Header */}
-      <div className="bg-white border-b border-[#DDE2EC] px-6 py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 flex-shrink-0">
+      <div className="bg-white border-b border-[#DDE2EC] px-4 md:px-6 py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 flex-shrink-0">
         <div>
-          <h1 className="text-base font-bold text-gray-900 flex items-center gap-2">
+          <h1 className="text-[20px] md:text-base font-bold text-gray-900 flex items-center gap-2">
             <span>📅</span> Appointments Schedule & Doctor Allocation
           </h1>
-          <p className="text-[11.5px] text-[#64748B]">
+          <p className="hidden md:block text-[11.5px] text-[#64748B]">
             Manage doctor appointments, patient check-ins, and outpatient
             clinical care handoffs.
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 md:gap-3">
           {/* Real-time search bar */}
-          <div className="relative w-64">
+          <div className="relative w-full md:w-64">
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search patient, UMR, doctor..."
-              className="w-full h-9 bg-[#F8FAFC] border border-[#CBD5E1] rounded-none pl-8 pr-3 text-[12px] focus:outline-none focus:border-[#1B4FD8] focus:bg-white"
+              className="w-full h-11 md:h-9 bg-[#F8FAFC] border border-[#CBD5E1] rounded-none pl-9 md:pl-8 pr-3 text-[12px] focus:outline-none focus:border-[#1B4FD8] focus:bg-white"
             />
             <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 text-xs">
               🔍
@@ -975,12 +975,12 @@ export default function Appointments({
           </div>
 
           {/* View Mode Switcher */}
-          <div className="flex border border-[#DDE2EC] rounded-none overflow-hidden">
+          <div className="flex w-full md:w-auto border border-[#DDE2EC] rounded-none overflow-hidden">
             {(["day", "week", "month", "list"] as const).map((v) => (
               <button
                 key={v}
                 onClick={() => setView(v)}
-                className={`px-3 py-1.5 text-[12px] font-bold capitalize transition-colors cursor-pointer ${
+                className={`flex-1 md:flex-none px-3 py-2.5 md:py-1.5 text-[12px] font-bold capitalize transition-colors cursor-pointer ${
                   view === v
                     ? "bg-[#1B4FD8] text-white"
                     : "bg-white text-[#64748B] hover:bg-[#F8FAFC]"
@@ -998,7 +998,7 @@ export default function Appointments({
               setTargetEncounter(null)
               setIsModalOpen(true)
             }}
-            className="px-3.5 py-2 bg-[#1B4FD8] hover:bg-[#1740B4] text-white text-[12.5px] font-bold rounded-none shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            className="w-full md:w-auto justify-center min-h-[46px] md:min-h-0 px-3.5 py-2 bg-[#1B4FD8] hover:bg-[#1740B4] text-white text-[12.5px] font-bold rounded-none shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
             <span>+</span> Book New Appointment
           </button>
@@ -1007,7 +1007,7 @@ export default function Appointments({
 
       {/* Just Booked Banner with Instant Patient Message Notification */}
       {justBooked && (
-        <div className="mx-6 mt-3 rounded-none border border-[#86EFAC] bg-[#F0FDF4] px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3 flex-shrink-0 animate-in fade-in">
+        <div className="mx-4 md:mx-6 mt-3 rounded-none border border-[#86EFAC] bg-[#F0FDF4] px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3 flex-shrink-0 animate-in fade-in">
           <div>
             <div className="flex items-center gap-2">
               <span className="text-base">🎉</span>
@@ -1055,7 +1055,7 @@ export default function Appointments({
 
       {/* Booked patients still waiting to pay: held at reception, not yet visible to the nurse or doctor */}
       {heldEncounters.length > 0 && (
-        <div className="mx-6 mt-3 border border-amber-300 bg-amber-50 px-4 py-3">
+        <div className="mx-4 md:mx-6 mt-3 border border-amber-300 bg-amber-50 px-4 py-3">
           <p className="text-[12.5px] font-bold text-amber-900">
             💳 {heldEncounters.length} booked patient{heldEncounters.length === 1 ? "" : "s"} awaiting consultation payment
             <span className="ml-2 font-normal text-amber-800">
@@ -1110,7 +1110,7 @@ export default function Appointments({
       )}
 
       {/* KPI Metric Summary Strip */}
-      <div className="px-6 py-3 bg-[#F8FAFC] border-b border-[#DDE2EC] grid grid-cols-2 sm:grid-cols-5 gap-3 flex-shrink-0">
+      <div className="px-4 md:px-6 py-3 bg-[#F8FAFC] border-b border-[#DDE2EC] grid grid-cols-2 sm:grid-cols-5 gap-3 flex-shrink-0">
         <div className="bg-white border border-[#CBD5E1] border-l-4 border-l-blue-600 p-2.5 rounded-none shadow-2xs">
           <span className="text-[10.5px] uppercase font-bold text-[#64748B] block">
             Total Bookings
@@ -1173,7 +1173,7 @@ export default function Appointments({
       </div>
 
       {/* Department Filter Bar */}
-      <div className="bg-white border-b border-[#DDE2EC] px-6 py-2 flex items-center gap-1.5 overflow-x-auto flex-shrink-0">
+      <div className="bg-white border-b border-[#DDE2EC] px-4 md:px-6 py-2.5 md:py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar flex-shrink-0">
         {DEPARTMENTS.map((d) => {
           const isSel = selectedDept === d
           return (
@@ -1194,7 +1194,7 @@ export default function Appointments({
       </div>
 
       {/* Main Appointments Workspace */}
-      <div className="flex-1 overflow-y-auto p-6 space-y-4">
+      <div className="flex-1 overflow-y-auto p-3.5 md:p-6 space-y-4">
         {view === "week" && (
           <div className="bg-white border border-[#DDE2EC] rounded-none overflow-x-auto overflow-y-hidden mb-4 shadow-2xs">
             {/* Eight columns can't fit a phone; the strip scrolls instead. */}

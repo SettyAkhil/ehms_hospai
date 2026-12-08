@@ -2019,19 +2019,19 @@ export default function ErPage({
 
 
   return (
-    <div className="flex-1 flex flex-col bg-[#F5F7FB] p-3.5 sm:p-4 space-y-3.5 min-h-0 font-sans text-xs">
+    <div className="flex-1 flex flex-col bg-[#EEF2FB] md:bg-[#F5F7FB] p-3.5 sm:p-4 space-y-3.5 min-h-0 font-sans text-xs">
       {/* Top Header: Search Bar & Actions */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shrink-0">
         {/* Search Option in place of the subtitle */}
         <div className="relative flex-1 max-w-xl">
           <div className="relative flex items-center">
-            <FiSearch className="absolute left-3.5 text-slate-400 text-[13px] pointer-events-none" />
+            <FiSearch className="absolute left-4 md:left-3.5 text-slate-400 text-[15px] md:text-[13px] pointer-events-none" />
             <input
               type="text"
               value={trackboardSearch}
               onChange={(e) => setTrackboardSearch(e.target.value)}
-              placeholder="Search ED Track Board by patient name, ID, phone, triage, complaint, doctor, bed..."
-              className="w-full pl-9 pr-8 py-2 bg-white border border-slate-200/90 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 shadow-2xs focus:outline-none focus:border-[#1B4FD8] focus:ring-2 focus:ring-[#1B4FD8]/20 transition-all font-medium"
+              placeholder="Search patient, ID, phone, doctor, bed…"
+              className="w-full pl-10 md:pl-9 pr-8 py-3 md:py-2 bg-white border border-slate-200/90 rounded-full md:rounded-xl text-base md:text-xs text-slate-900 placeholder:text-slate-400 shadow-2xs focus:outline-none focus:border-[#1B4FD8] focus:ring-2 focus:ring-[#1B4FD8]/20 transition-all font-medium"
             />
             {trackboardSearch && (
               <button
@@ -2047,13 +2047,13 @@ export default function ErPage({
         </div>
 
         {/* Top Right Action Controls */}
-        <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
+        <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto sm:self-auto">
           {/* New Registration Dropdown */}
-          <div className="relative" ref={regMenuRef}>
+          <div className="relative w-full sm:w-auto" ref={regMenuRef}>
             <button
               type="button"
               onClick={() => setIsRegMenuOpen((prev) => !prev)}
-              className="px-4 py-2 bg-[#1B4FD8] hover:bg-[#1541B5] text-white text-xs font-bold rounded-xl shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
+              className="w-full sm:w-auto justify-center px-4 py-3 md:py-2 min-h-[48px] md:min-h-0 bg-[#1B4FD8] hover:bg-[#1541B5] text-white text-sm md:text-xs font-bold rounded-full md:rounded-xl shadow-[0_6px_16px_rgba(27,79,216,0.35)] md:shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
               aria-expanded={isRegMenuOpen}
               aria-haspopup="true"
             >
@@ -2147,17 +2147,17 @@ export default function ErPage({
       </div>
 
       {/* 4 Stat Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 shrink-0">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 shrink-0">
         {/* Card 1: ACTIVE VISITS */}
-        <div className="bg-white border border-slate-200/80 border-l-4 border-l-blue-600 rounded-xl p-3 shadow-2xs flex items-center gap-3 hover:shadow-md transition-all">
-          <div className="w-9 h-9 rounded-lg bg-blue-50/80 border border-blue-100 text-[#1B4FD8] flex items-center justify-center text-sm shrink-0">
+        <div className="bg-white border border-slate-200/80 md:border-l-4 md:border-l-blue-600 rounded-3xl md:rounded-xl p-3.5 md:p-3 shadow-[0_2px_10px_rgba(15,22,36,0.06)] md:shadow-2xs flex flex-col items-start md:flex-row md:items-center gap-2 md:gap-3 hover:shadow-md transition-all">
+          <div className="w-10 h-10 md:w-9 md:h-9 rounded-2xl md:rounded-lg bg-blue-50/80 border border-blue-100 text-[#1B4FD8] flex items-center justify-center text-sm shrink-0">
             <FiUsers />
           </div>
           <div>
             <span className="text-[9.5px] font-extrabold text-slate-400 uppercase tracking-wider block mb-0.5 flex items-center gap-1">
               👥 ACTIVE VISITS
             </span>
-            <div className="text-xl font-black text-slate-900 leading-none mb-1">
+            <div className="text-3xl md:text-xl font-black text-slate-900 leading-none mb-1">
               {activeCount}
             </div>
             <span className="text-[10.5px] font-semibold text-emerald-600 flex items-center gap-1">
@@ -2167,15 +2167,15 @@ export default function ErPage({
         </div>
 
         {/* Card 2: AWAITING DOCTOR */}
-        <div className="bg-white border border-slate-200/80 border-l-4 border-l-amber-500 rounded-xl p-3 shadow-2xs flex items-center gap-3 hover:shadow-md transition-all">
-          <div className="w-9 h-9 rounded-lg bg-amber-50/80 border border-amber-100 text-amber-600 flex items-center justify-center text-sm shrink-0">
+        <div className="bg-white border border-slate-200/80 md:border-l-4 md:border-l-amber-500 rounded-3xl md:rounded-xl p-3.5 md:p-3 shadow-[0_2px_10px_rgba(15,22,36,0.06)] md:shadow-2xs flex flex-col items-start md:flex-row md:items-center gap-2 md:gap-3 hover:shadow-md transition-all">
+          <div className="w-10 h-10 md:w-9 md:h-9 rounded-2xl md:rounded-lg bg-amber-50/80 border border-amber-100 text-amber-600 flex items-center justify-center text-sm shrink-0">
             <FiWatch />
           </div>
           <div>
             <span className="text-[9.5px] font-extrabold text-slate-400 uppercase tracking-wider block mb-0.5 flex items-center gap-1">
               ⏱️ AWAITING DOCTOR
             </span>
-            <div className="text-xl font-black text-slate-900 leading-none mb-1">
+            <div className="text-3xl md:text-xl font-black text-slate-900 leading-none mb-1">
               {awaitingDoctorCount}
             </div>
             <span className="text-[10.5px] font-semibold text-amber-600 flex items-center gap-1">
@@ -2185,15 +2185,15 @@ export default function ErPage({
         </div>
 
         {/* Card 3: BED REQUESTED */}
-        <div className="bg-white border border-slate-200/80 border-l-4 border-l-rose-600 rounded-xl p-3 shadow-2xs flex items-center gap-3 hover:shadow-md transition-all">
-          <div className="w-9 h-9 rounded-lg bg-rose-50/80 border border-rose-100 text-rose-600 flex items-center justify-center text-sm shrink-0">
+        <div className="bg-white border border-slate-200/80 md:border-l-4 md:border-l-rose-600 rounded-3xl md:rounded-xl p-3.5 md:p-3 shadow-[0_2px_10px_rgba(15,22,36,0.06)] md:shadow-2xs flex flex-col items-start md:flex-row md:items-center gap-2 md:gap-3 hover:shadow-md transition-all">
+          <div className="w-10 h-10 md:w-9 md:h-9 rounded-2xl md:rounded-lg bg-rose-50/80 border border-rose-100 text-rose-600 flex items-center justify-center text-sm shrink-0">
             <FiBell />
           </div>
           <div>
             <span className="text-[9.5px] font-extrabold text-slate-400 uppercase tracking-wider block mb-0.5 flex items-center gap-1">
               🛏️ BED REQUESTED
             </span>
-            <div className="text-xl font-black text-slate-900 leading-none mb-1">
+            <div className="text-3xl md:text-xl font-black text-slate-900 leading-none mb-1">
               {bedRequestedCount}
             </div>
             <span className="text-[10.5px] font-medium text-slate-500">
@@ -2203,15 +2203,15 @@ export default function ErPage({
         </div>
 
         {/* Card 4: BED ALLOCATED */}
-        <div className="bg-white border border-slate-200/80 border-l-4 border-l-emerald-600 rounded-xl p-3 shadow-2xs flex items-center gap-3 hover:shadow-md transition-all">
-          <div className="w-9 h-9 rounded-lg bg-emerald-50/80 border border-emerald-100 text-emerald-600 flex items-center justify-center text-sm shrink-0">
+        <div className="bg-white border border-slate-200/80 md:border-l-4 md:border-l-emerald-600 rounded-3xl md:rounded-xl p-3.5 md:p-3 shadow-[0_2px_10px_rgba(15,22,36,0.06)] md:shadow-2xs flex flex-col items-start md:flex-row md:items-center gap-2 md:gap-3 hover:shadow-md transition-all">
+          <div className="w-10 h-10 md:w-9 md:h-9 rounded-2xl md:rounded-lg bg-emerald-50/80 border border-emerald-100 text-emerald-600 flex items-center justify-center text-sm shrink-0">
             <FiHome />
           </div>
           <div>
             <span className="text-[9.5px] font-extrabold text-slate-400 uppercase tracking-wider block mb-0.5 flex items-center gap-1">
               🏨 BED ALLOCATED
             </span>
-            <div className="text-xl font-black text-slate-900 leading-none mb-1">
+            <div className="text-3xl md:text-xl font-black text-slate-900 leading-none mb-1">
               {bedAllocatedCount}
             </div>
             <span className="text-[10.5px] font-medium text-slate-500">
@@ -2222,7 +2222,7 @@ export default function ErPage({
       </div>
 
       {/* Main Track Board Panel */}
-      <div className="flex-1 flex flex-col bg-white border border-slate-200/80 rounded-xl shadow-xs overflow-hidden min-h-[460px]">
+      <div className="flex-1 flex flex-col bg-white border border-slate-200/80 rounded-3xl md:rounded-xl shadow-xs overflow-hidden min-h-[240px] md:min-h-[460px]">
         {/* Track Board Header & Filter */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-200/80 px-4 py-2.5 bg-slate-50/60 gap-2 shrink-0">
           <div className="flex items-center gap-2">
@@ -2236,14 +2236,14 @@ export default function ErPage({
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 w-full sm:w-auto">
             <span className="text-[10.5px] font-semibold text-slate-500">🔍 Filter:</span>
             <select
               value={queueFilter}
               onChange={(e) =>
                 setQueueFilter(e.target.value as "active" | "closed" | "all")
               }
-              className="bg-white border border-slate-200 rounded-lg px-3 py-1 text-xs font-semibold text-slate-800 shadow-2xs focus:outline-none focus:border-[#1B4FD8] cursor-pointer"
+              className="flex-1 sm:flex-none bg-white border border-slate-200 rounded-full md:rounded-lg px-3 py-2 md:py-1 text-base md:text-xs font-semibold text-slate-800 shadow-2xs focus:outline-none focus:border-[#1B4FD8] cursor-pointer"
               aria-label="Filter ER visits"
             >
               <option value="active">🟢 Active visits</option>
@@ -2290,7 +2290,8 @@ export default function ErPage({
             </button>
           </div>
         ) : (
-          <div className="flex-1 overflow-x-auto overflow-y-auto border-t border-slate-200/80">
+          <>
+          <div className="hidden md:block flex-1 overflow-x-auto overflow-y-auto border-t border-slate-200/80">
             <table className="w-full text-left border-collapse">
               <thead className="sticky top-0 z-10 bg-slate-100/90 backdrop-blur-xs shadow-2xs">
                 <tr className="border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase tracking-wider">
@@ -2461,6 +2462,83 @@ export default function ErPage({
               </tbody>
             </table>
           </div>
+
+          {/* Phone: one card per visit instead of a 10-column table */}
+          <ul className="md:hidden flex-1 overflow-y-auto divide-y divide-slate-100 border-t border-slate-200/80">
+            {filteredVisits.map((v) => {
+              const arrivalInfo = getArrivalTimeDisplay(v.arrival_at)
+              const dest = getDestination(v)
+              const allocatedBed = (v as any).allocated_bed_label as string | undefined
+              const barColor = v.triage_category === "B1" ? "#DC2626" : v.triage_category === "B2" ? "#EA580C" : "#CBD5E1"
+              const patientName = v.is_unknown_patient
+                ? v.unknown_patient_label || "Unknown Male"
+                : [v.patient_name, v.patient_last_name].filter(Boolean).join(" ") || v.patient_id
+              const doctor = v.assigned_doctor_name ? v.assigned_doctor_name.replace(/\s*\(.*\)/, "") : ""
+              return (
+                <li key={v.id} className="relative p-4 pl-5">
+                  <span className="absolute left-0 top-3 bottom-3 w-1.5 rounded-r-full" style={{ background: barColor }} aria-hidden="true" />
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-mono text-[11.5px] font-bold text-slate-500">{v.visit_no}</span>
+                      {renderTriagePill(v.triage_category)}
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="text-[12px] font-bold text-slate-800">{arrivalInfo.elapsed}</div>
+                      {arrivalInfo.clock && <div className="text-[10.5px] text-slate-500">{arrivalInfo.clock}</div>}
+                    </div>
+                  </div>
+
+                  <div className="mt-2 text-[17px] font-bold text-slate-900 leading-snug flex items-center gap-1.5">
+                    {v.is_unknown_patient && <span aria-hidden="true">🚨</span>}
+                    <span className="truncate">{patientName}</span>
+                  </div>
+                  <div className="text-[12px] text-slate-500 font-medium">
+                    {v.is_unknown_patient ? "Temp tag" : v.patient_id}
+                    {v.patient_gender ? ` • ${v.patient_gender}` : ""}
+                    {v.patient_age ? ` • ${v.is_unknown_patient ? "~" : ""}${v.patient_age}y` : ""}
+                  </div>
+
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                    {renderStatusPill(v.status)}
+                    {renderBillingPill(v)}
+                    {renderDestinationPill(dest)}
+                  </div>
+
+                  <dl className="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1 text-[12px]">
+                    <div>
+                      <dt className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Doctor</dt>
+                      <dd className="font-semibold text-slate-800 truncate">{doctor || "Not assigned"}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Ward bed</dt>
+                      <dd className="font-semibold text-slate-800 truncate">
+                        {allocatedBed || (v.status === "bed_requested" ? "Awaiting bed" : "—")}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  <div className="mt-3 flex items-center gap-2">
+                    {v.status !== "closed" && !v.assigned_doctor_name && (
+                      <span className="px-3 py-2 text-[11.5px] font-bold text-purple-700 bg-purple-50 border border-purple-200/80 rounded-full whitespace-nowrap">
+                        🤖 AI Triage
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onOpenTriage) onOpenTriage(v.id)
+                        else setSelectedVisitId(v.id)
+                      }}
+                      className="flex-1 min-h-[46px] rounded-full bg-[#1B4FD8] text-white text-[14px] font-bold shadow-[0_6px_14px_rgba(27,79,216,0.3)] active:scale-[0.98] transition-transform cursor-pointer"
+                    >
+                      Open visit
+                    </button>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+          </>
         )}
       </div>
 
