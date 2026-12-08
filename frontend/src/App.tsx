@@ -1635,6 +1635,8 @@ export default function App() {
 
   const [globalSearch, setGlobalSearch] = useState("")
 
+  const [isFullscreen, setIsFullscreen] = useState(false)
+
   const [zoomLevel, setZoomLevel] = useState(() => {
     // Persisted so a chosen text size survives a reload; storage can throw in
 
@@ -2104,7 +2106,33 @@ export default function App() {
     return () => window.clearInterval(t)
   }, [loggedIn, refreshAccessNotes])
 
-  // Global Shortcuts (Ctrl+K, Esc)
+  const toggleFullscreen = () => {
+    if (!document.fullscreenElement) {
+      document.documentElement
+        .requestFullscreen()
+        .then(() => setIsFullscreen(true))
+        .catch(() => {
+          setIsFullscreen((prev) => !prev)
+        })
+    } else {
+      if (document.exitFullscreen) {
+        document
+          .exitFullscreen()
+          .then(() => setIsFullscreen(false))
+          .catch(() => {
+            setIsFullscreen(false)
+          })
+      }
+    }
+  }
+
+  useEffect(() => {
+    const onFs = () => setIsFullscreen(!!document.fullscreenElement)
+    document.addEventListener("fullscreenchange", onFs)
+    return () => document.removeEventListener("fullscreenchange", onFs)
+  }, [])
+
+  // Global Shortcuts (Ctrl+K, F11, Esc)
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement
@@ -2117,6 +2145,12 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && e.key === "k") {
         e.preventDefault()
         setCmdOpen(true)
+        return
+      }
+
+      if (e.key === "F11") {
+        e.preventDefault()
+        toggleFullscreen()
         return
       }
 
@@ -2665,6 +2699,15 @@ export default function App() {
                   </NotificationErrorBoundary>
                 )}
               </div>
+
+              {/* Fullscreen (desktop only) */}
+              <button
+                onClick={toggleFullscreen}
+                className="hidden md:flex w-8 h-8 items-center justify-center text-[#94A3B8] hover:text-white rounded-lg hover:bg-white/10 transition-colors cursor-pointer"
+                title="Toggle Fullscreen"
+              >
+                {isFullscreen ? <Icon.Minimize /> : <Icon.Maximize />}
+              </button>
 
               {/* Role Switcher / User Profile */}
               <div className="relative ml-0.5 sm:ml-1 pl-1 sm:pl-2.5 border-l border-[#1E2D42]">
