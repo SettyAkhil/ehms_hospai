@@ -73,82 +73,22 @@ app.use((req, res, next) => {
   next();
 });
 
-// ── Auth Gateway Fallback Endpoints (when 8010 gateway is offline) ─────────
-app.post('/api/auth/login', (req, res) => {
-  const { username = 'admin' } = req.body || {};
-  res.cookie('csrf_token', 'mock_csrf_token_' + Date.now(), { httpOnly: false });
-  res.json({
-    status: 'success',
-    authenticated: true,
-    user: {
-      id: 'ADM-001',
-      username: username || 'admin',
-      role: 'admin',
-      name: 'Administrator',
-      permissions: ['*'],
-    },
-    token: 'hospai_bearer_token_' + Date.now(),
-  });
+// Auth endpoints are served by the main backend gateway; fail closed if unrouted here.
+app.post('/api/auth/login', (_req, res) => {
+  res.status(503).json({ status: 'error', error: 'Authentication service unavailable' });
 });
 
-app.get('/api/auth/session', (req, res) => {
-  res.json({
-    authenticated: true,
-    user: {
-      id: 'ADM-001',
-      username: 'admin',
-      role: 'admin',
-      name: 'Administrator',
-    },
-  });
+app.get('/api/auth/session', (_req, res) => {
+  res.status(401).json({ authenticated: false, user: null });
 });
 
-app.post('/api/auth/logout', (req, res) => {
-  res.json({ success: true, message: 'Logged out successfully' });
+app.post('/api/auth/logout', (_req, res) => {
+  res.status(503).json({ status: 'error', error: 'Authentication service unavailable' });
 });
 
-// ── ER Core Endpoints (when 8010 gateway is offline) ────────────────────────
-app.get('/api/er/visits', (req, res) => {
-  res.json({ visits: [] });
-});
-
-app.get('/api/er/bed-requests', (req, res) => {
-  res.json({ bed_requests: [] });
-});
-
-app.get('/api/er/triage-config', (req, res) => {
-  res.json({
-    categories: [
-      { id: 1, name: 'Resuscitation (Level 1)', color: 'red', maxWaitMinutes: 0 },
-      { id: 2, name: 'Emergent (Level 2)', color: 'orange', maxWaitMinutes: 10 },
-      { id: 3, name: 'Urgent (Level 3)', color: 'yellow', maxWaitMinutes: 30 },
-      { id: 4, name: 'Less Urgent (Level 4)', color: 'green', maxWaitMinutes: 60 },
-      { id: 5, name: 'Non-Urgent (Level 5)', color: 'blue', maxWaitMinutes: 120 },
-    ],
-  });
-});
-
-app.get('/api/doctors', (req, res) => {
-  res.json({ doctors: [] });
-});
-
-// Generic resilient fallback for any other /api endpoints
 app.use('/api', (req, res) => {
   if (res.headersSent) return;
-  res.json({
-    success: true,
-    status: 'ok',
-    path: req.path,
-    employees: [],
-    attendance: [],
-    leaves: [],
-    credentials: [],
-    payroll: [],
-    shifts: [],
-    departments: [],
-    items: [],
-    data: [],
-  });
+  res.status(404).json({ error: `API endpoint ${req.method} ${req.originalUrl} not found` });
 });
 
 

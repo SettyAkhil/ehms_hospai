@@ -17,52 +17,7 @@ export interface ClinicalMessage {
   isRead: boolean
 }
 
-const INITIAL_MESSAGES: ClinicalMessage[] = [
-  {
-    id: "msg-1",
-    senderName: "Dr. Priya Patel",
-    senderRole: "Chief ER Physician",
-    department: "Emergency",
-    avatarInitials: "PP",
-    avatarColor: "bg-rose-600",
-    subject: "STAT Trauma Handover - Resuscitation Bay",
-    content: "Patient UMR-4920 stabilized post-RTA. CT Head & Cervical Spine ordered in Radiology. Please review once scans upload.",
-    timeAgo: "4m ago",
-    targetModule: "emergency",
-    priority: "STAT",
-    isRead: false,
-  },
-  {
-    id: "msg-2",
-    senderName: "Sister Sunita Devi",
-    senderRole: "ICU Head Nurse",
-    department: "Critical Care (MICU)",
-    avatarInitials: "SD",
-    avatarColor: "bg-blue-600",
-    subject: "Bed 04 MICU Transfer Ready",
-    content: "Bed 04 MICU prepared for patient transfer. Arterial line transducer & ventilator primed. Nursing handover documented.",
-    timeAgo: "14m ago",
-    targetModule: "icu",
-    targetSubModule: "icu_micu",
-    priority: "Urgent",
-    isRead: false,
-  },
-  {
-    id: "msg-3",
-    senderName: "Sneha Kulkarni",
-    senderRole: "Chief Pharmacist",
-    department: "Central Pharmacy",
-    avatarInitials: "SK",
-    avatarColor: "bg-emerald-600",
-    subject: "STAT IV Antibiotics Dispensed",
-    content: "Prescription verification for OP encounter OP-2026-881 completed. Inj. Meropenem 1g ready for counter collection.",
-    timeAgo: "28m ago",
-    targetModule: "pharmacy",
-    targetSubModule: "pharmacy_dispensing",
-    priority: "Routine",
-    isRead: false,
-  },
-]
+const INITIAL_MESSAGES: ClinicalMessage[] = []
 
 interface MessagesPanelProps {
   onClose: () => void

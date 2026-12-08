@@ -9,16 +9,13 @@ keep working without a migration step.
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 import os
 
-from core.config import DEV_UPLOAD_ENCRYPTION_KEY, settings
+from core.config import settings
 
 
 def _keys() -> list[str]:
-    """Current key first (the only one used to encrypt), then every key that may
-    have written files already: configured previous keys and the dev default
-    every deployment used before it had its own key."""
+    """Current key first (the only one used to encrypt), then configured previous keys."""
     keys = [settings.UPLOAD_ENCRYPTION_KEY]
     keys += [k.strip() for k in settings.UPLOAD_ENCRYPTION_PREVIOUS_KEYS.split(",") if k.strip()]
-    keys.append(DEV_UPLOAD_ENCRYPTION_KEY)
     return list(dict.fromkeys(keys))
 
 

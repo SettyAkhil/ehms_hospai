@@ -41,23 +41,6 @@ export type HrSection =
 
 type Session = { permissions: string[]; user_type?: string }
 
-const FALLBACK_ADMIN_SESSION: Session = {
-  user_type: "admin",
-  permissions: [
-    "employees.profile.write",
-    "hr.departments.write",
-    "hr.attendance.write",
-    "hr.shifts.write",
-    "hr.leaves.write",
-    "hr.payroll.write",
-    "hr.recruitment.write",
-    "hr.training.write",
-    "hr.performance.write",
-    "hr.grievances.manage",
-    "hr.reports.read",
-  ],
-}
-
 let cachedSession: Session | null = null
 
 export default function HrWorkspace({
@@ -73,7 +56,7 @@ export default function HrWorkspace({
 }) {
   const [internalSection, setInternalSection] = useState<HrSection>(section || initialSection)
   const [nav, setNav] = useState<DashboardNav | null>(null)
-  const [session, setSession] = useState<Session>(() => cachedSession || FALLBACK_ADMIN_SESSION)
+  const [session, setSession] = useState<Session | null>(() => cachedSession)
   const [authError, setAuthError] = useState<unknown>(null)
   const [showLegacy, setShowLegacy] = useState(false)
 
@@ -87,7 +70,7 @@ export default function HrWorkspace({
     if (section) setInternalSection(section)
   }, [section])
 
-  // Fetch session in background without blocking initial rendering
+  // Fetch authenticated session from backend
   useEffect(() => {
     let alive = true
     if (!cachedSession) {
@@ -97,10 +80,14 @@ export default function HrWorkspace({
           if (r.user) {
             cachedSession = r.user
             setSession(r.user)
+          } else {
+            setSession({ permissions: [] })
           }
         })
-        .catch(() => {
-          // Stay with fallback admin session
+        .catch((err) => {
+          if (!alive) return
+          setAuthError(err)
+          setSession({ permissions: [] })
         })
     }
     return () => {
@@ -109,7 +96,7 @@ export default function HrWorkspace({
   }, [])
 
   const isAdmin = session?.user_type === "admin"
-  const can = (p: string) => isAdmin || !session?.permissions?.length || !!session?.permissions?.includes(p)
+  const can = (p: string) => Boolean(session && (isAdmin || session.permissions?.includes(p)))
 
   const go = (to: DashboardNav) => {
     setNav(to)

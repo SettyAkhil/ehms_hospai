@@ -48,8 +48,8 @@ export default function BiometricDeviceDashboard({
 
   // Simulator Modal
   const [isTestSimulatorOpen, setIsTestSimulatorOpen] = useState(false)
-  const [simStaffId, setSimStaffId] = useState<string>("EMP-102")
-  const [simDeviceId, setSimDeviceId] = useState<string>("BIO-02")
+  const [simStaffId, setSimStaffId] = useState<string>("")
+  const [simDeviceId, setSimDeviceId] = useState<string>("")
   const [simDirection, setSimDirection] = useState<"IN" | "OUT">("IN")
   const [simVerifyMode, setSimVerifyMode] = useState<"Fingerprint" | "Face ID" | "RFID Card">("Fingerprint")
   const [simulating, setSimulating] = useState(false)

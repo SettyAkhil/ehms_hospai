@@ -1498,6 +1498,7 @@ class HospitalDatabase {
   ): DBOPEncounter | undefined {
     const existing = this.getEncounters().find((e) => e.id === id)
     if (!existing) return undefined
+    if (isHeldForPayment(existing)) return existing // consultation fee not paid yet
     const now = new Date().toLocaleTimeString([], {
       hour: "2-digit",
       minute: "2-digit",
@@ -1972,12 +1973,12 @@ class HospitalDatabase {
               const newPt: DBPatient = {
                 umr: item.patient_id,
                 name: demo.patientName || "Patient",
-                dob: "1985-01-01",
-                age: (demo.age ?? 40) as any,
-                sex: (demo.sex || "Male") as any,
-                phone: demo.phone || "+91 98765 43210",
-                address: item.patient_address || item.address || "Main City",
-                bloodGroup: demo.bloodGroup || "O+",
+                dob: "",
+                age: (demo.age ?? 0) as any,
+                sex: (demo.sex || "") as any,
+                phone: demo.phone || "",
+                address: item.patient_address || item.address || "",
+                bloodGroup: demo.bloodGroup || "",
                 createdAt: itemDateIso,
                 updatedAt: itemDateIso,
               }

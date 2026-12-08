@@ -26,11 +26,7 @@ ADMIN_ROUTE_AUTH_COOKIE_NAME = os.getenv(
     "ADMIN_ROUTE_AUTH_COOKIE_NAME", "hospai_admin_route_auth"
 )
 ADMIN_ROUTE_AUTH_TTL_SECONDS = int(os.getenv("ADMIN_ROUTE_AUTH_TTL_SECONDS", "3600"))
-ADMIN_ROUTE_AUTH_SECRET = (
-    os.getenv("ADMIN_ROUTE_AUTH_SECRET", "")
-    or SESSION_PEPPER
-    or "hospai-admin-route-auth"
-)
+ADMIN_ROUTE_AUTH_SECRET = os.getenv("ADMIN_ROUTE_AUTH_SECRET", "") or SESSION_PEPPER
 
 USER_TYPES = ("admin", "normal")
 
@@ -370,6 +366,8 @@ def verify_admin_route_password(password: str) -> bool:
 
 
 def create_admin_route_auth_token() -> str:
+    if not ADMIN_ROUTE_AUTH_SECRET:
+        raise RuntimeError("ADMIN_ROUTE_AUTH_SECRET or SESSION_PEPPER must be configured")
     nonce = secrets.token_urlsafe(18)
     expires_at = int(_now_utc().timestamp()) + ADMIN_ROUTE_AUTH_TTL_SECONDS
     payload = f"{nonce}:{expires_at}"
@@ -380,7 +378,7 @@ def create_admin_route_auth_token() -> str:
 
 
 def verify_admin_route_auth_token(token: Optional[str]) -> bool:
-    if not token or "." not in token:
+    if not ADMIN_ROUTE_AUTH_SECRET or not token or "." not in token:
         return False
     parts = token.split(".")
     if len(parts) != 3:

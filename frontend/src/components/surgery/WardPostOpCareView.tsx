@@ -44,12 +44,8 @@ export default function WardPostOpCareView({
     selectedCase?.wardTransfer?.mobilizationStatus || "Assisted Ambulation with Walker",
   )
   const [painScoreVas, setPainScoreVas] = useState<number>(selectedCase?.wardTransfer?.painScoreVas || 2)
-  const [clinicalNotes, setClinicalNotes] = useState(
-    "Patient making excellent post-op progress. Surgical incision clean and dry. Tolerating oral diet well. Ambulated in corridor.",
-  )
-  const [orders, setOrders] = useState(
-    "Continue oral Ultracet 1 tab BD. Remove drain tomorrow if output < 25 mL. Discharge planned POD 3.",
-  )
+  const [clinicalNotes, setClinicalNotes] = useState("")
+  const [orders, setOrders] = useState("")
   const [author, setAuthor] = useState(selectedCase?.surgeon ? `Dr. ${selectedCase.surgeon} (Attending Surgeon)` : "Attending Surgeon")
 
   React.useEffect(() => {

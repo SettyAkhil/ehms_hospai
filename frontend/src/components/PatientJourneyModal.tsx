@@ -1105,7 +1105,7 @@ export default function PatientJourneyModal({
                                 Reporting Consultant Radiologist
                               </span>
                               <span className="font-semibold text-indigo-900 block mt-0.5">
-                                {study.radiologist || "Dr. Laura Kim, MD · Senior Consultant Radiologist"}
+                                {study.radiologist || "—"}
                               </span>
                             </div>
                           </div>

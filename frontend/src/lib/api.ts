@@ -754,7 +754,7 @@ async function handleLocalErMock<T = any>(
       const patientName = occupantName || "Inpatient Patient"
       const patientId =
         bedBeforeRelease.patient_id ||
-        (bedBeforeRelease.admission_id ? `UMR-ADM-${bedBeforeRelease.admission_id}` : `UMR-${100000 + bedId}`)
+        (bedBeforeRelease.admission_id ? `ADM-${bedBeforeRelease.admission_id}` : "")
 
       let roomChargeTotal = body.room_charge_total || 0
       if (roomChargeTotal <= 0) {
@@ -802,10 +802,10 @@ async function handleLocalErMock<T = any>(
         const claim = BillingDatabase.createClaim({
           patientId,
           patientName,
-          mrn: patientId.replace(/\D/g, "") || String(100000 + bedId),
-          age: bedBeforeRelease.patient_age || 45,
+          mrn: patientId.replace(/\D/g, ""),
+          age: bedBeforeRelease.patient_age || 0,
           gender: (bedBeforeRelease.patient_gender as any) || "Other",
-          phone: bedBeforeRelease.patient_phone || "+91 98765 43210",
+          phone: bedBeforeRelease.patient_phone || "",
           department: dept,
           carePathway: `Inpatient Stay & Discharge (${bedBeforeRelease.ward} - Room ${bedBeforeRelease.room_no} / Bed ${bedBeforeRelease.bed_no})`,
           encounterId: encId,
@@ -2286,15 +2286,14 @@ export async function apiFetch<T = any>(
         window.dispatchEvent(new Event("app:unauthorized"))
       }
 
-      // Browser mocks may answer a failed request in dev or offline fallback
-      // A server's answer to a login/session request is final -- never replaced locally.
-      // Explicit server conflicts (409) and validation errors (400) should never be masked by local mocks.
+      // Browser mocks may only answer a failed request in local dev mode when explicitly enabled.
+      // Never mask real backend errors in production builds.
       if (
+        LOCAL_MOCKS_ENABLED &&
         !isCredentialRequest &&
         !isServerAuthoritative &&
         response.status !== 409 &&
-        response.status !== 400 &&
-        (response.status >= 500 || response.status === 404 || response.status === 401 || LOCAL_MOCKS_ENABLED)
+        response.status !== 400
       ) {
         try {
           const localResult = await handleLocalErMock<T>(path, options)
@@ -2326,10 +2325,9 @@ export async function apiFetch<T = any>(
 
     lastBackendProbeTime = Date.now()
 
-    // Offline fallback to browser stores. Login/session only fall back when the
-    // backend gave no answer at all, and only in local dev mode.
+    // Offline fallback to browser stores only in local dev mode when mocks are enabled.
     const serverAnswered = typeof err?.status === "number"
-    if (!isServerAuthoritative && (!isCredentialRequest || (LOCAL_MOCKS_ENABLED && !serverAnswered))) {
+    if (LOCAL_MOCKS_ENABLED && !isServerAuthoritative && (!isCredentialRequest || !serverAnswered)) {
       const localResult = await handleLocalErMock<T>(path, options)
       if (localResult !== null) {
         return localResult as T

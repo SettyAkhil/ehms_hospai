@@ -11,10 +11,11 @@
 // frontend dev server -> its backend on 7620), so same-origin, no CORS.
 const KEPPLER_API_BASE = "/api/v1"
 const TOKEN_KEY = "keppler_token"
-const EMBED_USERNAME = "hms-embed"
-const EMBED_PASSWORD = "HmsEmbed-2026!Keppler"
+const EMBED_USERNAME = (import.meta as any)?.env?.VITE_KEPPLER_EMBED_USERNAME || ""
+const EMBED_PASSWORD = (import.meta as any)?.env?.VITE_KEPPLER_EMBED_PASSWORD || ""
 
 async function login(): Promise<string | null> {
+  if (!EMBED_USERNAME || !EMBED_PASSWORD) return null
   const res = await fetch(`${KEPPLER_API_BASE}/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -29,6 +30,7 @@ async function login(): Promise<string | null> {
 }
 
 async function register(): Promise<void> {
+  if (!EMBED_USERNAME || !EMBED_PASSWORD) return
   await fetch(`${KEPPLER_API_BASE}/auth/register`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

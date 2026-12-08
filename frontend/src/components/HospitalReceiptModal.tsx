@@ -244,20 +244,14 @@ export default function HospitalReceiptModal({
 
   const patientDisplayName = `${prefix} ${claim.patientName.toUpperCase()}`
 
-  const consultantName = (
-    claim.attendingDoctor || "DR. M.RAMA KRISHNA M.S. ENT"
-  ).toUpperCase()
+  const consultantName = (claim.attendingDoctor || "").toUpperCase()
 
-  const departmentName = (claim.department || "ENT").toUpperCase()
+  const departmentName = (claim.department || "").toUpperCase()
 
   const admittedWard =
-    claim.department === "Inpatient"
-      ? `RECOVERY ROOM 5 FLOOR / BED-${claim.bedId || "204"}`
-      : claim.department === "ICU"
-        ? "ICU CRITICAL CARE BED-04"
-        : claim.department === "Emergency"
-          ? "EMERGENCY TRIAGE BED-02"
-          : "OP CONSULTATION SUITE #102"
+    claim.bedId
+      ? `${departmentName || "WARD"} / BED-${claim.bedId}`
+      : departmentName || "—"
 
   // Itemized Groups & Resolved Investigations
   const effectiveItems = useMemo(

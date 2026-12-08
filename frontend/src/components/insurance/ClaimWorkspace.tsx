@@ -280,7 +280,7 @@ export default function ClaimWorkspace({
             setEmrJourney(data)
           }
         })
-        .catch(() => {})
+        .catch(() => { })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [c.id])
@@ -839,11 +839,10 @@ export default function ClaimWorkspace({
                   key={t}
                   type="button"
                   onClick={() => setTab(t)}
-                  className={`px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all cursor-pointer flex items-center gap-1.5 ${
-                    tab === t
+                  className={`px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all cursor-pointer flex items-center gap-1.5 ${tab === t
                       ? "bg-blue-600 text-white shadow-xs"
                       : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
-                  }`}
+                    }`}
                 >
                   <span>{t}</span>
                   {t === "Emails" && (c.mails?.length ?? 0) > 0 && (
@@ -1096,13 +1095,12 @@ export default function ClaimWorkspace({
                           <div className="flex items-center justify-between gap-1.5">
                             <span className="text-[11px] font-bold text-slate-800 truncate">{rd.label}</span>
                             <span
-                              className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full shrink-0 ${
-                                rd.state === "Verified"
+                              className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full shrink-0 ${rd.state === "Verified"
                                   ? "bg-emerald-100 text-emerald-800"
                                   : rd.state === "Attached"
                                     ? "bg-amber-100 text-amber-800"
                                     : "bg-rose-100 text-rose-800"
-                              }`}
+                                }`}
                             >
                               {rd.state}
                             </span>
@@ -1119,13 +1117,12 @@ export default function ClaimWorkspace({
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-xs font-bold text-slate-800">1. Consolidated Final Bill</span>
                           <span
-                            className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
-                              isFinalBillDocVerified
+                            className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${isFinalBillDocVerified
                                 ? "bg-emerald-100 text-emerald-800"
                                 : isFinalBillReverify
                                   ? "bg-rose-100 text-rose-800"
                                   : "bg-amber-100 text-amber-800"
-                            }`}
+                              }`}
                           >
                             {isFinalBillDocVerified
                               ? "Verified"
@@ -1166,13 +1163,12 @@ export default function ClaimWorkspace({
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-xs font-bold text-slate-800">2. Discharge Summary</span>
                           <span
-                            className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
-                              isDischargeDocVerified
+                            className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${isDischargeDocVerified
                                 ? "bg-emerald-100 text-emerald-800"
                                 : dischargeDoc?.needsReverification
                                   ? "bg-rose-100 text-rose-800"
                                   : "bg-amber-100 text-amber-800"
-                            }`}
+                              }`}
                           >
                             {isDischargeDocVerified
                               ? "Verified"
@@ -1439,22 +1435,21 @@ export default function ClaimWorkspace({
                   {adjMode === "review" && c.approvedPreAuthAmount === 0 && (
                     <div className="mt-4 p-4 bg-white border border-indigo-100 rounded-xl shadow-inner space-y-4">
                       <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-2">Record Official Decision</div>
-                      
+
                       <div className="flex gap-2">
                         {(["Approved", "Rejected", "Query"] as const).map((out) => (
                           <button
                             key={out}
                             type="button"
                             onClick={() => setAdjOutcome(out)}
-                            className={`flex-1 py-2 rounded-lg text-xs font-bold transition-colors border ${
-                              adjOutcome === out
+                            className={`flex-1 py-2 rounded-lg text-xs font-bold transition-colors border ${adjOutcome === out
                                 ? out === "Approved"
                                   ? "bg-emerald-50 border-emerald-600 text-emerald-700 shadow-xs"
                                   : out === "Rejected"
-                                  ? "bg-rose-50 border-rose-600 text-rose-700 shadow-xs"
-                                  : "bg-amber-50 border-amber-600 text-amber-700 shadow-xs"
+                                    ? "bg-rose-50 border-rose-600 text-rose-700 shadow-xs"
+                                    : "bg-amber-50 border-amber-600 text-amber-700 shadow-xs"
                                 : "bg-white border-slate-200 text-slate-500 hover:bg-slate-50"
-                            }`}
+                              }`}
                           >
                             {out}
                           </button>
@@ -1512,7 +1507,7 @@ export default function ClaimWorkspace({
                               const amt = parseInt(adjAmount, 10) || 0
                               if (adjOutcome === "Approved" && !amt) throw new Error("Please enter a valid approved amount.")
                               if (adjOutcome === "Approved" && !adjCode.trim()) throw new Error("Authorization code is required.")
-                              
+
                               E.recordPreAuthResponse(c.id, {
                                 outcome: adjOutcome,
                                 amount: amt,
@@ -1521,8 +1516,8 @@ export default function ClaimWorkspace({
                               })
                               setAdjMode("idle")
                               notify(
-                                adjOutcome === "Approved" 
-                                  ? `Approved for ₹${amt.toLocaleString("en-IN")} and synced!` 
+                                adjOutcome === "Approved"
+                                  ? `Approved for ₹${amt.toLocaleString("en-IN")} and synced!`
                                   : `Decision recorded as ${adjOutcome}.`,
                                 "success"
                               )
@@ -1530,11 +1525,10 @@ export default function ClaimWorkspace({
                               notify(err.message, "error")
                             }
                           }}
-                          className={`px-5 py-2 text-xs font-bold text-white rounded-lg transition-all shadow-sm active:scale-95 flex items-center gap-1.5 ${
-                            adjOutcome === "Approved" ? "bg-emerald-600 hover:bg-emerald-700" :
-                            adjOutcome === "Rejected" ? "bg-rose-600 hover:bg-rose-700" :
-                            "bg-amber-600 hover:bg-amber-700"
-                          }`}
+                          className={`px-5 py-2 text-xs font-bold text-white rounded-lg transition-all shadow-sm active:scale-95 flex items-center gap-1.5 ${adjOutcome === "Approved" ? "bg-emerald-600 hover:bg-emerald-700" :
+                              adjOutcome === "Rejected" ? "bg-rose-600 hover:bg-rose-700" :
+                                "bg-amber-600 hover:bg-amber-700"
+                            }`}
                         >
                           <CheckCircle2 size={14} /> Confirm &amp; Save
                         </button>

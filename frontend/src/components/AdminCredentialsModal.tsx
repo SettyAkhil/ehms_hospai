@@ -12,8 +12,8 @@ interface AdminCredentialsModalProps {
 export function AdminCredentialsModal({ isOpen, onClose, onSaved }: AdminCredentialsModalProps) {
   const [username, setUsername] = useState("admin")
   const [name, setName] = useState("System Administrator")
-  const [email, setEmail] = useState("admin@hospital.com")
-  const [phone, setPhone] = useState("+1-234-567-8901")
+  const [email, setEmail] = useState("")
+  const [phone, setPhone] = useState("")
   const [password, setPassword] = useState("")
   const [currentPassword, setCurrentPassword] = useState("")
   const [showPassword, setShowPassword] = useState(false)
@@ -49,6 +49,8 @@ export function AdminCredentialsModal({ isOpen, onClose, onSaved }: AdminCredent
         if (adminUser) {
           setUsername(adminUser.username)
           setName(adminUser.name)
+          setEmail("")
+          setPhone("")
         }
       })
       .finally(() => {

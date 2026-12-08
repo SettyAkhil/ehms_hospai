@@ -10544,13 +10544,12 @@ export function VisitDetailPanel({
         });
       } else {
         activeClaim = BillingDatabase.createClaim({
-          patientId:
-            pidKey || `UMR${Math.floor(100000 + Math.random() * 900000)}`,
+          patientId: pidKey || "",
           patientName: displayName,
-          mrn: (pidKey || detail.patient_id || "").replace("UMR", "").replace("P-", "") || "100245",
-          age: Number(curAge) || 40,
+          mrn: (pidKey || detail.patient_id || "").replace("UMR", "").replace("P-", ""),
+          age: Number(curAge) || 0,
           gender: curGender as any,
-          phone: curPhone || "+91 98765 43210",
+          phone: curPhone || "",
           department: "Emergency",
           carePathway: `ER Emergency Stabilization (${triageCatCode})`,
           encounterId: encKey || detail.visit_no || String(detail.id),

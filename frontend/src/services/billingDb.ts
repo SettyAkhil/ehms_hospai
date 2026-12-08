@@ -2468,9 +2468,9 @@ export class BillingDatabase {
         const claimStatus: ClaimStatus = (balDue === 0 && total > 0) ? "Paid" : "Ready"
 
         const patId = pb.uhid || pb.patientId || ""
-        let patientAge = 35
+        let patientAge = 0
         let patientGender = "Other"
-        let patientPhone = "9876543210"
+        let patientPhone = ""
         let patientName = pb.patientName || "Walk-in Patient"
 
         try {
@@ -2776,18 +2776,17 @@ export class BillingDatabase {
       invoiceNo:
         data.invoiceNo || `INV-2026-${String(invNum).padStart(4, "0")}`,
 
-      patientId:
-        data.patientId || `UMR${Math.floor(100000 + Math.random() * 900000)}`,
+      patientId: data.patientId || "",
 
       patientName: data.patientName || "Hospital Patient",
 
-      mrn: data.mrn || `100${Math.floor(100 + Math.random() * 899)}`,
+      mrn: data.mrn || "",
 
-      age: data.age || 40,
+      age: data.age || 0,
 
       gender: data.gender || "Other",
 
-      phone: data.phone || "+91 98765 43210",
+      phone: data.phone || "",
 
       department: data.department || "Outpatient",
 
@@ -4420,13 +4419,13 @@ export class BillingDatabase {
                 encounterId: resolvedEncounterId || `ENC-${Date.now().toString().slice(-4)}`,
                 umr: resolvedMrn,
                 patientName: resolvedPatientName,
-                age: matchingClaim?.age || 35,
-                sex: matchingClaim?.gender || "Male",
-                phone: matchingClaim?.phone || "+91 98765 43210",
-                opNumber: resolvedEncounterId || "OP-100",
-                doctorId: "DOC-1",
-                doctorName: matchingClaim?.attendingDoctor || "Attending Specialist",
-                department: matchingClaim?.department || "Central Clinic",
+                age: matchingClaim?.age || 0,
+                sex: matchingClaim?.gender || "Other",
+                phone: matchingClaim?.phone || "",
+                opNumber: resolvedEncounterId || "",
+                doctorId: "",
+                doctorName: matchingClaim?.attendingDoctor || "",
+                department: matchingClaim?.department || "",
                 diagnosis: "Clinical Diagnostics Investigation",
                 tests: separateTests.length > 0 ? separateTests : [
                   {
@@ -7779,18 +7778,17 @@ export class BillingDatabase {
     const newRecord: DepartmentChargeRecord = {
       id,
 
-      patientId:
-        data.patientId || `UMR${Math.floor(100000 + Math.random() * 900000)}`,
+      patientId: data.patientId || "",
 
-      mrn: data.mrn || `100${Math.floor(100 + Math.random() * 899)}`,
+      mrn: data.mrn || "",
 
       patientName: data.patientName || "Department Patient",
 
-      age: data.age || 40,
+      age: data.age || 0,
 
       gender: data.gender || "Other",
 
-      phone: data.phone || "+91 98765 43210",
+      phone: data.phone || "",
 
       encounterId: data.encounterId || `ENC-${Date.now().toString().slice(-6)}`,
 
@@ -7802,9 +7800,9 @@ export class BillingDatabase {
 
       dateOfService: data.dateOfService || nowIso.split("T")[0],
 
-      insuranceProvider: data.insuranceProvider || "Star Health",
+      insuranceProvider: data.insuranceProvider || "Self-Pay",
 
-      policyNumber: data.policyNumber || "SH-POL-2026",
+      policyNumber: data.policyNumber || "",
 
       preAuthCode: data.preAuthCode,
 
@@ -8237,11 +8235,11 @@ export class BillingDatabase {
 
     let matchedMrn = ""
 
-    let matchedAge = 40
+    let matchedAge = 0
 
-    let matchedGender: "Male" | "Female" | "Other" = "Male"
+    let matchedGender: "Male" | "Female" | "Other" = "Other"
 
-    let matchedPhone = "+91 98765 43210"
+    let matchedPhone = ""
 
     let matchedPayer = "Self-Pay"
 

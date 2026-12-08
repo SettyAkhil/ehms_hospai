@@ -81,10 +81,10 @@ export default function DoctorScheduling({
           department: d.specialty || "General Medicine",
           designation: d.qualification || "Consultant Doctor",
           phone: "",
-          email: d.username ? `${d.username}@hospital.org` : "",
+          email: "",
           dutyStatus: "On Duty",
           shift: "General",
-          dateOfJoining: "2024-01-01",
+          dateOfJoining: "",
         })
       }
     })

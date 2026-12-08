@@ -1498,7 +1498,7 @@ export class PharmacyDatabase {
       const gst = Number(row.gst) >= 0 ? Number(row.gst) : 5
       const stock = Math.max(0, Number(row.stock) || 0)
       const batchNum = (row.batchNumber || ("BT" + Math.floor(100000 + Math.random() * 900000))).trim()
-      const expiryDate = row.expiryDate ? row.expiryDate.trim() : "2028-03-31"
+      const expiryDate = row.expiryDate ? row.expiryDate.trim() : ""
       const binNo = (row.binNo || "").trim()
 
       // Auto-register Supplier if not already present
@@ -1507,17 +1507,17 @@ export class PharmacyDatabase {
         const newSup: AppSupplier = {
           id: `SUP-${Date.now()}-${i + 1}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
           supplierName: supplierName,
-          contactInformation: "Sales Rep",
-          contactPerson: "Sales Rep",
-          phoneNumber: "9876543210",
-          email: `orders@${supKey.replace(/[^a-z0-9]/g, "") || "supplier"}.com`,
-          address: "Central Medical Distributor Hub",
-          gstNumber: "36AAACH7409R1ZZ",
-          paymentTerms: "30 Days",
+          contactInformation: "",
+          contactPerson: "",
+          phoneNumber: "",
+          email: "",
+          address: "",
+          gstNumber: "",
+          paymentTerms: "",
           status: "Active",
-          gstInformation: "36AAACH7409R1ZZ",
+          gstInformation: "",
           activeStatus: "Active",
-          rating: 5,
+          rating: 0,
           createdAt: nowIso,
         }
         sups.push(newSup)

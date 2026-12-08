@@ -671,12 +671,12 @@ export class GlobalSearchService {
     const demographics = {
       umr: actualUmr,
       name: actualName,
-      age: pt?.age || matchedEr?.patient_age || matchedBed?.patient_age || 38,
-      gender: pt?.sex || matchedEr?.patient_gender || matchedBed?.patient_gender || "Other",
-      bloodGroup: pt?.bloodGroup || matchedEr?.patient?.blood_group || "O+",
-      phone: pt?.phone || matchedEr?.patient_phone || matchedBed?.patient_phone || "+91 98765 43210",
-      address: pt?.address || matchedEr?.patient?.address || "HospAI Campus, Hyderabad, India",
-      registrationDate: pt?.createdAt || matchedEr?.arrival_at || new Date().toISOString(),
+      age: pt?.age || matchedEr?.patient_age || matchedBed?.patient_age || 0,
+      gender: pt?.sex || matchedEr?.patient_gender || matchedBed?.patient_gender || "",
+      bloodGroup: pt?.bloodGroup || matchedEr?.patient?.blood_group || "",
+      phone: pt?.phone || matchedEr?.patient_phone || matchedBed?.patient_phone || "",
+      address: pt?.address || matchedEr?.patient?.address || "",
+      registrationDate: pt?.createdAt || matchedEr?.arrival_at || "",
     }
 
     // 2. Clinical Encounters (OP)
@@ -1250,17 +1250,17 @@ export class GlobalSearchService {
     const staffObj = {
       id: (st as any)?.id || (st as any)?.staffId || staffId,
       name: (st as any)?.name || staffId,
-      designation: (st as any)?.designation || (st as any)?.roleId || "Healthcare Professional",
+      designation: (st as any)?.designation || (st as any)?.roleId || "",
       category: resolvedCategory,
-      department: (st as any)?.department || "Hospital Operations",
-      shift: (st as any)?.shift || "General (09:00 - 17:30)",
+      department: (st as any)?.department || "",
+      shift: (st as any)?.shift || "",
       status: (st as any)?.status || "Active",
-      dutyStatus: (st as any)?.dutyStatus || "On Duty",
-      email: (st as any)?.email || `${staffId.toLowerCase()}@hospital.org`,
-      phone: (st as any)?.phone || "+91 98765 00000",
-      joiningDate: (st as any)?.joiningDate || "2024-01-15",
-      qualification: (st as any)?.qualification || "Degree in Allied Health",
-      licenseNumber: (st as any)?.licenseNumber || "NMC-2024-8921",
+      dutyStatus: (st as any)?.dutyStatus || "",
+      email: (st as any)?.email || "",
+      phone: (st as any)?.phone || "",
+      joiningDate: (st as any)?.joiningDate || "",
+      qualification: (st as any)?.qualification || "",
+      licenseNumber: (st as any)?.licenseNumber || "",
     }
 
     const kpis: Record<string, { label: string; value: number | string; icon?: string; badgeColor?: string }> = {}
@@ -1268,21 +1268,18 @@ export class GlobalSearchService {
 
     // Category-specific aggregation:
     if (resolvedCategory === "Nursing") {
-      const beds = BedDatabase.getBeds().filter((b) => b.status === "Occupied")
+      const beds = BedDatabase.getBeds().filter((b) => b.status === "occupied" || b.status === "Occupied")
       kpis["activePatients"] = { label: "Assigned Patients", value: beds.length, badgeColor: "bg-blue-50 text-blue-700" }
-      kpis["handovers"] = { label: "Shift Handovers", value: "Completed", badgeColor: "bg-emerald-50 text-emerald-700" }
-      kpis["vitalsLogged"] = { label: "Vitals Recorded", value: beds.length * 3, badgeColor: "bg-purple-50 text-purple-700" }
-      kpis["careTasks"] = { label: "Care Interventions", value: 14, badgeColor: "bg-amber-50 text-amber-700" }
 
       beds.forEach((bed, idx) => {
         activityLog.push({
           id: `ACT-NUR-${bed.id}`,
           timestamp: Date.now() - idx * 3600000,
-          dateTimeFormatted: formatEncounterDateTime(new Date(Date.now() - idx * 3600000).toISOString()),
+          dateTimeFormatted: formatEncounterDateTime(bed.admitted_at || new Date().toISOString()),
           type: "Bed Care",
-          title: `Patient Vital Signs Monitored: Bed ${bed.bed_no}`,
-          description: `Ward ${bed.ward} · Patient: ${bed.patient_name} · BP: 120/80 mmHg, SpO2: 98%`,
-          status: "Verified",
+          title: `Active Bed Assignment: Bed ${bed.bed_no}`,
+          description: `Ward ${bed.ward} · Patient: ${bed.patient_name || "Occupied"}`,
+          status: "Active",
         })
       })
     } else if (resolvedCategory === "Pharmacy") {
@@ -1293,8 +1290,6 @@ export class GlobalSearchService {
 
       kpis["dispensed"] = { label: "Bills Dispensed", value: dispensedCount, badgeColor: "bg-emerald-50 text-emerald-700" }
       kpis["verified"] = { label: "Prescriptions Verified", value: verifiedCount, badgeColor: "bg-blue-50 text-blue-700" }
-      kpis["substitutions"] = { label: "Substitutions Processed", value: 3, badgeColor: "bg-amber-50 text-amber-700" }
-      kpis["accuracyRate"] = { label: "Dispensing Accuracy", value: "99.8%", badgeColor: "bg-teal-50 text-teal-700" }
 
       bills.slice(0, 10).forEach((bill, idx) => {
         activityLog.push({
@@ -1314,8 +1309,7 @@ export class GlobalSearchService {
 
       kpis["specimens"] = { label: "Specimens Collected", value: labOrders.length, badgeColor: "bg-indigo-50 text-indigo-700" }
       kpis["testsVerified"] = { label: "Tests Verified", value: totalTests, badgeColor: "bg-emerald-50 text-emerald-700" }
-      kpis["avgTat"] = { label: "Avg TAT", value: "42 mins", badgeColor: "bg-purple-50 text-purple-700" }
-      kpis["criticalAlerts"] = { label: "Critical Flags Escalated", value: 2, badgeColor: "bg-rose-50 text-rose-700" }
+      kpis["completedOrders"] = { label: "Completed Orders", value: completedTests, badgeColor: "bg-purple-50 text-purple-700" }
 
       labOrders.slice(0, 10).forEach((lo, idx) => {
         activityLog.push({

@@ -1,3 +1,5 @@
+import os
+
 from app.crypto import decrypt
 from app.providers.base import AttendanceProvider, ProviderConfig, ProviderError, PunchRecord, Unsupported
 from app.providers.essl_soap import EBioServerProvider, ETimeTrackLiteProvider
@@ -6,7 +8,7 @@ from app.providers.simulator import SimulatorProvider
 REGISTRY: dict[str, type[AttendanceProvider]] = {
     "etimetracklite": ETimeTrackLiteProvider,
     "ebioserver": EBioServerProvider,
-    "simulator": SimulatorProvider,
+    **({"simulator": SimulatorProvider} if os.getenv("APP_ENV", "").lower() != "production" else {}),
 }
 
 

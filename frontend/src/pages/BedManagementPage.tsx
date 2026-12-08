@@ -1398,10 +1398,10 @@ export default function BedManagementPage({
         const claim = BillingDatabase.createClaim({
           patientId,
           patientName,
-          mrn: patientId.replace(/\D/g, "") || String(100000 + selectedBed.id),
-          age: selectedBed.patient_age || 45,
+          mrn: patientId.replace(/\D/g, ""),
+          age: selectedBed.patient_age || 0,
           gender: (selectedBed.patient_gender as any) || "Other",
-          phone: selectedBed.patient_phone || "+91 98765 43210",
+          phone: selectedBed.patient_phone || "",
           department: dept,
           carePathway: `Inpatient Admission & Discharge (${selectedBed.ward} - Room ${selectedBed.room_no} / Bed ${selectedBed.bed_no})`,
           encounterId: encId,
@@ -3722,7 +3722,7 @@ function BedRequestLamaModal({
   const [signedBy, setSignedBy] = useState(patientLabel)
   const [relation, setRelation] = useState("Self (Patient)")
   const [phone, setPhone] = useState("")
-  const [witnessDoctor, setWitnessDoctor] = useState("Dr. G. Suryanarayana")
+  const [witnessDoctor, setWitnessDoctor] = useState("")
   const [acknowledged, setAcknowledged] = useState(false)
   const [submitting, setSubmitting] = useState(false)
 

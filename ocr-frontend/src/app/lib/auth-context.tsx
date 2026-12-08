@@ -33,8 +33,8 @@ const USER_KEY = "keppler_user"
 // there's no separate Keppler identity for them to sign in with, so this app
 // signs itself in behind the scenes with a single shared service account
 // instead of showing its own login screen.
-const EMBED_USERNAME = "hms-embed"
-const EMBED_PASSWORD = "HmsEmbed-2026!Keppler"
+const EMBED_USERNAME = (import.meta as any)?.env?.VITE_KEPPLER_EMBED_USERNAME || ""
+const EMBED_PASSWORD = (import.meta as any)?.env?.VITE_KEPPLER_EMBED_PASSWORD || ""
 
 function loadStoredUser(): AuthUser | null {
   const raw = localStorage.getItem(USER_KEY)
@@ -83,7 +83,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signIn = useRef({ inFlight: false, failures: 0, retryAt: 0 })
   const signInEmbed = useCallback(async () => {
     const g = signIn.current
-    if (g.inFlight || Date.now() < g.retryAt) {
+    if (!EMBED_USERNAME || !EMBED_PASSWORD || g.inFlight || Date.now() < g.retryAt) {
       setLoading(false)
       return
     }

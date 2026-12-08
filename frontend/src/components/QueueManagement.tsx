@@ -485,7 +485,7 @@ export default function QueueManagement({
     const fromDept = transferTargetEncounter.dept
     db.updateEncounter(transferTargetEncounter.id, {
       dept: transferDept,
-      assignedDoctor: transferDoctor || `Dr. Specialist (${transferDept})`,
+      assignedDoctor: transferDoctor || "",
       room: room,
       status: "Doctor Assigned",
     })
