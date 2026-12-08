@@ -250,6 +250,14 @@ if os.getenv("APP_ENV", "").strip().lower() == "production":
         _problems.append("SESSION_COOKIE_SECURE must be true (serve the site over HTTPS)")
     if not os.getenv("DATABASE_URL", "").strip():
         _problems.append("DATABASE_URL must be set")
+    _enc_key = os.getenv("SETTINGS_ENCRYPTION_KEY", "").strip()
+    try:
+        from cryptography.fernet import Fernet as _ProdFernet
+        if not _enc_key:
+            raise ValueError("missing")
+        _ProdFernet(_enc_key.encode())
+    except Exception:
+        _problems.append("SETTINGS_ENCRYPTION_KEY must be a valid Fernet key")
     if _problems:
         raise RuntimeError("Refusing to start in production: " + "; ".join(_problems))
 

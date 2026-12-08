@@ -2629,14 +2629,14 @@ TOTAL PRE-AUTH ESTIMATE : Rs. ${totalEstimatedCost.toLocaleString()}
                 <div className="grid grid-cols-2 gap-4 pt-4 border-t-2 border-slate-800 text-xs">
                   <div className="border border-slate-400 p-3 text-center rounded-none bg-slate-50 space-y-1">
                     <div className="text-[10px] text-slate-500 font-bold uppercase">DOCTOR'S NAME AND SIGN</div>
-                    <div className="font-serif italic text-blue-900 text-sm font-bold py-1">{doctor}</div>
+                    <div className="font-sans italic text-blue-900 text-sm font-bold py-1">{doctor}</div>
                     <div className="text-[10px] text-slate-500">{doctorRegNo} · {doctorQualification}</div>
                     <div className="text-[9.5px] text-emerald-800 font-bold">✓ Digitally Signed &amp; Verified</div>
                   </div>
 
                   <div className="border border-slate-400 p-3 text-center rounded-none bg-slate-50 space-y-1">
                     <div className="text-[10px] text-slate-500 font-bold uppercase">HOSPITAL SEAL INCLUDING HOSPITAL ID</div>
-                    <div className="font-serif text-slate-900 text-xs font-bold py-1">{hospitalName}</div>
+                    <div className="font-sans text-slate-900 text-xs font-bold py-1">{hospitalName}</div>
                     <div className="text-[10px] text-slate-500 font-mono">ROHINI ID: {hospitalRohiniId}</div>
                     <div className="text-[9.5px] text-blue-800 font-bold">Nodal Insurance Officer Sign-off</div>
                   </div>

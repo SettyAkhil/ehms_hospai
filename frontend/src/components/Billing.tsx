@@ -870,10 +870,10 @@ export default function Billing({
     return (
       <div className="border border-slate-200 bg-[#F8FAFC] p-2 sm:p-2.5 space-y-1.5 text-left">
         <div className="flex items-center justify-between">
-          <h4 className="font-black text-[10.5px] sm:text-[11px] text-[#0F2757] uppercase tracking-wider">
+          <h4 className="font-black text-[11.5px] sm:text-[11px] text-[#0F2757] uppercase tracking-wider">
             Diagnostic Financial Clearance Routing
           </h4>
-          <span className="text-[10px] font-medium text-slate-500">
+          <span className="text-[11px] font-medium text-slate-500">
             Manual Cashier Transmission
           </span>
         </div>
@@ -882,13 +882,13 @@ export default function Billing({
           <div className="p-1.5 bg-emerald-50/80 border border-emerald-200 flex items-start gap-2">
             <span className="text-emerald-700 text-xs">ℹ️</span>
             <div>
-              <div className="font-bold text-emerald-900 text-[10.5px] flex items-center gap-1.5">
+              <div className="font-bold text-emerald-900 text-[11.5px] flex items-center gap-1.5">
                 Non-Diagnostic Routine Bill
-                <span className="px-1.5 py-0.2 rounded-full bg-emerald-200 text-emerald-800 text-[9px] font-bold">
+                <span className="px-1.5 py-0.2 rounded-full bg-emerald-200 text-emerald-800 text-[11px] font-bold">
                   No Tests
                 </span>
               </div>
-              <p className="text-[10px] text-emerald-700">
+              <p className="text-[11px] text-emerald-700">
                 Payment settled normally — patient is free to exit without
                 department routing.
               </p>
@@ -935,7 +935,7 @@ export default function Billing({
                     <div className="font-bold text-slate-900 text-[11px] leading-tight">
                       Laboratory Clearance
                     </div>
-                    <div className="text-[10px] text-slate-500 font-medium truncate">
+                    <div className="text-[11px] text-slate-500 font-medium truncate">
                       Tests:{" "}
                       {clearanceStatus.labTestNames.join(", ") ||
                         "Daily Serum Electrolytes & Renal Function Panel"}
@@ -944,11 +944,11 @@ export default function Billing({
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="px-2 py-0.5 bg-[#E6FAEE] border border-emerald-200 text-emerald-800 font-semibold text-[10px] flex items-center gap-1">
+                  <span className="px-2 py-0.5 bg-[#E6FAEE] border border-emerald-200 text-emerald-800 font-semibold text-[11px] flex items-center gap-1">
                     <span>✓</span> Cleared &amp; Unlocked
                   </span>
                   {isLabDispatched ? (
-                    <span className="px-2 py-0.5 bg-[#E6FAEE] border border-emerald-200 text-emerald-800 font-semibold text-[10px] flex items-center gap-1">
+                    <span className="px-2 py-0.5 bg-[#E6FAEE] border border-emerald-200 text-emerald-800 font-semibold text-[11px] flex items-center gap-1">
                       <span>✓</span> Clearance Sent{" "}
                       {effectiveReceiptNo ? `(${effectiveReceiptNo})` : ""}
                     </span>
@@ -963,7 +963,7 @@ export default function Billing({
                           clearanceStatus.labTestNames[0],
                         )
                       }
-                      className="px-2.5 py-0.5 bg-blue-600 hover:bg-blue-700 border border-blue-700 text-white font-bold text-[10px] shadow-2xs cursor-pointer flex items-center gap-1 transition-all"
+                      className="px-2.5 py-0.5 bg-blue-600 hover:bg-blue-700 border border-blue-700 text-white font-bold text-[11px] shadow-2xs cursor-pointer flex items-center gap-1 transition-all"
                     >
                       <span>📤</span> Send to Lab
                     </button>
@@ -1004,7 +1004,7 @@ export default function Billing({
                     <div className="font-bold text-slate-900 text-[11px] leading-tight">
                       Radiology &amp; Imaging Clearance
                     </div>
-                    <div className="text-[10px] text-slate-500 font-medium truncate">
+                    <div className="text-[11px] text-slate-500 font-medium truncate">
                       Studies:{" "}
                       {clearanceStatus.radStudyNames.join(", ") ||
                         "Echocardiography Transthoracic Complete"}
@@ -1013,11 +1013,11 @@ export default function Billing({
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="px-2 py-0.5 bg-[#E6FAEE] border border-emerald-200 text-emerald-800 font-semibold text-[10px] flex items-center gap-1">
+                  <span className="px-2 py-0.5 bg-[#E6FAEE] border border-emerald-200 text-emerald-800 font-semibold text-[11px] flex items-center gap-1">
                     <span>✓</span> Cleared &amp; Unlocked
                   </span>
                   {isRadDispatched ? (
-                    <span className="px-2 py-0.5 bg-[#E6FAEE] border border-emerald-200 text-emerald-800 font-semibold text-[10px] flex items-center gap-1">
+                    <span className="px-2 py-0.5 bg-[#E6FAEE] border border-emerald-200 text-emerald-800 font-semibold text-[11px] flex items-center gap-1">
                       <span>✓</span> Clearance Sent{" "}
                       {effectiveReceiptNo ? `(${effectiveReceiptNo})` : ""}
                     </span>
@@ -1032,7 +1032,7 @@ export default function Billing({
                           clearanceStatus.radStudyNames[0],
                         )
                       }
-                      className="px-2.5 py-0.5 bg-blue-600 hover:bg-blue-700 border border-blue-700 text-white font-bold text-[10px] shadow-2xs cursor-pointer flex items-center gap-1 transition-all"
+                      className="px-2.5 py-0.5 bg-blue-600 hover:bg-blue-700 border border-blue-700 text-white font-bold text-[11px] shadow-2xs cursor-pointer flex items-center gap-1 transition-all"
                     >
                       <span>📤</span> Send to Radiology
                     </button>
@@ -1286,7 +1286,7 @@ export default function Billing({
               </div>
               {scope === "all" && (
                 <div className="flex items-center gap-1 shrink-0 overflow-x-auto">
-                  <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500 mr-1">
+                  <span className="text-[11.5px] font-bold uppercase tracking-wider text-slate-500 mr-1">
                     Scope:
                   </span>
                   {(
@@ -1466,21 +1466,21 @@ export default function Billing({
                     <button
                       type="button"
                       onClick={() => setShiftRange("morning")}
-                      className="px-2 py-0.5 bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 text-[10.5px] font-medium cursor-pointer"
+                      className="px-2 py-0.5 bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 text-[11.5px] font-medium cursor-pointer"
                     >
                       Morning (08:00 - 14:00)
                     </button>
                     <button
                       type="button"
                       onClick={() => setShiftRange("evening")}
-                      className="px-2 py-0.5 bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 text-[10.5px] font-medium cursor-pointer"
+                      className="px-2 py-0.5 bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 text-[11.5px] font-medium cursor-pointer"
                     >
                       Evening (14:00 - 20:00)
                     </button>
                     <button
                       type="button"
                       onClick={() => setShiftRange("night")}
-                      className="px-2 py-0.5 bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 text-[10.5px] font-medium cursor-pointer"
+                      className="px-2 py-0.5 bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 text-[11.5px] font-medium cursor-pointer"
                     >
                       Night (20:00 - 08:00)
                     </button>
@@ -1499,7 +1499,7 @@ export default function Billing({
                       {scope === "all" ? "Patient Queue" : `${heading.title} Queue`} ({filteredClaims.length})
                     </h3>
                     {dateFilterType !== "all" && (
-                      <span className="text-[10px] text-blue-700 font-semibold truncate">
+                      <span className="text-[11px] text-blue-700 font-semibold truncate">
                         {dateFilterType === "month_year"
                           ? `📅 ${filterMonth ? MONTH_NAMES[Number(filterMonth) - 1] : "All"} ${filterYear}`
                           : dateFilterType === "time_range"
@@ -1515,7 +1515,7 @@ export default function Billing({
                         type="button"
                         data-billing-tab={st}
                         onClick={() => setStatusFilter(st)}
-                        className={`px-1.5 py-0.5 text-[9.5px] font-bold uppercase transition-colors cursor-pointer ${
+                        className={`px-1.5 py-0.5 text-[11px] font-bold uppercase transition-colors cursor-pointer ${
                           statusFilter === st
                             ? "bg-blue-600 text-white"
                             : "bg-slate-100 text-slate-600 hover:bg-slate-200"
@@ -1565,7 +1565,7 @@ export default function Billing({
                               {c.patientName}
                             </span>
                             <span
-                              className="text-[9.5px] font-bold uppercase px-1.5 py-0.2 shrink-0 rounded-xs"
+                              className="text-[11px] font-bold uppercase px-1.5 py-0.2 shrink-0 rounded-xs"
                               style={{ backgroundColor: tone.tint, color: tone.color }}
                             >
                               {KIND_LABEL[kind]}
@@ -1575,13 +1575,13 @@ export default function Billing({
                             UMR: {c.patientId} · Inv: {c.invoiceNo}
                           </div>
                           {kind === "ip" && (
-                            <div className="text-[10.5px] text-indigo-900 font-medium mt-0.5 flex items-center gap-1">
+                            <div className="text-[11.5px] text-indigo-900 font-medium mt-0.5 flex items-center gap-1">
                               <BedDouble size={11} className="text-indigo-600" />
                               {c.carePathway || "Inpatient Ward"} · Stay {daysSince(c.dateOfService)}d
                             </div>
                           )}
                           {isIns && (
-                            <div className="text-[10.5px] text-purple-900 font-medium mt-0.5 flex items-center gap-1">
+                            <div className="text-[11.5px] text-purple-900 font-medium mt-0.5 flex items-center gap-1">
                               <ShieldCheck size={11} className="text-purple-600" />
                               {c.insuranceProvider} ({claimStage(c)})
                             </div>
@@ -1705,7 +1705,7 @@ export default function Billing({
                                 {selectedClaim.patientId}
                               </span>
                               <span
-                                className="text-[10px] font-bold uppercase px-1.5 py-0.5"
+                                className="text-[11px] font-bold uppercase px-1.5 py-0.5"
                                 style={{ backgroundColor: tone.tint, color: tone.color }}
                               >
                                 {KIND_LABEL[kind]}
@@ -1719,7 +1719,7 @@ export default function Billing({
                           </div>
                           <div className="ml-auto text-right flex items-center gap-3">
                             <div>
-                              <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#64748B]">
+                              <div className="text-[11.5px] font-bold uppercase tracking-wider text-[#64748B]">
                                 {balance > 0
                                   ? "Balance due"
                                   : isBilledToInsurance(selectedClaim)
@@ -1794,7 +1794,7 @@ export default function Billing({
                         >
                           {context.map((c) => (
                             <div key={c.label} className="bg-slate-50 px-4 py-2.5 min-w-0">
-                              <div className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]">
+                              <div className="text-[11px] font-bold uppercase tracking-wider text-[#94A3B8]">
                                 {c.label}
                               </div>
                               <div
@@ -1832,7 +1832,7 @@ export default function Billing({
                         <div className="overflow-x-auto">
                           <table className="w-full text-[12px]">
                             <thead>
-                              <tr className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500 border-b border-[#E2E8F0] bg-white">
+                              <tr className="text-[11.5px] font-bold uppercase tracking-wider text-slate-500 border-b border-[#E2E8F0] bg-white">
                                 <th className="text-left font-bold px-5 py-2">Service</th>
                                 <th className="text-left font-bold px-2 py-2">Code</th>
                                 <th className="text-right font-bold px-2 py-2">Qty</th>
@@ -1848,7 +1848,7 @@ export default function Billing({
                                   <tr className="bg-[#F8FAFC]">
                                     <td
                                       colSpan={5}
-                                      className="px-5 py-1.5 text-[10.5px] font-bold uppercase tracking-wider text-[#475569]"
+                                      className="px-5 py-1.5 text-[11.5px] font-bold uppercase tracking-wider text-[#475569]"
                                     >
                                       {(cat as string) === "Radiology / Imaging" ? "Radiology" : cat}
                                     </td>
@@ -1898,7 +1898,7 @@ export default function Billing({
                             { l: "Balance due", v: balance, c: balance > 0 ? "#78350F" : "#15803D" },
                           ].map((x) => (
                             <div key={x.l} className="px-5 py-3 border-r border-[#EDF1F7] last:border-r-0">
-                              <div className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]">
+                              <div className="text-[11px] font-bold uppercase tracking-wider text-[#94A3B8]">
                                 {x.l}
                               </div>
                               <div className="font-mono text-[15px] font-bold mt-0.5" style={{ color: x.c }}>
@@ -1991,7 +1991,7 @@ export default function Billing({
 
                           <div className="p-5 space-y-4">
                             <div>
-                              <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#64748B] mb-2">
+                              <div className="text-[11.5px] font-bold uppercase tracking-wider text-[#64748B] mb-2">
                                 Payment method
                               </div>
                               <div className="grid grid-cols-3 lg:grid-cols-5 gap-2">
@@ -2083,7 +2083,7 @@ export default function Billing({
                                   </div>
                                 </div>
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="text-[10.5px] text-[#94A3B8]">Tendered:</span>
+                                  <span className="text-[11.5px] text-[#94A3B8]">Tendered:</span>
                                   {Array.from(new Set([payAmount, 500, 1000, 2000, 5000]))
                                     .filter((a) => a > 0)
                                     .map((amt) => (
@@ -3097,7 +3097,7 @@ function UnifiedBillView() {
         {error && <p className="text-xs text-rose-600 font-medium mt-2">{error}</p>}
         {directory.length > 0 && (
           <div className="mt-3 pt-3 border-t border-slate-100">
-            <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+            <div className="text-[11.5px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
               Patients with Recorded Bills ({directory.length})
             </div>
             <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
@@ -3198,7 +3198,7 @@ function UnifiedBillView() {
                         </td>
                         <td className="px-4 py-2 text-center">
                           <span
-                            className={`px-2 py-0.5 rounded text-[10.5px] font-bold ${
+                            className={`px-2 py-0.5 rounded text-[11.5px] font-bold ${
                               d.due <= 0
                                 ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                                 : d.paid > 0
@@ -3250,7 +3250,7 @@ function UnifiedBillView() {
                     </span>
                   </div>
                   <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                    className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
                       inv.payment_status === "paid" || inv.due_amount <= 0
                         ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                         : inv.payment_status === "partial" || inv.paid_amount > 0

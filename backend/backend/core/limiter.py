@@ -20,10 +20,16 @@ def client_address():
 # RATELIMIT_DEFAULT="600 per minute".
 _DEFAULT = [l.strip() for l in os.getenv("RATELIMIT_DEFAULT", "").split(";") if l.strip()]
 
+# Policy when Redis is unreachable: FAIL-OPEN (`swallow_errors=True`).
+# Rationale: If Redis is temporarily down, failing closed would lock out every
+# clinician and billing desk in the hospital behind a 500/429. Per-account login
+# lockout in `core/auth.py` (`LOGIN_LOCKOUT_ENABLED`) still enforces brute-force
+# protection independently of Redis.
 limiter = Limiter(
     key_func=client_address,
     storage_uri=REDIS_URL,
     default_limits=_DEFAULT,
+    swallow_errors=True,
 )
 
 

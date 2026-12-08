@@ -111,18 +111,16 @@ def pharmacy_sales_list():
     medicine_name = request.args.get("medicine_name")
     invoice_id = request.args.get("invoice_id")
     patient_id = request.args.get("patient_id")
-    return jsonify(
-        {
-            "sales": rows_to_dicts(
-                list_pharmacy_sales(
-                    medicine_name=medicine_name,
-                    invoice_id=invoice_id,
-                    patient_id=patient_id,
-                    hospital_id=current_hospital_id(),
-                )
-            )
-        }
+    sales = rows_to_dicts(
+        list_pharmacy_sales(
+            medicine_name=medicine_name,
+            invoice_id=invoice_id,
+            patient_id=patient_id,
+            hospital_id=current_hospital_id(),
+        )
     )
+    from shared.responses import paginate_collection
+    return paginate_collection(sales, "sales")
 
 
 @pharmacy_bp.get("/api/pharmacy/suppliers")

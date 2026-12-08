@@ -1153,7 +1153,7 @@ function rescueShortFormMedications(
         className="inline-flex items-center gap-2 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-1.5 text-[12px] font-bold text-[#1E3A8A] hover:bg-[#DBEAFE] cursor-pointer"
       >
         Clinical Safety Check
-        <span className={`rounded-full px-2 py-0.5 text-[10.5px] font-bold ${checkLabel.cls}`}>{checkLabel.text}</span>
+        <span className={`rounded-full px-2 py-0.5 text-[11.5px] font-bold ${checkLabel.cls}`}>{checkLabel.text}</span>
       </button>
       <button
         type="button"
@@ -1344,7 +1344,7 @@ function rescueShortFormMedications(
       {isSuperAdmin && onBackToOverview && (
         <div className="bg-[#0F172A] text-white px-4 lg:px-6 py-2 flex items-center justify-between border-b border-slate-700 shrink-0">
           <div className="flex items-center gap-2.5">
-            <span className="px-2 py-0.5 rounded bg-blue-600 text-white font-bold text-[10.5px] uppercase tracking-wider">
+            <span className="px-2 py-0.5 rounded bg-blue-600 text-white font-bold text-[11.5px] uppercase tracking-wider">
               Super Admin Mode
             </span>
             <span className="text-[12px] text-slate-300">
@@ -1485,7 +1485,7 @@ function rescueShortFormMedications(
                         }`}
                       >
                         <span
-                          className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold ${
+                          className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold ${
                             isActive
                               ? "bg-white/20 text-white"
                               : isPast
@@ -1501,7 +1501,7 @@ function rescueShortFormMedications(
                         </span>
                         {badge > 0 && (
                           <span
-                            className={`text-[10px] font-bold font-mono px-1.5 rounded-full ${
+                            className={`text-[11px] font-bold font-mono px-1.5 rounded-full ${
                               isActive
                                 ? "bg-white text-[#1B4FD8]"
                                 : "bg-[#EFF6FF] text-[#1B4FD8]"
@@ -1950,7 +1950,7 @@ function PortalHeader({
         <div className="min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
             <h1 className="text-[15.5px] font-bold text-[#0F172A] leading-tight truncate">{doctor.name}</h1>
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] text-[10.5px] font-bold bg-[#EEF2FF] text-[#4338CA] border border-[#C7D2FE]">
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] text-[11.5px] font-bold bg-[#EEF2FF] text-[#4338CA] border border-[#C7D2FE]">
               <span className="w-1.5 h-1.5 rounded-full bg-[#4F46E5]" />
               {roleTitle ? `Individual ${roleTitle} Workspace` : "Individual Doctor Workspace"}
             </span>
@@ -1965,7 +1965,7 @@ function PortalHeader({
         {stats.map((st) => (
           <div key={st.label} className="px-3 py-1.5 text-center min-w-[70px]">
             <div className={`text-[16px] font-bold leading-none tabular-nums ${st.tone}`}>{st.value}</div>
-            <div className="text-[10.5px] text-[#64748B] mt-1">{st.label}</div>
+            <div className="text-[11.5px] text-[#64748B] mt-1">{st.label}</div>
           </div>
         ))}
       </div>
@@ -1993,7 +1993,7 @@ function PortalHeader({
               {option.key === "live" && <span className="w-1.5 h-1.5 rounded-full bg-[#16A34A] animate-pulse" />}
               {option.label}
               {option.badge > 0 && (
-                <span className={`text-[10px] font-bold px-1.5 rounded-full ${"neutral" in option && option.neutral ? "bg-[#DBEAFE] text-[#1E40AF]" : "bg-[#FEE2E2] text-[#B91C1C]"}`}>{option.badge}</span>
+                <span className={`text-[11px] font-bold px-1.5 rounded-full ${"neutral" in option && option.neutral ? "bg-[#DBEAFE] text-[#1E40AF]" : "bg-[#FEE2E2] text-[#B91C1C]"}`}>{option.badge}</span>
               )}
             </button>
           ))}
@@ -2015,7 +2015,7 @@ function PortalHeader({
           <div className="text-[13px] font-semibold text-[#0F172A] tabular-nums leading-tight">
             {new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
           </div>
-          <div className="text-[10.5px] text-[#94A3B8]">
+          <div className="text-[11.5px] text-[#94A3B8]">
             {new Date(now).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}
           </div>
         </div>
@@ -2187,7 +2187,7 @@ function PatientInbox({
             <h2 className="text-[14px] font-bold text-[#0F172A] whitespace-nowrap">
               Patient Queue ({notifications.length})
             </h2>
-            <span className="inline-flex items-center gap-1 rounded-full bg-[#DCFCE7] px-2 py-0.5 text-[10.5px] font-semibold text-[#15803D] flex-shrink-0">
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#DCFCE7] px-2 py-0.5 text-[11.5px] font-semibold text-[#15803D] flex-shrink-0">
               <span className="w-1.5 h-1.5 rounded-full bg-[#16A34A]" /> Live
             </span>
           </div>
@@ -2315,7 +2315,7 @@ function PatientInbox({
                       )}
                       <span className="font-bold text-[13px] text-[#0F172A] truncate">{notification.patientName}</span>
                       <span
-                        className={`ml-auto text-[10px] font-semibold px-1.5 py-[1px] rounded-none border shrink-0 ${
+                        className={`ml-auto text-[11px] font-semibold px-1.5 py-[1px] rounded-none border shrink-0 ${
                           notification.isNewPatient ? "bg-[#DCFCE7] text-[#15803D] border-[#BBF7D0]" : "bg-[#EEF2FF] text-[#4338CA] border-[#C7D2FE]"
                         }`}
                       >
@@ -2328,24 +2328,24 @@ function PatientInbox({
                     <p className="text-[12px] text-[#334155] mt-1 line-clamp-2">{notification.chiefComplaint || "No chief complaint recorded"}</p>
                     <div className="flex items-center gap-1.5 mt-2 flex-wrap">
                       {inRoom ? (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#DBEAFE] text-[#1D4ED8] border border-[#BFDBFE] animate-pulse">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#DBEAFE] text-[#1D4ED8] border border-[#BFDBFE] animate-pulse">
                           <span className="w-1.5 h-1.5 rounded-full bg-[#2563EB]" />
                           In Room
                         </span>
                       ) : state ? (
-                        <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${state.className}`}>
+                        <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${state.className}`}>
                           {state.label}
                         </span>
                       ) : null}
 
                       {tab === "finished" && (
-                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#DCFCE7] text-[#15803D] border border-[#BBF7D0]">
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#DCFCE7] text-[#15803D] border border-[#BBF7D0]">
                           {notification.status}
                         </span>
                       )}
 
                       <span
-                        className={`ml-auto text-[10.5px] tabular-nums ${
+                        className={`ml-auto text-[11.5px] tabular-nums ${
                           tab === "finished"
                             ? "text-[#64748B] bg-slate-100 px-2 py-0.5 rounded-full"
                             : inRoom
@@ -2419,7 +2419,7 @@ function PatientInbox({
                         : ""}
                     </span>
                     <span
-                      className={`text-[10.5px] font-semibold px-2.5 py-0.5 rounded-full ${
+                      className={`text-[11.5px] font-semibold px-2.5 py-0.5 rounded-full ${
                         tab === "finished"
                           ? "bg-[#DCFCE7] text-[#15803D]"
                           : inRoom
@@ -2505,7 +2505,7 @@ function PatientBanner({
               {notification.patientName}
             </h2>
             <span
-              className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full border ${
+              className={`text-[11.5px] font-bold px-2 py-0.5 rounded-full border ${
                 notification.isNewPatient
                   ? "bg-[#DCFCE7] text-[#15803D] border-[#BBF7D0]"
                   : "bg-[#EEF2FF] text-[#4338CA] border-[#C7D2FE]"
@@ -2752,7 +2752,7 @@ function PatientContextPanel({
                       className="rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] hover:bg-[#DBEAFE] p-3 text-center cursor-pointer transition-colors"
                     >
                       <div className="text-[12.5px] font-bold text-[#1D4ED8]">Start Consultation</div>
-                      <div className="text-[10.5px] text-[#3B82F6] mt-0.5">Begin visit &amp; notes</div>
+                      <div className="text-[11.5px] text-[#3B82F6] mt-0.5">Begin visit &amp; notes</div>
                     </button>
                     <button
                       type="button"
@@ -2760,7 +2760,7 @@ function PatientContextPanel({
                       className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:border-[#CBD5E1] p-3 text-center cursor-pointer transition-colors"
                     >
                       <div className="text-[12.5px] font-bold text-[#0F172A]">View Patient History</div>
-                      <div className="text-[10.5px] text-[#64748B] mt-0.5">{previousVisits.length} prior visit(s)</div>
+                      <div className="text-[11.5px] text-[#64748B] mt-0.5">{previousVisits.length} prior visit(s)</div>
                     </button>
                     <button
                       type="button"
@@ -2768,7 +2768,7 @@ function PatientContextPanel({
                       className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:border-[#CBD5E1] p-3 text-center cursor-pointer transition-colors"
                     >
                       <div className="text-[12.5px] font-bold text-[#0F172A]">View Reports</div>
-                      <div className="text-[10.5px] text-[#64748B] mt-0.5">{labOrders.length} lab order(s)</div>
+                      <div className="text-[11.5px] text-[#64748B] mt-0.5">{labOrders.length} lab order(s)</div>
                     </button>
                     <button
                       type="button"
@@ -2776,7 +2776,7 @@ function PatientContextPanel({
                       className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:border-[#CBD5E1] p-3 text-center cursor-pointer transition-colors"
                     >
                       <div className="text-[12.5px] font-bold text-[#0F172A]">Add Prescription</div>
-                      <div className="text-[10.5px] text-[#64748B] mt-0.5">Open Rx sheet</div>
+                      <div className="text-[11.5px] text-[#64748B] mt-0.5">Open Rx sheet</div>
                     </button>
                   </div>
                 </div>
@@ -2795,7 +2795,7 @@ function PatientContextPanel({
                     { label: "BP", value: notification.vitals?.bp || "--" },
                   ].map((k) => (
                     <div key={k.label} className="bg-white border border-[#E2E8F0] rounded-lg px-3 py-2">
-                      <div className="text-[10px] font-semibold uppercase tracking-wide text-[#64748B]">{k.label}</div>
+                      <div className="text-[11px] font-semibold uppercase tracking-wide text-[#64748B]">{k.label}</div>
                       <div className="text-[13px] font-bold text-[#0F172A] mt-0.5">{k.value}</div>
                     </div>
                   ))}
@@ -2899,20 +2899,20 @@ function PatientContextPanel({
                   { label: "Weight", value: notification.vitals?.weight },
                 ].map((vital) => (
                   <div key={vital.label} className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3 py-2">
-                    <div className="text-[10px] uppercase tracking-wide text-[#94A3B8] font-bold">{vital.label}</div>
+                    <div className="text-[11px] uppercase tracking-wide text-[#94A3B8] font-bold">{vital.label}</div>
                     <div className="text-[13px] font-mono font-semibold text-gray-900">{vital.value || "--"}</div>
                   </div>
                 ))}
               </div>
               {notification.vitals?.notes?.trim() && (
                 <div className="bg-[#F0F9FF] border border-[#BAE6FD] rounded-lg px-3 py-2">
-                  <div className="text-[10px] uppercase tracking-wide text-[#0369A1] font-bold">Nurse note</div>
+                  <div className="text-[11px] uppercase tracking-wide text-[#0369A1] font-bold">Nurse note</div>
                   <p className="text-[12.5px] text-[#0C4A6E] mt-0.5">{notification.vitals.notes}</p>
                 </div>
               )}
               {notification.aiReasoning && (
                 <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg p-3">
-                  <div className="text-[10.5px] uppercase tracking-wide text-[#94A3B8] font-bold mb-1">
+                  <div className="text-[11.5px] uppercase tracking-wide text-[#94A3B8] font-bold mb-1">
                     Triage reasoning · {notification.aiConfidence}% confidence
                   </div>
                   <p className="text-[12px] text-[#475569]">{notification.aiReasoning}</p>
@@ -2963,7 +2963,7 @@ function PreviousVisitRow({ visit }: { visit: DBOPEncounter }) {
               {visit.diagnosis || "No diagnosis recorded"}
             </span>
             {visit.icd10 && (
-              <span className="text-[10.5px] font-mono bg-[#F1F5F9] text-[#475569] px-1.5 py-0.5 rounded">
+              <span className="text-[11.5px] font-mono bg-[#F1F5F9] text-[#475569] px-1.5 py-0.5 rounded">
                 {visit.icd10}
               </span>
             )}
@@ -2984,7 +2984,7 @@ function PreviousVisitRow({ visit }: { visit: DBOPEncounter }) {
       {open && (
         <div className="mt-3 grid grid-cols-1 md:grid-cols-3 gap-3">
           <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded p-3">
-            <div className="text-[10.5px] uppercase tracking-wide text-[#94A3B8] font-bold mb-1.5">
+            <div className="text-[11.5px] uppercase tracking-wide text-[#94A3B8] font-bold mb-1.5">
               Medication then
             </div>
             {visit.prescription?.length ? (
@@ -3007,7 +3007,7 @@ function PreviousVisitRow({ visit }: { visit: DBOPEncounter }) {
           </div>
 
           <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded p-3">
-            <div className="text-[10.5px] uppercase tracking-wide text-[#94A3B8] font-bold mb-1.5">
+            <div className="text-[11.5px] uppercase tracking-wide text-[#94A3B8] font-bold mb-1.5">
               Investigations then
             </div>
             {visit.investigations?.length ? (
@@ -3024,7 +3024,7 @@ function PreviousVisitRow({ visit }: { visit: DBOPEncounter }) {
           </div>
 
           <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded p-3">
-            <div className="text-[10.5px] uppercase tracking-wide text-[#94A3B8] font-bold mb-1.5">
+            <div className="text-[11.5px] uppercase tracking-wide text-[#94A3B8] font-bold mb-1.5">
               Assessment &amp; advice
             </div>
             <p className="text-[11.5px] text-[#334155]">
@@ -3647,7 +3647,7 @@ function ConsultationConversation({
                   Consultation Recording & Notes
                 </h2>
                 {listening && (
-                  <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] px-2 py-0.5 rounded-full">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] px-2 py-0.5 rounded-full">
                     <span className="w-1.5 h-1.5 rounded-full bg-[#DC2626] animate-pulse" />
                     Live
                   </span>
@@ -3871,7 +3871,7 @@ function ConsultationConversation({
             historySummary.medications.length > 0 ||
             historySummary.allergies.length > 0) && (
             <div className="px-5 py-2.5 bg-[#EFF6FF]/60 border-t border-[#DBEAFE] flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11.5px]">
-              <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#1D4ED8]">
+              <span className="text-[11.5px] font-bold uppercase tracking-wider text-[#1D4ED8]">
                 Past History
               </span>
               {historySummary.allergies.length > 0 && (
@@ -4081,7 +4081,7 @@ function ConsultationConversation({
                           }`}
                         >
                           <span
-                            className={`text-[9.5px] font-bold uppercase tracking-wide border px-1.5 rounded-none ${style.chip}`}
+                            className={`text-[11px] font-bold uppercase tracking-wide border px-1.5 rounded-none ${style.chip}`}
                           >
                             {style.label}
                           </span>
@@ -4090,7 +4090,7 @@ function ConsultationConversation({
                               bare number -- a doctor scanning the column needs to
                               spot the shaky ones, not read percentages. */}
                           {turn.basis === "manual" || turn.basis === "label" ? (
-                            <span className="text-[9.5px] text-[#15803D] font-semibold">
+                            <span className="text-[11px] text-[#15803D] font-semibold">
                               ✓ confirmed
                             </span>
                           ) : (
@@ -4109,7 +4109,7 @@ function ConsultationConversation({
                                 />
                               </span>
                               <span
-                                className={`text-[9.5px] font-mono ${
+                                className={`text-[11px] font-mono ${
                                   shaky
                                     ? "text-[#B45309] font-bold"
                                     : "text-[#94A3B8]"
@@ -4124,7 +4124,7 @@ function ConsultationConversation({
                             type="button"
                             onClick={() => reassign(turn.id, other)}
                             title={`Move this line to the ${other}`}
-                            className="text-[10px] font-semibold text-[#64748B] hover:text-[#1B4FD8] border border-[#E2E8F0] hover:border-[#1B4FD8] rounded px-1.5 py-px transition-colors cursor-pointer"
+                            className="text-[11px] font-semibold text-[#64748B] hover:text-[#1B4FD8] border border-[#E2E8F0] hover:border-[#1B4FD8] rounded px-1.5 py-px transition-colors cursor-pointer"
                           >
                             → {SPEAKER_STYLE[other].label}
                           </button>
@@ -4132,7 +4132,7 @@ function ConsultationConversation({
                             type="button"
                             onClick={() => removeTurn(turn.id)}
                             title="Remove this line"
-                            className="text-[10px] font-semibold text-[#94A3B8] hover:text-[#B91C1C] cursor-pointer"
+                            className="text-[11px] font-semibold text-[#94A3B8] hover:text-[#B91C1C] cursor-pointer"
                           >
                             ✕
                           </button>
@@ -4210,7 +4210,7 @@ function ConsultationConversation({
             </div>
           ) : (
             <div className="p-4 space-y-3">
-              <div className="flex items-center gap-1.5 flex-wrap text-[10.5px]">
+              <div className="flex items-center gap-1.5 flex-wrap text-[11.5px]">
                 <span className="font-mono font-bold bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE] px-1.5 py-0.5 rounded">
                   {summary.language}
                 </span>
@@ -4231,7 +4231,7 @@ function ConsultationConversation({
                   />
                   {summary.symptoms.length > 0 && (
                     <div>
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-[#94A3B8]">
                         Symptoms heard
                       </span>
                       <div className="flex flex-wrap gap-1.5 mt-1">
@@ -4285,7 +4285,7 @@ function ConsultationConversation({
                         {letter}
                       </span>
                       <div className="min-w-0">
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#94A3B8]">
                           {label}
                         </div>
                         <p className="text-[12px] text-[#334155] leading-relaxed">
@@ -4300,7 +4300,7 @@ function ConsultationConversation({
               {/* What the conversation did not cover. Prompts, not scores. */}
               {Object.values(summary.coverage).some((covered) => !covered) && (
                 <div className="bg-[#FFFBEB] border border-[#FDE68A] rounded-none p-2.5">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#92400E]">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#92400E]">
                     Not heard in this conversation
                   </div>
                   <div className="flex flex-wrap gap-1.5 mt-1.5">
@@ -4366,7 +4366,7 @@ function NoteField({
 }) {
   return (
     <div>
-      <span className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]">
+      <span className="text-[11px] font-bold uppercase tracking-wider text-[#94A3B8]">
         {label}
       </span>
       <p
@@ -4650,7 +4650,7 @@ function PrescriptionSheetStep({
 
       {aiStatus && !aiStatus.online && (
         <div className="bg-[#FFFBEB] border border-[#FDE68A] rounded-none px-4 py-3 flex flex-wrap items-start gap-x-3 gap-y-1">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-[#92400E] mt-0.5">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-[#92400E] mt-0.5">
             Reading offline
           </span>
           <p className="text-[12px] text-[#92400E] flex-1 min-w-[260px] leading-relaxed">
@@ -4706,7 +4706,7 @@ function PrescriptionSheetStep({
             {aiRxResult && (
               <div className="bg-[#F8FAFF] border border-[#BFDBFE] rounded-lg p-3 space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#1D4ED8]">
+                  <span className="text-[11.5px] font-bold uppercase tracking-wider text-[#1D4ED8]">
                     AI Guideline Rx Suggestions
                     {aiRxResult.provisional_diagnosis?.length
                       ? ` · ${aiRxResult.provisional_diagnosis.join(", ")}`
@@ -4752,7 +4752,7 @@ function PrescriptionSheetStep({
                                 {med.generic_name}
                               </span>
                               {med.clinical_role && (
-                                <span className="text-[9.5px] font-semibold uppercase bg-[#EFF6FF] text-[#1D4ED8] px-1.5 py-0.5 rounded">
+                                <span className="text-[11px] font-semibold uppercase bg-[#EFF6FF] text-[#1D4ED8] px-1.5 py-0.5 rounded">
                                   {med.clinical_role}
                                 </span>
                               )}
@@ -4763,7 +4763,7 @@ function PrescriptionSheetStep({
                                 .join(" · ")}
                             </div>
                             {med.rationale && (
-                              <p className="text-[10.5px] text-[#64748B] mt-1 line-clamp-2">
+                              <p className="text-[11.5px] text-[#64748B] mt-1 line-clamp-2">
                                 {med.rationale}
                               </p>
                             )}
@@ -4829,12 +4829,12 @@ function PrescriptionSheetStep({
                       {mode.label}
                     </span>
                     {filled && (
-                      <span className="ml-auto text-[9px] font-bold text-[#15803D] bg-[#DCFCE7] px-1.5 rounded-full">
+                      <span className="ml-auto text-[11px] font-bold text-[#15803D] bg-[#DCFCE7] px-1.5 rounded-full">
                         ✓
                       </span>
                     )}
                   </div>
-                  <p className="text-[10.5px] text-[#94A3B8] mt-0.5">
+                  <p className="text-[11.5px] text-[#94A3B8] mt-0.5">
                     {mode.hint}
                   </p>
                 </button>
@@ -4882,7 +4882,7 @@ function PrescriptionSheetStep({
 
                 {/* Always-visible 1-click Clinical Order Sets */}
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8] mr-1">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#94A3B8] mr-1">
                     Order sets:
                   </span>
                   {CLINICAL_ORDER_SETS.map((set) => (
@@ -4923,7 +4923,7 @@ function PrescriptionSheetStep({
                   </summary>
                   <div className="mt-2.5 space-y-3">
                     <div>
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8] mb-1.5">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-[#94A3B8] mb-1.5">
                         Medicines
                       </div>
                       <div className="flex flex-wrap gap-1.5">
@@ -4940,7 +4940,7 @@ function PrescriptionSheetStep({
                       </div>
                     </div>
                     <div>
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8] mb-1.5">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-[#94A3B8] mb-1.5">
                         Investigations
                       </div>
                       <div className="flex flex-wrap gap-1.5">
@@ -5088,11 +5088,11 @@ function PrescriptionSheetStep({
                 <span className="text-[12.5px] font-semibold text-[#334155]">
                   Consultation video
                 </span>
-                <span className="text-[9.5px] font-bold uppercase tracking-wide bg-[#F1F5F9] text-[#64748B] border border-[#E2E8F0] px-1.5 py-0.5 rounded-none">
+                <span className="text-[11px] font-bold uppercase tracking-wide bg-[#F1F5F9] text-[#64748B] border border-[#E2E8F0] px-1.5 py-0.5 rounded-none">
                   Optional
                 </span>
                 {hasVideo && (
-                  <span className="text-[10.5px] font-semibold text-[#15803D]">
+                  <span className="text-[11.5px] font-semibold text-[#15803D]">
                     attached
                   </span>
                 )}
@@ -5157,7 +5157,7 @@ function PrescriptionSheetStep({
                   Parsed Prescription &amp; Labs
                 </h3>
                 {(medications.length > 0 || labTests.length > 0) && (
-                  <span className="text-[10px] font-bold bg-[#DCFCE7] text-[#15803D] border border-[#BBF7D0] px-2 py-0.5 rounded-full flex items-center gap-1">
+                  <span className="text-[11px] font-bold bg-[#DCFCE7] text-[#15803D] border border-[#BBF7D0] px-2 py-0.5 rounded-full flex items-center gap-1">
                     ✓ Live Separated
                   </span>
                 )}
@@ -5165,7 +5165,7 @@ function PrescriptionSheetStep({
               {split && (
                 <span
                   title="Which engine produced this split"
-                  className={`text-[9.5px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded border ${
+                  className={`text-[11px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded border ${
                     isAiEngine(split.engine)
                       ? "bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]"
                       : "bg-[#FFFBEB] text-[#92400E] border-[#FDE68A]"
@@ -5205,7 +5205,7 @@ function PrescriptionSheetStep({
                           {medication.strength}
                         </span>
                       )}
-                      <div className="text-[10.5px] text-[#15803D] font-semibold mt-0.5">
+                      <div className="text-[11.5px] text-[#15803D] font-semibold mt-0.5">
                         {[
                           medication.frequency,
                           medication.duration,
@@ -5215,7 +5215,7 @@ function PrescriptionSheetStep({
                           .join(" · ") || "as directed"}
                       </div>
                     </div>
-                    <span className="text-[10px] font-mono font-bold bg-[#F0FDF4] text-[#15803D] px-1.5 py-0.5 rounded-none flex-shrink-0">
+                    <span className="text-[11px] font-mono font-bold bg-[#F0FDF4] text-[#15803D] px-1.5 py-0.5 rounded-none flex-shrink-0">
                       ×{medication.quantity}
                     </span>
                   </li>
@@ -5238,14 +5238,14 @@ function PrescriptionSheetStep({
                       <span className="text-[12px] font-bold text-[#0F172A]">
                         {test.name}
                       </span>
-                      <div className="text-[10.5px] text-[#92400E] font-semibold mt-0.5">
+                      <div className="text-[11.5px] text-[#92400E] font-semibold mt-0.5">
                         {test.category}
                         {test.urgency === "STAT" && (
                           <span className="text-[#DC2626]"> · STAT</span>
                         )}
                       </div>
                     </div>
-                    <span className="text-[10.5px] font-semibold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-none flex-shrink-0">
+                    <span className="text-[11.5px] font-semibold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-none flex-shrink-0">
                       Lab Order
                     </span>
                   </li>
@@ -5254,7 +5254,7 @@ function PrescriptionSheetStep({
 
               {split?.diagnosis && (
                 <div className="bg-[#F0FDF4] border border-[#DCFCE7] rounded-none p-2.5">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#15803D] mb-0.5">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#15803D] mb-0.5">
                     Provisional Diagnosis
                   </div>
                   <div className="text-[11.5px] font-semibold text-[#0F172A]">
@@ -5265,7 +5265,7 @@ function PrescriptionSheetStep({
 
               {split?.advice && (
                 <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-none p-2.5">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#475569] mb-0.5">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#475569] mb-0.5">
                     Patient Advice &amp; Follow-up
                   </div>
                   <div className="text-[11.5px] text-[#334155] leading-relaxed whitespace-pre-line">
@@ -5276,7 +5276,7 @@ function PrescriptionSheetStep({
 
               {split?.unclassified.length ? (
                 <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-none p-2.5">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8] mb-1">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#94A3B8] mb-1">
                     Could not be placed — file these by hand
                   </div>
                   <ul className="space-y-0.5">
@@ -5386,7 +5386,7 @@ function PrescriptionSheetStep({
                       </span>
                       {row.count !== null && (
                         <span
-                          className="text-[9.5px] font-mono font-bold px-1.5 rounded-full"
+                          className="text-[11px] font-mono font-bold px-1.5 rounded-full"
                           style={{ backgroundColor: row.bg, color: row.tone }}
                         >
                           {row.count}
@@ -5396,7 +5396,7 @@ function PrescriptionSheetStep({
                         → {row.to}
                       </span>
                     </div>
-                    <p className="text-[10.5px] text-[#94A3B8] leading-relaxed mt-0.5">
+                    <p className="text-[11.5px] text-[#94A3B8] leading-relaxed mt-0.5">
                       {row.detail}
                     </p>
                   </div>
@@ -5470,12 +5470,12 @@ function OrderGroup({
             {title}
           </span>
           <span
-            className={`text-[10px] font-mono font-bold px-1.5 rounded-full ${palette.pill}`}
+            className={`text-[11px] font-mono font-bold px-1.5 rounded-full ${palette.pill}`}
           >
             {count}
           </span>
         </div>
-        <span className="text-[9.5px] font-bold uppercase tracking-wider text-[#94A3B8]">
+        <span className="text-[11px] font-bold uppercase tracking-wider text-[#94A3B8]">
           {destination}
         </span>
       </div>
@@ -5664,7 +5664,7 @@ function ReviewAndDispatch({
             <span className="text-[12.5px] font-bold text-gray-900">
               Extracted Items
             </span>
-            <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-white border border-[#CBD5E1] text-[#475569]">
+            <span className="text-[11px] font-bold uppercase px-1.5 py-0.5 rounded bg-white border border-[#CBD5E1] text-[#475569]">
               {isAiEngine(split.engine)
                 ? "AI Model"
                 : split.engine === "smart_ocr"
@@ -5688,7 +5688,7 @@ function ReviewAndDispatch({
           )}
           {split.unclassified.length > 0 && (
             <div className="mt-2 bg-white border border-[#E2E8F0] rounded p-2.5">
-              <div className="text-[10.5px] uppercase tracking-wide text-[#94A3B8] font-bold mb-1">
+              <div className="text-[11.5px] uppercase tracking-wide text-[#94A3B8] font-bold mb-1">
                 Could not be placed — add these by hand
               </div>
               <ul className="space-y-0.5">
@@ -5771,7 +5771,7 @@ function ReviewAndDispatch({
             <h3 className="text-[13px] font-bold text-gray-900">
               Consultation note
             </h3>
-            <span className="text-[10.5px] font-mono text-[#94A3B8]">
+            <span className="text-[11.5px] font-mono text-[#94A3B8]">
               {voiceSummary.durationFormatted} · {voiceSummary.language} ·{" "}
               {voiceSummary.turnCount} exchanges
             </span>
@@ -5860,7 +5860,7 @@ function ReviewAndDispatch({
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-[12px]">
-              <thead className="bg-[#F8FAFC] text-[10.5px] uppercase tracking-wide text-[#94A3B8]">
+              <thead className="bg-[#F8FAFC] text-[11.5px] uppercase tracking-wide text-[#94A3B8]">
                 <tr>
                   {[
                     "Medicine",
@@ -6051,7 +6051,7 @@ function ReviewAndDispatch({
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-[12px]">
-                <thead className="bg-[#F8FAFC] text-[10.5px] uppercase tracking-wide text-[#94A3B8]">
+                <thead className="bg-[#F8FAFC] text-[11.5px] uppercase tracking-wide text-[#94A3B8]">
                   <tr>
                     {["Investigation", "Category", "Price", "Urgency", "Order Status", ""].map(
                       (header) => (
@@ -6367,7 +6367,7 @@ function DispatchHalf({
           {title}
         </span>
         <span
-          className={`text-[10px] font-mono font-bold px-1.5 rounded-full ${palette.pill}`}
+          className={`text-[11px] font-mono font-bold px-1.5 rounded-full ${palette.pill}`}
         >
           {count}
         </span>

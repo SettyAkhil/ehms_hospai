@@ -285,7 +285,7 @@ function PharmacyOrderModal({
 
           <table className="w-full text-[12px] border-collapse">
             <thead>
-              <tr className="text-left text-[10.5px] uppercase tracking-wider text-[#64748B]">
+              <tr className="text-left text-[11.5px] uppercase tracking-wider text-[#64748B]">
                 <th className="py-1 pr-2 w-[30%]">Drug</th>
                 <th className="py-1 pr-2">Dose</th>
                 <th className="py-1 pr-2">Route</th>
@@ -668,7 +668,7 @@ function LabOrderModal({
           onChange={(e) => setNotes(e.target.value)}
         />
       </label>
-      <p className="text-[10.5px] text-[#64748B]">
+      <p className="text-[11.5px] text-[#64748B]">
         Sent to reception for billing (Billing → Lab Test Billing), then to the
         laboratory worklist.
       </p>
@@ -806,7 +806,7 @@ function Vital({
         : { text: "text-[#0F172A]", bg: "bg-white", border: "border-[#E2E8F0]" }
   return (
     <div className={`border ${tone.border} ${tone.bg} px-3 py-2.5`}>
-      <div className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
+      <div className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
         {label}
       </div>
       <div className="flex items-baseline gap-1 mt-1">
@@ -816,7 +816,7 @@ function Vital({
           {value}
         </span>
         {unit && (
-          <span className="text-[10.5px] text-[#94A3B8] font-medium">
+          <span className="text-[11.5px] text-[#94A3B8] font-medium">
             {unit}
           </span>
         )}
@@ -925,31 +925,31 @@ function MultiDayFlowchartMatrix({
         <table className="w-full text-[11.5px] border-collapse min-w-[920px]">
           <thead>
             <tr className="bg-[#F8FAFC]">
-              <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left font-bold text-[#334155] uppercase text-[10px] tracking-wide">
+              <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left font-bold text-[#334155] uppercase text-[11px] tracking-wide">
                 Stay Day
               </th>
-              <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left font-bold text-[#334155] uppercase text-[10px] tracking-wide">
+              <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left font-bold text-[#334155] uppercase text-[11px] tracking-wide">
                 Hemodynamics
               </th>
-              <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left font-bold text-[#334155] uppercase text-[10px] tracking-wide">
+              <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left font-bold text-[#334155] uppercase text-[11px] tracking-wide">
                 Ventilator
               </th>
-              <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left font-bold text-[#334155] uppercase text-[10px] tracking-wide">
+              <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left font-bold text-[#334155] uppercase text-[11px] tracking-wide">
                 GCS / RASS
               </th>
-              <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left font-bold text-[#334155] uppercase text-[10px] tracking-wide">
+              <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left font-bold text-[#334155] uppercase text-[11px] tracking-wide">
                 24h Fluid Balance
               </th>
-              <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left font-bold text-[#334155] uppercase text-[10px] tracking-wide">
+              <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left font-bold text-[#334155] uppercase text-[11px] tracking-wide">
                 Cum. Balance
               </th>
-              <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left font-bold text-[#334155] uppercase text-[10px] tracking-wide">
+              <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left font-bold text-[#334155] uppercase text-[11px] tracking-wide">
                 Key Labs
               </th>
-              <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left font-bold text-[#334155] uppercase text-[10px] tracking-wide">
+              <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-left font-bold text-[#334155] uppercase text-[11px] tracking-wide">
                 Entries
               </th>
-              <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-center font-bold text-[#334155] uppercase text-[10px] tracking-wide">
+              <th className="border border-[#E2E8F0] px-2.5 py-1.5 text-center font-bold text-[#334155] uppercase text-[11px] tracking-wide">
                 Action
               </th>
             </tr>
@@ -983,12 +983,12 @@ function MultiDayFlowchartMatrix({
                     <div className="font-mono font-bold text-[#0F172A] flex items-center gap-1.5">
                       <span>Day {sd.dayNumber}</span>
                       {sd.isToday && (
-                        <span className="text-[9px] bg-[#1B4FD8] text-white px-1 font-sans font-bold">
+                        <span className="text-[11px] bg-[#1B4FD8] text-white px-1 font-sans font-bold">
                           TODAY
                         </span>
                       )}
                     </div>
-                    <div className="text-[10px] text-[#64748B] font-mono">
+                    <div className="text-[11px] text-[#64748B] font-mono">
                       {sd.dateStr}
                     </div>
                   </td>
@@ -998,7 +998,7 @@ function MultiDayFlowchartMatrix({
                         <div className="font-semibold text-[#0F172A]">
                           HR {hr} bpm · {bp}
                         </div>
-                        <div className="text-[10.5px] text-[#64748B]">
+                        <div className="text-[11.5px] text-[#64748B]">
                           Temp {temp}°C
                         </div>
                       </>
@@ -1012,7 +1012,7 @@ function MultiDayFlowchartMatrix({
                         <div className="font-semibold text-[#0369A1]">
                           {ventMode}
                         </div>
-                        <div className="text-[10.5px] text-[#64748B]">
+                        <div className="text-[11.5px] text-[#64748B]">
                           FiO₂ {fio2}% · PEEP {peep}
                         </div>
                       </>
@@ -1026,7 +1026,7 @@ function MultiDayFlowchartMatrix({
                         <div className="font-semibold text-[#7C3AED]">
                           GCS {gcsTotal}
                         </div>
-                        <div className="text-[10.5px] text-[#64748B] truncate max-w-[130px]">
+                        <div className="text-[11.5px] text-[#64748B] truncate max-w-[130px]">
                           {rass}
                         </div>
                       </>
@@ -1782,7 +1782,7 @@ export default function ICU({
 
       {/* ── Status filter pills (the unit comes from the side nav) ─────── */}
       <div className="flex-shrink-0 bg-[#F8FAFC] border-b border-[#E2E8F0] px-6 py-2.5 flex items-center gap-1.5 overflow-x-auto">
-        <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#64748B] mr-1">
+        <span className="text-[11.5px] font-bold uppercase tracking-wider text-[#64748B] mr-1">
           Status:
         </span>
         {["All", "Critical", "Watch", "Stable", "Available"].map((st) => (
@@ -1790,7 +1790,7 @@ export default function ICU({
             key={st}
             type="button"
             onClick={() => setSelectedStatus(st)}
-            className={`px-2.5 py-1 text-[10.5px] font-semibold border rounded-full transition-all cursor-pointer ${
+            className={`px-2.5 py-1 text-[11.5px] font-semibold border rounded-full transition-all cursor-pointer ${
               selectedStatus === st
                 ? "bg-slate-900 text-white border-slate-900 shadow-2xs"
                 : "bg-white text-[#64748B] border-[#CBD5E1] hover:border-slate-800 hover:bg-slate-50"
@@ -1848,12 +1848,12 @@ export default function ICU({
                 style={{ backgroundColor: occupied ? a.color : "transparent" }}
               />
               <div className="flex items-center justify-between gap-1">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-[#1B4FD8]">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#1B4FD8]">
                   {p.bed} · {p.unitType}
                 </span>
                 {occupied && (
                   <span
-                    className="text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full"
+                    className="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full"
                     style={{ backgroundColor: a.tint, color: a.color }}
                   >
                     {a.label}
@@ -1865,14 +1865,14 @@ export default function ICU({
                   <div className="text-[12px] font-bold text-[#0F172A] truncate mt-0.5">
                     {p.name}
                   </div>
-                  <div className="text-[10.5px] text-[#64748B] truncate">
+                  <div className="text-[11.5px] text-[#64748B] truncate">
                     {p.dx}
                   </div>
                   {!p.vitals && (
-                    <div className="mt-1 text-[10.5px] text-[#2563EB]">No vitals charted today</div>
+                    <div className="mt-1 text-[11.5px] text-[#2563EB]">No vitals charted today</div>
                   )}
                   {p.vitals && (
-                    <div className="flex gap-2 mt-1 font-mono text-[10.5px]">
+                    <div className="flex gap-2 mt-1 font-mono text-[11.5px]">
                       <span
                         className="font-semibold"
                         style={{
@@ -2009,7 +2009,7 @@ export default function ICU({
           ) : (
             <div className="overflow-x-auto border border-slate-200">
               <table className="w-full text-xs text-left border-collapse">
-                <thead className="bg-slate-100 text-slate-700 font-bold uppercase text-[10.5px] tracking-wider border-b border-slate-200">
+                <thead className="bg-slate-100 text-slate-700 font-bold uppercase text-[11.5px] tracking-wider border-b border-slate-200">
                   <tr>
                     <th className="p-3">Ref ID</th>
                     <th className="p-3">Patient Name</th>
@@ -2039,7 +2039,7 @@ export default function ICU({
                         {rec.unit} ({rec.bed})
                       </td>
                       <td className="p-3">
-                        <span className="px-2 py-0.5 bg-red-100 text-red-800 font-bold rounded-none text-[10.5px]">
+                        <span className="px-2 py-0.5 bg-red-100 text-red-800 font-bold rounded-none text-[11.5px]">
                           {rec.dischargeType}
                         </span>
                       </td>
@@ -2053,7 +2053,7 @@ export default function ICU({
                         {formatDateTimeIST(rec.dischargedAt)}
                       </td>
                       <td className="p-3 text-center">
-                        <span className="px-2.5 py-1 bg-amber-50 text-amber-800 border border-amber-300 font-bold rounded-none text-[10.5px]">
+                        <span className="px-2.5 py-1 bg-amber-50 text-amber-800 border border-amber-300 font-bold rounded-none text-[11.5px]">
                           {rec.receptionStatus}
                         </span>
                       </td>
@@ -2099,10 +2099,10 @@ export default function ICU({
                   <h2 className="text-[16px] font-bold text-[#0F172A] tracking-tight">
                     {pt.name}
                   </h2>
-                  <span className="bg-[#FEE2E2] text-[#B91C1C] text-[10px] font-bold px-1.5 py-0.5 uppercase tracking-wider">
+                  <span className="bg-[#FEE2E2] text-[#B91C1C] text-[11px] font-bold px-1.5 py-0.5 uppercase tracking-wider">
                     ICU
                   </span>
-                  <span className="bg-[#F1F5F9] text-[#475569] text-[10px] font-bold px-1.5 py-0.5">
+                  <span className="bg-[#F1F5F9] text-[#475569] text-[11px] font-bold px-1.5 py-0.5">
                     {pt.bed}
                   </span>
                   <button
@@ -2152,7 +2152,7 @@ export default function ICU({
                   { l: "RASS", v: pt.live?.rass ? `${pt.live.rass.score > 0 ? "+" : ""}${pt.live.rass.score} @${pt.live.rass.at}` : "Not charted" },
                 ].map((x) => (
                   <div key={x.l}>
-                    <div className="text-[9.5px] font-bold uppercase tracking-wider text-[#94A3B8]">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-[#94A3B8]">
                       {x.l}
                     </div>
                     <div className="text-[12px] font-semibold text-[#1E293B] mt-0.5">
@@ -2171,7 +2171,7 @@ export default function ICU({
               </div>
             )}
             {pt.vitals && (
-              <div className="px-4 pt-2 text-[10.5px] text-[#64748B]">
+              <div className="px-4 pt-2 text-[11.5px] text-[#64748B]">
                 Latest charted values{pt.live?.lastChartedHour ? `, last entry ${pt.live.lastChartedHour}` : ""}
                 {pt.live?.updatedAt ? ` · chart saved ${formatDateTimeIST(pt.live.updatedAt)}` : ""}
               </div>
@@ -2273,12 +2273,12 @@ export default function ICU({
                   <div className="font-mono text-[24px] font-extrabold text-[#0F172A] leading-none">
                     {summary.total}
                   </div>
-                  <div className="text-[10.5px] text-[#64748B] mt-1">
+                  <div className="text-[11.5px] text-[#64748B] mt-1">
                     entries recorded today
                   </div>
                 </div>
                 <div className="text-right">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#94A3B8]">
                     Date
                   </div>
                   <div className="font-mono text-[11.5px] font-semibold text-[#334155]">
@@ -2311,7 +2311,7 @@ export default function ICU({
                 ))}
               </div>
               <div className="mt-3 pt-3 border-t border-[#EDF1F7]">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8] mb-1.5">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[#94A3B8] mb-1.5">
                   Recent days
                 </div>
                 {history.length === 0 ? (
@@ -2335,7 +2335,7 @@ export default function ICU({
                         }`}
                       >
                         <span
-                          className={`font-mono text-[10.5px] ${
+                          className={`font-mono text-[11.5px] ${
                             d.chart_date === today
                               ? "text-[#1B4FD8] font-bold"
                               : "text-[#475569]"
@@ -2344,10 +2344,10 @@ export default function ICU({
                           {d.chart_date}
                         </span>
                         <span className="flex items-center gap-1.5">
-                          <span className="font-mono text-[10.5px] font-bold text-[#0F172A]">
+                          <span className="font-mono text-[11.5px] font-bold text-[#0F172A]">
                             {d.entry_count ?? 0}
                           </span>
-                          <span className="text-[9.5px] text-[#94A3B8]">
+                          <span className="text-[11px] text-[#94A3B8]">
                             entries
                           </span>
                         </span>
@@ -2367,7 +2367,7 @@ export default function ICU({
               title="Mechanical Ventilation"
               accent="#0EA5E9"
               actions={
-                <span className="text-[10.5px] font-semibold text-[#0369A1] bg-[#E0F2FE] px-1.5 py-0.5">
+                <span className="text-[11.5px] font-semibold text-[#0369A1] bg-[#E0F2FE] px-1.5 py-0.5">
                   {pt.vent ? pt.vent.mode : "Not charted"}
                 </span>
               }
@@ -2383,7 +2383,7 @@ export default function ICU({
                     { l: "Mode", v: pt.vent.mode },
                   ].map((x) => (
                     <div key={x.l} className="bg-white px-2.5 py-2">
-                      <div className="text-[9.5px] font-bold uppercase tracking-wider text-[#94A3B8]">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-[#94A3B8]">
                         {x.l}
                       </div>
                       <div className="font-mono text-[12.5px] font-bold text-[#0F172A] mt-0.5">
@@ -2426,7 +2426,7 @@ export default function ICU({
               accent="#0891B2"
               actions={
                 pt.live?.io ? (
-                  <span className="text-[10px] text-[#64748B]">
+                  <span className="text-[11px] text-[#64748B]">
                     {pt.live.io.source === "summary" ? "24h balance" : "from hourly rows"}
                   </span>
                 ) : undefined
@@ -2442,7 +2442,7 @@ export default function ICU({
                       ] as const
                     ).map(([title, lines, total, totalLabel]) => (
                       <div key={title}>
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8] mb-1.5">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#94A3B8] mb-1.5">
                           {title}
                         </div>
                         {lines.length === 0 && <div className="text-[#94A3B8]">None charted</div>}
@@ -2504,7 +2504,7 @@ export default function ICU({
                         <div className="text-[12px] font-bold text-[#0F172A] truncate">
                           {inf.drug}
                         </div>
-                        <div className="text-[10.5px] text-[#94A3B8] font-mono truncate">
+                        <div className="text-[11.5px] text-[#94A3B8] font-mono truncate">
                           {inf.concentration}
                         </div>
                       </div>
@@ -2533,7 +2533,7 @@ export default function ICU({
             >
               {pendingLabOrders.length > 0 && (
                 <div className="mb-3 space-y-1.5">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#94A3B8]">
                     Pending orders
                   </div>
                   {pendingLabOrders.map((o) => (
@@ -2545,7 +2545,7 @@ export default function ICU({
                         <span className="font-mono text-[11px] font-bold text-[#92400E]">
                           {o.id}
                         </span>
-                        <span className="text-[10px] font-bold text-[#B45309]">
+                        <span className="text-[11px] font-bold text-[#B45309]">
                           {o.status}
                         </span>
                       </div>
@@ -2563,7 +2563,7 @@ export default function ICU({
               )}
               {labResults.length > 0 && (
                 <>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#94A3B8]">
                     Latest results
                   </div>
                   <div className="divide-y divide-[#EDF1F7]">
@@ -2578,7 +2578,7 @@ export default function ICU({
                           >
                             {r.value}
                           </span>
-                          <span className="font-mono text-[10px] text-[#94A3B8] w-20 text-right">
+                          <span className="font-mono text-[11px] text-[#94A3B8] w-20 text-right">
                             {r.at}
                           </span>
                         </div>
@@ -2589,7 +2589,7 @@ export default function ICU({
               )}
               {pt.live?.chartLabs && (
                 <div className="mt-3">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#94A3B8]">
                     Charted on flowsheet{pt.live.chartLabs.at ? ` · ${pt.live.chartLabs.at}` : ""}
                   </div>
                   <div className="grid grid-cols-2 gap-x-4">
@@ -2628,7 +2628,7 @@ export default function ICU({
                   )}
                   {(pt.live?.plan.length ?? 0) > 0 && (
                     <div className="border-t border-[#EDF1F7] pt-2 space-y-1.5">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-[#94A3B8]">
                         Day plan
                       </div>
                       {pt.live!.plan.map((p, i) => (

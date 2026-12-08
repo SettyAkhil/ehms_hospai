@@ -5,6 +5,7 @@ gunicorn==26.0.0
 Flask-Limiter==4.1.1
 limits==5.8.0
 bcrypt==5.0.0
+pyotp==2.9.0
 cryptography==50.0.0
 psycopg2-binary==2.9.12
 psycopg[binary]==3.3.4

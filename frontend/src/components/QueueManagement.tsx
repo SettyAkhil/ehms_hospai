@@ -642,7 +642,7 @@ ${
 
     if (calledToNurse && !calledToDoctor && status !== "Under Consultation" && status !== "Consultation Completed" && status !== "OP Completed") {
       return (
-        <span className="bg-teal-100 text-teal-900 border border-teal-300 text-[10px] font-bold px-2 py-0.5 rounded uppercase whitespace-nowrap inline-flex items-center gap-1">
+        <span className="bg-teal-100 text-teal-900 border border-teal-300 text-[11px] font-bold px-2 py-0.5 rounded uppercase whitespace-nowrap inline-flex items-center gap-1">
           <span className="w-1.5 h-1.5 rounded-full bg-teal-600 animate-pulse"></span>
           Called Nurse ({calledToNurse})
         </span>
@@ -651,7 +651,7 @@ ${
 
     if (calledToDoctor && status !== "Under Consultation" && status !== "Consultation Completed" && status !== "OP Completed") {
       return (
-        <span className="bg-[#FEF3C7] text-[#92400E] border border-[#FDE68A] text-[10px] font-bold px-2 py-0.5 rounded uppercase whitespace-nowrap inline-flex items-center gap-1">
+        <span className="bg-[#FEF3C7] text-[#92400E] border border-[#FDE68A] text-[11px] font-bold px-2 py-0.5 rounded uppercase whitespace-nowrap inline-flex items-center gap-1">
           <span className="w-1.5 h-1.5 rounded-full bg-[#D97706] animate-ping"></span>
           Calling Doctor ({calledToDoctor})
         </span>
@@ -662,7 +662,7 @@ ${
       case "Under Consultation":
       case "IN_CONSULTATION":
         return (
-          <span className="bg-[#DBEAFE] text-[#1E3A8A] border border-[#BFDBFE] text-[10px] font-bold px-2 py-0.5 rounded uppercase whitespace-nowrap inline-flex items-center gap-1">
+          <span className="bg-[#DBEAFE] text-[#1E3A8A] border border-[#BFDBFE] text-[11px] font-bold px-2 py-0.5 rounded uppercase whitespace-nowrap inline-flex items-center gap-1">
             <span className="w-1.5 h-1.5 rounded-full bg-[#1D4ED8] animate-pulse"></span>
             In Consult
           </span>
@@ -671,7 +671,7 @@ ${
       case "Awaiting Consultation":
       case "CALLED":
         return (
-          <span className="bg-[#FEF3C7] text-[#92400E] border border-[#FDE68A] text-[10px] font-bold px-2 py-0.5 rounded uppercase whitespace-nowrap inline-flex items-center gap-1">
+          <span className="bg-[#FEF3C7] text-[#92400E] border border-[#FDE68A] text-[11px] font-bold px-2 py-0.5 rounded uppercase whitespace-nowrap inline-flex items-center gap-1">
             <span className="w-1.5 h-1.5 rounded-full bg-[#D97706] animate-ping"></span>
             Calling
           </span>
@@ -683,7 +683,7 @@ ${
       case "Awaiting Doctor":
       case "WAITING":
         return (
-          <span className="bg-[#F1F5F9] text-[#475569] border border-[#CBD5E1] text-[10px] font-bold px-2 py-0.5 rounded uppercase whitespace-nowrap">
+          <span className="bg-[#F1F5F9] text-[#475569] border border-[#CBD5E1] text-[11px] font-bold px-2 py-0.5 rounded uppercase whitespace-nowrap">
             Waiting
           </span>
         )
@@ -692,20 +692,20 @@ ${
       case "OP Completed":
       case "COMPLETED":
         return (
-          <span className="bg-[#DCFCE7] text-[#15803D] border border-[#86EFAC] text-[10px] font-bold px-2 py-0.5 rounded uppercase whitespace-nowrap inline-flex items-center gap-0.5">
+          <span className="bg-[#DCFCE7] text-[#15803D] border border-[#86EFAC] text-[11px] font-bold px-2 py-0.5 rounded uppercase whitespace-nowrap inline-flex items-center gap-0.5">
             <span>✓</span> Done
           </span>
         )
       case "No Show":
       case "NO_SHOW":
         return (
-          <span className="bg-[#FEE2E2] text-[#991B1B] border border-[#FCA5A5] text-[10px] font-bold px-2 py-0.5 rounded uppercase whitespace-nowrap">
+          <span className="bg-[#FEE2E2] text-[#991B1B] border border-[#FCA5A5] text-[11px] font-bold px-2 py-0.5 rounded uppercase whitespace-nowrap">
             No Show
           </span>
         )
       default:
         return (
-          <span className="bg-gray-100 text-gray-800 text-[10px] font-bold px-2 py-0.5 rounded uppercase whitespace-nowrap">
+          <span className="bg-gray-100 text-gray-800 text-[11px] font-bold px-2 py-0.5 rounded uppercase whitespace-nowrap">
             {status}
           </span>
         )
@@ -761,7 +761,7 @@ ${
           <div>
             <h1 className="text-xl md:text-base font-bold text-slate-900 tracking-tight flex flex-wrap items-center gap-2">
               Outpatient Live Queue Board
-              <span className="text-[10.5px] bg-blue-100 text-blue-800 border border-blue-300 px-2 py-0.5 rounded-none font-mono uppercase font-bold">
+              <span className="text-[11.5px] bg-blue-100 text-blue-800 border border-blue-300 px-2 py-0.5 rounded-none font-mono uppercase font-bold">
                 {filteredQueue.length} Active Records
               </span>
             </h1>
@@ -818,7 +818,7 @@ ${
             >
               <span>{dept}</span>
               <span
-                className={`text-[10.5px] font-mono font-bold px-1.5 py-0.2 rounded-none ${
+                className={`text-[11.5px] font-mono font-bold px-1.5 py-0.2 rounded-none ${
                   isSelected
                     ? "bg-white text-blue-900"
                     : "bg-blue-100 text-blue-900 border border-blue-200"
@@ -838,7 +838,7 @@ ${
           {/* Department KPI Stats */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="bg-amber-50/80 border border-amber-200 md:border-l-4 md:border-l-amber-500 rounded-3xl md:rounded-none p-3.5 md:p-3 shadow-2xs">
-              <div className="text-[10.5px] font-bold text-amber-900 uppercase tracking-wider mb-0.5 flex items-center justify-between">
+              <div className="text-[11.5px] font-bold text-amber-900 uppercase tracking-wider mb-0.5 flex items-center justify-between">
                 <span>Waiting</span>
                 <span className="text-amber-600">⏳</span>
               </div>
@@ -851,7 +851,7 @@ ${
             </div>
 
             <div className="bg-blue-50/80 border border-blue-200 md:border-l-4 md:border-l-blue-600 rounded-3xl md:rounded-none p-3.5 md:p-3 shadow-2xs">
-              <div className="text-[10.5px] font-bold text-blue-900 uppercase tracking-wider mb-0.5 flex items-center justify-between">
+              <div className="text-[11.5px] font-bold text-blue-900 uppercase tracking-wider mb-0.5 flex items-center justify-between">
                 <span>In Consult</span>
                 <span className="text-blue-600">🩺</span>
               </div>
@@ -864,7 +864,7 @@ ${
             </div>
 
             <div className="bg-purple-50/80 border border-purple-200 md:border-l-4 md:border-l-purple-600 rounded-3xl md:rounded-none p-3.5 md:p-3 shadow-2xs">
-              <div className="text-[10.5px] font-bold text-purple-900 uppercase tracking-wider mb-0.5 flex items-center justify-between">
+              <div className="text-[11.5px] font-bold text-purple-900 uppercase tracking-wider mb-0.5 flex items-center justify-between">
                 <span>Avg Wait Time</span>
                 <span className="text-purple-600">⏱️</span>
               </div>
@@ -877,7 +877,7 @@ ${
             </div>
 
             <div className="bg-emerald-50/80 border border-emerald-200 md:border-l-4 md:border-l-emerald-600 rounded-3xl md:rounded-none p-3.5 md:p-3 shadow-2xs">
-              <div className="text-[10.5px] font-bold text-emerald-900 uppercase tracking-wider mb-0.5 flex items-center justify-between">
+              <div className="text-[11.5px] font-bold text-emerald-900 uppercase tracking-wider mb-0.5 flex items-center justify-between">
                 <span>Completed</span>
                 <span className="text-emerald-600">✓</span>
               </div>
@@ -1042,14 +1042,14 @@ ${
                           {/* Token & UMR */}
                           <td className="px-4 py-3 whitespace-nowrap">
                             <div className="flex items-center gap-1.5">
-                              <span className="text-[10.5px] font-mono text-slate-400 font-bold">
+                              <span className="text-[11.5px] font-mono text-slate-400 font-bold">
                                 #{idx + 1}
                               </span>
                               <span className="font-mono font-bold text-xs text-blue-900 bg-blue-100 px-2.5 py-1 rounded-none border border-blue-300 inline-block shadow-2xs">
                                 {token}
                               </span>
                             </div>
-                            <div className="text-[10.5px] font-mono text-slate-600 font-bold mt-1">
+                            <div className="text-[11.5px] font-mono text-slate-600 font-bold mt-1">
                               UMR: {enc.umr}
                             </div>
                           </td>
@@ -1067,7 +1067,7 @@ ${
                               <span>{enc.phone}</span>
                             </div>
                             <div
-                              className="text-[10.5px] text-slate-500 truncate max-w-[200px] mt-0.5 font-medium"
+                              className="text-[11.5px] text-slate-500 truncate max-w-[200px] mt-0.5 font-medium"
                               title={
                                 enc.chiefComplaint || enc.symptoms.join(", ")
                               }
@@ -1089,7 +1089,7 @@ ${
                                 <span className="opacity-40 font-normal">
                                   |
                                 </span>
-                                <span className="font-mono text-slate-800 text-[10.5px] font-bold">
+                                <span className="font-mono text-slate-800 text-[11.5px] font-bold">
                                   {enc.room || "Room 101"}
                                 </span>
                               </span>
@@ -1331,7 +1331,7 @@ ${
               <button
                 type="button"
                 onClick={() => setIsTvKioskMode(true)}
-                className="text-[10.5px] font-mono text-sky-400 hover:text-sky-300 font-bold cursor-pointer bg-slate-900 px-2 py-0.5 border border-slate-700 rounded-none"
+                className="text-[11.5px] font-mono text-sky-400 hover:text-sky-300 font-bold cursor-pointer bg-slate-900 px-2 py-0.5 border border-slate-700 rounded-none"
               >
                 TV Mode ↗
               </button>
@@ -1340,7 +1340,7 @@ ${
             <div className="p-4 text-center text-white space-y-3">
               {nowCalling ? (
                 <div>
-                  <div className="text-[10px] text-slate-400 uppercase font-bold tracking-widest mb-1 flex items-center justify-center gap-1">
+                  <div className="text-[11px] text-slate-400 uppercase font-bold tracking-widest mb-1 flex items-center justify-center gap-1">
                     <span className="text-amber-400 animate-bounce">📢</span>{" "}
                     NOW CALLING
                   </div>
@@ -1353,7 +1353,7 @@ ${
                   <div className="text-[12px] font-bold text-emerald-300 mt-1 bg-emerald-950/60 py-0.5 px-2.5 rounded-none border border-emerald-500/30 inline-block">
                     Proceed to {nowCalling.room}
                   </div>
-                  <div className="text-[10.5px] text-slate-400 mt-1 truncate font-medium">
+                  <div className="text-[11.5px] text-slate-400 mt-1 truncate font-medium">
                     {nowCalling.doctor} ({nowCalling.dept})
                   </div>
                 </div>
@@ -1363,7 +1363,7 @@ ${
                   <div className="text-[12px] font-bold text-white">
                     Queue In Standby
                   </div>
-                  <div className="text-[10.5px]">
+                  <div className="text-[11.5px]">
                     Click "Call" on any patient row
                   </div>
                 </div>
@@ -1371,7 +1371,7 @@ ${
 
               {/* Recent Call History */}
               <div className="border-t border-white/10 pt-3 text-left space-y-1.5">
-                <div className="text-[9.5px] uppercase font-bold text-slate-400 tracking-wider">
+                <div className="text-[11px] uppercase font-bold text-slate-400 tracking-wider">
                   Recently Called
                 </div>
                 {callHistory.length === 0 ? (
@@ -1386,7 +1386,7 @@ ${
                     >
                       <div className="truncate mr-2 flex items-center gap-1.5">
                         <span
-                          className={`text-[9px] font-bold px-1 py-0.5 rounded-xs ${
+                          className={`text-[11px] font-bold px-1 py-0.5 rounded-xs ${
                             item.eventType === "Call Nurse"
                               ? "bg-teal-900/60 text-teal-300 border border-teal-700/50"
                               : "bg-sky-900/60 text-sky-300 border border-sky-700/50"
@@ -1401,7 +1401,7 @@ ${
                           {item.patientName}
                         </span>
                       </div>
-                      <span className="font-mono text-emerald-300 font-bold whitespace-nowrap text-[10.5px]">
+                      <span className="font-mono text-emerald-300 font-bold whitespace-nowrap text-[11.5px]">
                         {item.room}
                       </span>
                     </div>
@@ -1538,7 +1538,7 @@ ${
               ) : (
                 <div className="space-y-2.5 bg-[#F8FAFC] p-2.5 rounded border border-[#E2E8F0]">
                   <div>
-                    <label className="text-[10.5px] font-bold text-gray-800 block mb-0.5">
+                    <label className="text-[11.5px] font-bold text-gray-800 block mb-0.5">
                       Patient Full Name *
                     </label>
                     <input
@@ -1551,7 +1551,7 @@ ${
                   </div>
                   <div className="grid grid-cols-3 gap-2">
                     <div>
-                      <label className="text-[10.5px] font-bold text-gray-800 block mb-0.5">
+                      <label className="text-[11.5px] font-bold text-gray-800 block mb-0.5">
                         Age
                       </label>
                       <input
@@ -1562,7 +1562,7 @@ ${
                       />
                     </div>
                     <div>
-                      <label className="text-[10.5px] font-bold text-gray-800 block mb-0.5">
+                      <label className="text-[11.5px] font-bold text-gray-800 block mb-0.5">
                         Gender
                       </label>
                       <select
@@ -1576,7 +1576,7 @@ ${
                       </select>
                     </div>
                     <div>
-                      <label className="text-[10.5px] font-bold text-gray-800 block mb-0.5">
+                      <label className="text-[11.5px] font-bold text-gray-800 block mb-0.5">
                         Phone
                       </label>
                       <PhoneInput
@@ -1779,7 +1779,7 @@ ${
                 <div className="text-lg font-bold text-white">
                   {new Date().toLocaleTimeString()}
                 </div>
-                <div className="text-[10.5px] text-slate-400">
+                <div className="text-[11.5px] text-slate-400">
                   {new Date().toLocaleDateString(undefined, {
                     weekday: "long",
                     month: "short",
@@ -1871,7 +1871,7 @@ ${
                     >
                       <div className="min-w-0 mr-2">
                         <div className="flex items-center gap-1.5">
-                          <span className="font-mono text-[10.5px] text-slate-400 font-bold">
+                          <span className="font-mono text-[11.5px] text-slate-400 font-bold">
                             #{idx + 1}
                           </span>
                           <span className="font-mono font-bold text-sky-400 text-[13px] whitespace-nowrap">
@@ -1881,7 +1881,7 @@ ${
                         <div className="font-bold text-white text-[12px] mt-0.5 truncate">
                           {enc.patientName}
                         </div>
-                        <div className="text-[10px] text-slate-400 truncate">
+                        <div className="text-[11px] text-slate-400 truncate">
                           {enc.dept} · {enc.assignedDoctor || "Physician"}
                         </div>
                       </div>
@@ -1933,7 +1933,7 @@ ${
             {/* Patient Credentials Card */}
             <div className="bg-[#F8FAFC] border-b border-[#E2E8F0] px-6 py-3.5 grid grid-cols-2 sm:grid-cols-4 gap-3 text-[12px] flex-shrink-0">
               <div>
-                <span className="text-[10.5px] uppercase font-bold text-[#64748B] block">
+                <span className="text-[11.5px] uppercase font-bold text-[#64748B] block">
                   Patient Name
                 </span>
                 <span className="font-bold text-gray-900 text-[13.5px]">
@@ -1946,7 +1946,7 @@ ${
               </div>
 
               <div>
-                <span className="text-[10.5px] uppercase font-bold text-[#64748B] block">
+                <span className="text-[11.5px] uppercase font-bold text-[#64748B] block">
                   Permanent UMR (Lifetime)
                 </span>
                 <span className="font-mono font-bold text-[#1B4FD8] text-[13px] bg-blue-50 px-2 py-0.5 rounded border border-blue-200 inline-block mt-0.5">
@@ -1958,7 +1958,7 @@ ${
               </div>
 
               <div>
-                <span className="text-[10.5px] uppercase font-bold text-[#64748B] block">
+                <span className="text-[11.5px] uppercase font-bold text-[#64748B] block">
                   Department &amp; Doctor
                 </span>
                 <span className="font-semibold text-gray-900 block">
@@ -1972,7 +1972,7 @@ ${
               </div>
 
               <div>
-                <span className="text-[10.5px] uppercase font-bold text-[#64748B] block">
+                <span className="text-[11.5px] uppercase font-bold text-[#64748B] block">
                   Current Status &amp; Total
                 </span>
                 <span className="font-bold text-[#15803D] bg-green-50 px-2 py-0.5 rounded border border-green-200 inline-block text-[11px]">
@@ -2079,7 +2079,7 @@ ${
                       </span>
                     </div>
                     <div className="bg-[#F8FAFC] p-2.5 rounded border border-[#E2E8F0] text-[12px]">
-                      <span className="font-bold text-[#64748B] block text-[10.5px] uppercase">
+                      <span className="font-bold text-[#64748B] block text-[11.5px] uppercase">
                         Presenting Chief Complaints:
                       </span>
                       <span className="text-gray-900 font-medium">
@@ -2126,7 +2126,7 @@ ${
                     {/* Vitals Grid */}
                     <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[11.5px]">
                       <div className="bg-[#F8FAFC] p-2 rounded border border-[#E2E8F0] text-center">
-                        <span className="text-[#64748B] block text-[10px] uppercase font-bold">
+                        <span className="text-[#64748B] block text-[11px] uppercase font-bold">
                           Blood Pressure
                         </span>
                         <span className="font-mono font-bold text-gray-900 text-[13px]">
@@ -2134,7 +2134,7 @@ ${
                         </span>
                       </div>
                       <div className="bg-[#F8FAFC] p-2 rounded border border-[#E2E8F0] text-center">
-                        <span className="text-[#64748B] block text-[10px] uppercase font-bold">
+                        <span className="text-[#64748B] block text-[11px] uppercase font-bold">
                           Heart Rate
                         </span>
                         <span className="font-mono font-bold text-gray-900 text-[13px]">
@@ -2142,7 +2142,7 @@ ${
                         </span>
                       </div>
                       <div className="bg-[#F8FAFC] p-2 rounded border border-[#E2E8F0] text-center">
-                        <span className="text-[#64748B] block text-[10px] uppercase font-bold">
+                        <span className="text-[#64748B] block text-[11px] uppercase font-bold">
                           Temperature
                         </span>
                         <span className="font-mono font-bold text-gray-900 text-[13px]">
@@ -2150,7 +2150,7 @@ ${
                         </span>
                       </div>
                       <div className="bg-[#F8FAFC] p-2 rounded border border-[#E2E8F0] text-center">
-                        <span className="text-[#64748B] block text-[10px] uppercase font-bold">
+                        <span className="text-[#64748B] block text-[11px] uppercase font-bold">
                           SpO2 Oxygen
                         </span>
                         <span className="font-mono font-bold text-gray-900 text-[13px]">
@@ -2158,7 +2158,7 @@ ${
                         </span>
                       </div>
                       <div className="bg-[#F8FAFC] p-2 rounded border border-[#E2E8F0] text-center">
-                        <span className="text-[#64748B] block text-[10px] uppercase font-bold">
+                        <span className="text-[#64748B] block text-[11px] uppercase font-bold">
                           Body Weight
                         </span>
                         <span className="font-mono font-bold text-gray-900 text-[13px]">
@@ -2234,7 +2234,7 @@ ${
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12px]">
                       <div className="bg-[#F8FAFC] p-2.5 rounded border border-[#E2E8F0]">
-                        <span className="text-[10.5px] uppercase font-bold text-[#64748B] block">
+                        <span className="text-[11.5px] uppercase font-bold text-[#64748B] block">
                           Clinical Diagnosis
                         </span>
                         <span className="font-bold text-gray-900 block mt-0.5">
@@ -2249,7 +2249,7 @@ ${
                       </div>
 
                       <div className="bg-[#F8FAFC] p-2.5 rounded border border-[#E2E8F0]">
-                        <span className="text-[10.5px] uppercase font-bold text-[#64748B] block">
+                        <span className="text-[11.5px] uppercase font-bold text-[#64748B] block">
                           Diagnostic Investigations
                         </span>
                         <span className="font-medium text-gray-800 block mt-0.5">
@@ -2423,7 +2423,7 @@ ${
                             >
                               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 border-b border-[#E2E8F0] pb-2">
                                 <div className="flex items-center gap-2">
-                                  <span className={`px-2 py-0.5 text-[10.5px] font-mono font-bold rounded border ${
+                                  <span className={`px-2 py-0.5 text-[11.5px] font-mono font-bold rounded border ${
                                     study.modality === "CT" ? "bg-purple-100 text-purple-800 border-purple-200" :
                                     study.modality === "MR" ? "bg-emerald-100 text-emerald-800 border-emerald-200" :
                                     study.modality === "US" ? "bg-cyan-100 text-cyan-800 border-cyan-200" :
@@ -2452,7 +2452,7 @@ ${
 
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11.5px]">
                                 <div className="bg-white p-2 rounded border border-[#E2E8F0]">
-                                  <span className="text-[#64748B] block text-[10px] uppercase font-bold">
+                                  <span className="text-[#64748B] block text-[11px] uppercase font-bold">
                                     Referring Physician
                                   </span>
                                   <span className="font-semibold text-gray-900 block mt-0.5">
@@ -2461,7 +2461,7 @@ ${
                                 </div>
 
                                 <div className="bg-white p-2 rounded border border-[#E2E8F0]">
-                                  <span className="text-[#64748B] block text-[10px] uppercase font-bold">
+                                  <span className="text-[#64748B] block text-[11px] uppercase font-bold">
                                     Reporting Consultant Radiologist
                                   </span>
                                   <span className="font-semibold text-indigo-900 block mt-0.5">
@@ -2477,7 +2477,7 @@ ${
                               )}
 
                               <div className="bg-white p-2.5 rounded border-l-4 border-indigo-600 border border-[#E2E8F0] space-y-1">
-                                <span className="text-[10px] uppercase font-bold text-indigo-900 block tracking-wider">
+                                <span className="text-[11px] uppercase font-bold text-indigo-900 block tracking-wider">
                                   Diagnostic Impression &amp; Conclusion:
                                 </span>
                                 <p className="text-[11.5px] text-gray-900 font-medium whitespace-pre-line leading-relaxed">
