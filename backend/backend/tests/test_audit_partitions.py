@@ -264,8 +264,16 @@ def test_the_emr_access_log_records_and_isolates_by_hospital(second_hospital_for
     import psycopg2
     patient = _owner_sql("SELECT patient_id FROM patients WHERE hospital_id = 1 LIMIT 1")
     user = _owner_sql("SELECT id FROM users WHERE hospital_id = 1 LIMIT 1")
-    if not patient or not user:
-        pytest.skip("needs a patient and a user in hospital 1")
+    created_patient = None
+    if not patient:
+        created_patient = f"EMR-AUD-{uuid.uuid4().hex[:8]}"
+        _owner_sql(
+            "INSERT INTO patients (hospital_id, patient_id, name, last_name, phone) VALUES (1, %s, 'Audit', 'Test', '9000000002')",
+            (created_patient,),
+        )
+        patient = [(created_patient,)]
+    if not user:
+        pytest.skip("needs a user in hospital 1")
     patient, user = patient[0][0], user[0][0]
     marker = f"viewed-{uuid.uuid4().hex[:6]}"
     try:
@@ -283,6 +291,8 @@ def test_the_emr_access_log_records_and_isolates_by_hospital(second_hospital_for
             conn.rollback()
     finally:
         _owner_sql("DELETE FROM emr_access_logs WHERE action = %s", (marker,), maintenance=True)
+        if created_patient:
+            _owner_sql("DELETE FROM patients WHERE patient_id = %s", (created_patient,))
 
 
 # ---------------------------------------------------------------- retention ------------------------------------------

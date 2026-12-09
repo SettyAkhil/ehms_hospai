@@ -19,6 +19,9 @@ from flask_cors import CORS
 
 from core.auth import ADMIN_ROUTE_AUTH_COOKIE_NAME, SESSION_COOKIE_NAME
 from core.limiter import limiter
+from shared.logging_config import init_request_logging
+from shared.openapi_spec import register_openapi_route
+from shared.sentry_config import init_sentry
 
 
 class ISODateTimeJSONProvider(DefaultJSONProvider):
@@ -66,7 +69,10 @@ def _is_allowed_origin(origin, allowed_origins):
 
 
 def create_service_app(import_name, *, max_content_length=200 * 1024 * 1024):
+    init_sentry()
     app = Flask(import_name)
+    init_request_logging(app)
+    register_openapi_route(app)
     app.json = ISODateTimeJSONProvider(app)
     # The @limiter.limit decorators (login 20/min, setup-admin 3/min) only take
     # effect on an app the limiter is attached to. Only the legacy monolith did
@@ -98,6 +104,7 @@ def create_service_app(import_name, *, max_content_length=200 * 1024 * 1024):
             "X-CSRF-Token",
             "X-Platform-Admin-Username",
             "X-Platform-Admin-Password",
+            "X-Correlation-ID",
         ],
         methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
         # Without this the browser re-runs a preflight OPTIONS before EVERY
@@ -171,7 +178,7 @@ def create_service_app(import_name, *, max_content_length=200 * 1024 * 1024):
             response.headers["Access-Control-Allow-Origin"] = origin
             response.headers["Access-Control-Allow-Credentials"] = "true"
             response.headers["Access-Control-Allow-Headers"] = (
-                "Content-Type, Authorization, X-Requested-With, X-Hospital-Code, X-CSRF-Token, X-Platform-Admin-Username, X-Platform-Admin-Password"
+                "Content-Type, Authorization, X-Requested-With, X-Hospital-Code, X-CSRF-Token, X-Platform-Admin-Username, X-Platform-Admin-Password, X-Correlation-ID"
             )
             response.headers["Access-Control-Allow-Methods"] = (
                 "GET, POST, PUT, DELETE, OPTIONS"

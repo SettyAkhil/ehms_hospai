@@ -2,8 +2,11 @@ import os
 from celery import Celery, Task
 from flask import Flask
 
+from shared.logging_config import init_celery_logging
+
 
 def celery_init_app(app: Flask) -> Celery:
+    init_celery_logging()
     class FlaskTask(Task):
         def __call__(self, *args: object, **kwargs: object) -> object:
             with app.app_context():

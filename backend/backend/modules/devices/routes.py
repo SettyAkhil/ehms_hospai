@@ -8,6 +8,7 @@ from shared.audit import log_audit_event
 from shared.hospital import current_hospital_id
 from shared.responses import validate_required_fields
 from shared.session_auth import require_permissions
+from utils.database import set_current_tenant
 
 from modules.devices.normalizers import (
     normalize_fhir_bundle,
@@ -43,6 +44,7 @@ def require_device_token(view):
         if not device:
             return jsonify({"error": "Invalid or disabled device token"}), 401
         g.device = device
+        set_current_tenant(device["hospital_id"])
         return view(*args, **kwargs)
 
     return wrapper

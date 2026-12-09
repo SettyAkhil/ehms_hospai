@@ -253,7 +253,14 @@ if os.getenv("APP_ENV", "").strip().lower() == "production":
     if _problems:
         raise RuntimeError("Refusing to start in production: " + "; ".join(_problems))
 
+from shared.logging_config import init_request_logging
+from shared.openapi_spec import register_openapi_route
+from shared.sentry_config import init_sentry
+
+init_sentry()
 app = Flask(__name__)
+init_request_logging(app)
+register_openapi_route(app)
 
 
 @app.before_request
@@ -333,6 +340,7 @@ CORS(
         "X-CSRF-Token",
         "X-Platform-Admin-Username",
         "X-Platform-Admin-Password",
+        "X-Correlation-ID",
     ],
     methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
 )

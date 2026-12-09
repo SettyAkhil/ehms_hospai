@@ -562,6 +562,33 @@ def set_hospital_status(hospital_code, status, reason=None):
 
 
 def init_database():
+    """Initialize or migrate the database schema via Alembic (or LEGACY_SCHEMA_INIT=1)."""
+    if os.getenv("LEGACY_SCHEMA_INIT", "").strip() == "1":
+        _run_legacy_schema_init()
+        return
+
+    from alembic import command
+    from alembic.config import Config
+
+    backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    cfg = Config(os.path.join(backend_dir, "alembic.ini"))
+    cfg.set_main_option("script_location", os.path.join(backend_dir, "alembic"))
+
+    has_alembic = False
+    has_hospitals = False
+    with get_connection(autocommit=True, admin=True) as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT to_regclass('public.alembic_version'), to_regclass('public.hospitals')")
+        row = cur.fetchone()
+        has_alembic = bool(row and row[0])
+        has_hospitals = bool(row and row[1])
+
+    if not has_alembic and has_hospitals:
+        command.stamp(cfg, "0001_baseline")
+    command.upgrade(cfg, "head")
+
+
+def _run_legacy_schema_init():
     # Runs dozens of independent, idempotent (IF NOT EXISTS-guarded) DDL statements.
     # Autocommit so each one lands immediately rather than sitting in one giant
     # multi-minute uncommitted transaction -- against a remote/serverless Postgres
@@ -833,11 +860,31 @@ def init_database():
                 f"DO $do$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ehms_app_user') THEN "
                 f"GRANT EXECUTE ON FUNCTION public.{signature} TO ehms_app_user; END IF; END $do$"
             )
+        from modules.devices.store import ensure_device_tables
+
+        ensure_device_tables()
+
+        cursor.execute("""
+            CREATE OR REPLACE FUNCTION public.device_resolve_token(p_api_key_hash text) RETURNS jsonb
+            LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $fn$
+                SELECT to_jsonb(d) FROM (
+                    SELECT id, hospital_id, device_name, device_type, protocol,
+                           endpoint_url, poll_interval_sec, api_key_prefix,
+                           ward_or_dept, mapped_bed_id, mapped_patient_id,
+                           enabled, status, last_seen_at, last_error, created_at
+                    FROM registered_devices
+                    WHERE api_key_hash = p_api_key_hash AND enabled = TRUE
+                    LIMIT 1
+                ) d
+            $fn$
+        """)
         cursor.execute("REVOKE ALL ON FUNCTION public.auth_resolve_session(text) FROM PUBLIC")
+        cursor.execute("REVOKE ALL ON FUNCTION public.device_resolve_token(text) FROM PUBLIC")
         cursor.execute("""
             DO $do$ BEGIN
                 IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ehms_app_user') THEN
                     GRANT EXECUTE ON FUNCTION public.auth_resolve_session(text) TO ehms_app_user;
+                    GRANT EXECUTE ON FUNCTION public.device_resolve_token(text) TO ehms_app_user;
                 END IF;
             END $do$
             """)

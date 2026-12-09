@@ -282,7 +282,7 @@ def test_a_signed_in_users_hospital_becomes_the_requests_tenant(monkeypatch):
 # ---------------------------------------------------------------- tables with no hospital_id of their own ----------
 
 # Global to the installation, not owned by one hospital; deploy/db/02_row_level_security.sql prints the reason for each.
-DELIBERATELY_UNSCOPED = {"hospitals", "patient_feedback", "whatsapp_media", "whatsapp_settings", "whatsapp_templates"}
+DELIBERATELY_UNSCOPED = {"alembic_version", "hospitals", "patient_feedback", "whatsapp_media", "whatsapp_settings", "whatsapp_templates"}
 
 
 @needs_rls

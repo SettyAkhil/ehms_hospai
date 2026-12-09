@@ -20,6 +20,9 @@ def generate_device_token() -> tuple[str, str, str]:
 def ensure_device_tables() -> None:
     """Create device registry, readings log, and dead-letter tables if absent."""
     with get_connection() as conn:
+        if tables_exist(conn.cursor(), "registered_devices", "device_readings_log", "device_dead_letter"):
+            return
+    with get_connection(admin=True) as conn:
         cur = conn.cursor()
         if tables_exist(cur, "registered_devices", "device_readings_log", "device_dead_letter"):
             return
@@ -136,12 +139,14 @@ def authenticate_device_token(raw_token: str) -> dict | None:
     token_hash = hash_device_token(raw_token.strip())
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute(
-            "SELECT * FROM registered_devices WHERE api_key_hash = ? AND enabled = TRUE",
-            (token_hash,),
-        )
+        cur.execute("SELECT public.device_resolve_token(?)", (token_hash,))
         row = cur.fetchone()
-        return dict(row) if row else None
+        if not row:
+            return None
+        val = row[0] if not isinstance(row, dict) else next(iter(row.values()), None)
+        if isinstance(val, str):
+            val = json.loads(val)
+        return dict(val) if val else None
 
 
 def create_device(hospital_id: str, data: dict) -> tuple[dict, str]:
