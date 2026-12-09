@@ -1,6 +1,7 @@
 // Two "browsers" sharing one in-memory fake of the /api/insurance server (versions + 409s).
 import "./shim"
 import { InsuranceEngineService as E } from "../src/services/insuranceDb"
+import { volatileClearPrefix, volatileGetItem } from "../src/lib/volatileStore"
 
 type Rec = { doc: any; version: number }
 const server = new Map<string, Rec>() // "collection/id" -> record
@@ -51,7 +52,7 @@ g.fetch = async (url: string, init: any = {}) => {
 const results: string[] = []
 const check = (name: string, cond: boolean, extra = "") => results.push(`${cond ? "PASS" : "FAIL"}  ${name}${extra ? " -> " + extra : ""}`)
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
-const localCases = () => JSON.parse(localStorage.getItem("hospai_insurance_cases_v2") || "[]")
+const localCases = () => JSON.parse(volatileGetItem("hospai_insurance_cases_v2") || "[]")
 
 ;(async () => {
   try {
@@ -69,6 +70,7 @@ const localCases = () => JSON.parse(localStorage.getItem("hospai_insurance_cases
 
     // Browser B: empty local storage; hydrate must load the case.
     localStorage.clear()
+    volatileClearPrefix("hospai_insurance_")
     await E.hydrate()
     check("second browser sees the case after hydrate", localCases().some((x: any) => x.id === c.id))
     check("second browser sees server status", localCases().find((x: any) => x.id === c.id)?.status === "ELIGIBLE")

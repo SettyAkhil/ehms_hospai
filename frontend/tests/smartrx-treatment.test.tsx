@@ -26,7 +26,7 @@ async function main() {
   const panel = (values: any) => html(<SmartRxPanel state={{ status: "idle" }} acks={{}} onAcknowledge={() => {}} details={{ sex: "M", age: 50, values, onChange: () => {} }} />)
   check("the sheet asks for liver status and leaves it 'Not entered' by default", /aria-label="Liver status"/.test(panel({})) && /Not entered/.test(panel({})))
   const entered = panel({ liverDisease: "child_pugh_b", raisedLiverEnzymes: true })
-  check("entered liver status is summarised so the doctor can see what the check used", /child-pugh b \(moderate\)/.test(entered) && /liver enzymes above 3x normal/.test(entered))
+  check("entered liver status is summarised so the doctor can see what the check used", /child-pugh b \(moderate\)/.test(entered) && /liver enzymes &gt; 3x|liver enzymes > 3x/.test(entered))
   check("an empty sheet does not claim liver status", !/liver enzymes above/.test(panel({})) && !/child-pugh/i.test(panel({}).replace(/Child-Pugh [ABC] \(/g, "")))
 
   const base = { patientId: "P1" }
