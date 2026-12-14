@@ -161,7 +161,7 @@ Delivered for a clinician to decide: `docs/SMARTRX_RULE_DRAFTS_FOR_REVIEW.md` pl
 
 **Honest limits**
 - The pharmacy queue the pharmacist works from is client-side data (browser storage, synced). Server enforcement protects the server copy and the invoice created from it; it cannot stop a modified browser from writing its own local queue entry. Closing that needs the pharmacy queue to move server-side (a separate piece of work).
-- The token is bound to patient and prescriber, not to the exact medicine list: the pharmacy copy carries inventory-resolved names that can differ from what the doctor typed. The fingerprint is recorded in the token for a later, stricter check.
+- (Superseded by 12.5.) The token was first bound to patient and prescriber only.
 - Swap, dose and remove are audited only once the drawer buttons call `recordIntervention`.
 
 Tests: `tests/test_smartrx_clearance.py` (8, backend), `tests/smartrx-clearance.test.ts` (9, frontend).
@@ -193,3 +193,10 @@ Under each medicine name in the Review table: In stock (N), Only N in stock (nee
 | Engine rules for infant-without-weight, solid tablet under 2 years, triple whammy | **Not done: needs a clinician to agree the rule and an engine change.** The 8 strict-xfail acceptance tests mark them. |
 
 Existing prescriptions created before this change have no server record, so the banner also appears on them in the queue.
+
+
+### 12.5 Token bound to the evaluated medicines; softer banner (done)
+- The signed token now carries the medicine names the server evaluated. The pharmacy API refuses a prescription with **more medicines than were checked** (`extra_medicines`, always on). A dispensed name must also share a drug word with an evaluated name (strengths and forms are ignored, so "Paracetamol 500mg Tablet IP" matches "Paracetamol 500mg", and "Amoxicillin 500mg" does not match "Paracetamol 500mg"). `SMARTRX_CLEARANCE_NAME_MATCH=warn` (default) logs a swapped medicine; `enforce` refuses it (`medicine_not_checked`); `off` disables it.
+- Why the default is `warn`: the pharmacy's own name can be a brand or synonym with no shared word (for example "PCM" typed, "Paracetamol" stored), and enforcing would refuse a legitimate server copy. Set `enforce` once real prescriptions show no false mismatches in the log.
+- Found and fixed along the way: the first fingerprint read the wrong field and was empty for every prescription.
+- The red "No server safety record" banner now shows only when the server actually refused or could not store the prescription. Prescriptions sent before server records were kept show a small grey note instead. Tests: 3 added to `tests/test_smartrx_clearance.py`.

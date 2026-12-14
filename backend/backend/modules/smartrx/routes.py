@@ -322,7 +322,7 @@ def request_clearance():
     hospital_id = current_hospital_id()
     user = g.current_user
     user_key = user.get("username") or user.get("id")
-    basis = clearance_mod.fingerprint(payload["items"])
+    basis = clearance_mod.evaluated_names(payload["items"])
     if not payload["items"]:
         return jsonify({"cleared": True, "token": clearance_mod.issue(hospital_id, user_key, payload["patient_id"], basis), "blocking": []})
 

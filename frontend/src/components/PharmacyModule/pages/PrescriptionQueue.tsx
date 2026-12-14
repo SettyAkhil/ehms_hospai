@@ -512,18 +512,21 @@ export default function PrescriptionQueue({
               </div>
             </div>
 
-            {selected.sourceType === "DIGITAL" && selected.serverRecord?.status !== "recorded" && (
+            {selected.sourceType === "DIGITAL" && selected.serverRecord && selected.serverRecord.status !== "recorded" && (
               <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-[12px] text-red-900" data-testid="no-server-record">
                 <p className="font-bold text-[11px] uppercase tracking-wide text-red-800 mb-1">No server safety record</p>
                 <p>
-                  {selected.serverRecord?.status === "refused"
+                  {selected.serverRecord.status === "refused"
                     ? "The server refused this prescription: it had not passed the medication safety check."
-                    : selected.serverRecord?.status === "failed" || selected.serverRecord?.status === "not_sent"
-                      ? "The server could not store this prescription, so its safety clearance is not on record."
-                      : "The server has no record of this prescription (older or locally created)."}{" "}
+                    : "The server could not store this prescription, so its safety clearance is not on record."}{" "}
                   Check allergies, interactions and doses yourself before dispensing, or ask the doctor to send it again.
                 </p>
               </div>
+            )}
+            {selected.sourceType === "DIGITAL" && !selected.serverRecord && (
+              <p className="text-[11px] text-[#64748B]" data-testid="legacy-no-server-record">
+                Sent before server safety records were kept, so no server record is expected for this prescription.
+              </p>
             )}
 
             {selected.verificationNotes && (

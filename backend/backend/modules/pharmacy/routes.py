@@ -287,14 +287,29 @@ def create_prescription():
 
         gate = smartrx_clearance.mode()
         if gate != "off":
-            ok, why = smartrx_clearance.verify(
+            ok, why, evaluated = smartrx_clearance.verify(
                 payload.get("clearance_token"), hospital_id,
                 g.current_user.get("username") or g.current_user.get("id"), patient_id,
             )
+            detail = None
+            if ok:
+                dispensed = [str((m or {}).get("name") or (m or {}).get("medicineName") or "") for m in parsed_meds if isinstance(m, dict)]
+                if len(dispensed) > len(evaluated):
+                    ok, why = False, "extra_medicines"    # more medicines than the check saw
+                else:
+                    missing = smartrx_clearance.uncovered(evaluated, [d for d in dispensed if d])
+                    if missing and smartrx_clearance.name_mode() != "off":
+                        if smartrx_clearance.name_mode() == "enforce":
+                            ok, why, detail = False, "medicine_not_checked", missing
+                        else:
+                            current_app.logger.warning("SmartRx clearance: %s not among the evaluated medicines (patient %s)", missing, patient_id)
             if not ok:
                 if gate == "enforce":
-                    return jsonify({"error": "smartrx_clearance_required", "reason": why,
-                                    "message": "This prescription has not passed the SmartRx medication safety check."}), 409
+                    body = {"error": "smartrx_clearance_required", "reason": why,
+                            "message": "This prescription has not passed the SmartRx medication safety check."}
+                    if detail:
+                        body["medicines"] = detail
+                    return jsonify(body), 409
                 current_app.logger.warning("SmartRx clearance missing (%s) for patient %s; mode=warn", why, patient_id)
 
     invoice_id = None

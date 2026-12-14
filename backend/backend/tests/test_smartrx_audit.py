@@ -1,7 +1,7 @@
 """Audit trail: every evaluation is logged, and acknowledgements of critical alerts are recorded with a reason."""
 import pytest
 
-from test_smartrx_api import authed, client, db, owner_cursor  # noqa: F401  (fixtures)
+from test_smartrx_api import authed, client, db, owner_cursor, purge_interventions  # noqa: F401  (fixtures)
 
 PATIENT = "AUDIT-TEST-1"
 
@@ -10,9 +10,11 @@ PATIENT = "AUDIT-TEST-1"
 def clean(db, owner_cursor):
     cur, _ = db
     # the owner clears these rows: some are moved to another hospital by the tests, where the runtime role cannot see them
+    purge_interventions(owner_cursor, 'AUDIT-TEST-%')
     for t in ("evaluation_log", "alert_override"):
         owner_cursor.execute(f"DELETE FROM smartrx.{t} WHERE patient_id LIKE 'AUDIT-TEST-%'")
     yield cur
+    purge_interventions(owner_cursor, 'AUDIT-TEST-%')
     for t in ("evaluation_log", "alert_override"):
         owner_cursor.execute(f"DELETE FROM smartrx.{t} WHERE patient_id LIKE 'AUDIT-TEST-%'")
 

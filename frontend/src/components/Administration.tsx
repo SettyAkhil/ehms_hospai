@@ -5556,6 +5556,8 @@ export default function Administration({
                   try {
                     await apiFetch("/api/admin/wipe-all-data", {
                       method: "POST",
+                      // A wipe touches many tables and can take well over the 3.5 s default; giving up early only hides that it ran.
+                      timeoutMs: 180000,
                       body: JSON.stringify({
                         departments: isFullWipe ? ["all"] : affectedDepts,
                         submodules: selectedWipeSubmodules,

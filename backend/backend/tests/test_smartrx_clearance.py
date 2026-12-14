@@ -28,14 +28,14 @@ def clean(db, owner_cursor):
 
 def test_token_roundtrip_and_binding():
     from modules.smartrx import clearance as c
-    t = c.issue(1, "tester", "P1", "b")
-    assert c.verify(t, 1, "tester", "P1") == (True, "ok")
+    t = c.issue(1, "tester", "P1", ["Paracetamol 500mg"])
+    assert c.verify(t, 1, "tester", "P1") == (True, "ok", ["Paracetamol 500mg"])
     assert c.verify(t, 2, "tester", "P1")[1] == "mismatch"      # other hospital
     assert c.verify(t, 1, "other", "P1")[1] == "mismatch"       # other prescriber
     assert c.verify(t, 1, "tester", "P2")[1] == "mismatch"      # other patient
     assert c.verify(t + "x", 1, "tester", "P1")[1] == "invalid" # tampered
     assert c.verify("", 1, "tester", "P1")[1] == "missing"
-    assert c.verify(c.issue(1, "tester", "P1", "b", now=0), 1, "tester", "P1")[1] == "expired"
+    assert c.verify(c.issue(1, "tester", "P1", ["x"], now=0), 1, "tester", "P1")[1] == "expired"
 
 
 def test_clean_prescription_is_cleared(client, clean):
@@ -126,9 +126,9 @@ def test_pharmacy_api_requires_a_valid_token(monkeypatch):
         cl.set_cookie(SESSION_COOKIE_NAME, "ok")
         res = cl.post("/api/pharmacy/prescriptions", json=body)
         assert res.status_code == 409 and res.get_json()["error"] == "smartrx_clearance_required"
-        wrong_patient = c.issue(1, "tester", "OTHER", "b")
+        wrong_patient = c.issue(1, "tester", "OTHER", ["Paracetamol"])
         assert cl.post("/api/pharmacy/prescriptions", json={**body, "clearance_token": wrong_patient}).status_code == 409
-        good = c.issue(1, "tester", "P1", "b")
+        good = c.issue(1, "tester", "P1", ["Paracetamol 500mg"])
         assert cl.post("/api/pharmacy/prescriptions", json={**body, "clearance_token": good}).status_code == 200
         # a scanned paper prescription has no structured order to check
         assert cl.post("/api/pharmacy/prescriptions", json={**body, "doc_id": 5}).status_code == 200
@@ -195,3 +195,41 @@ def test_timeline_merges_what_was_shown_and_what_was_done(client, clean):
     assert [i["at"] for i in items] == sorted(i["at"] for i in items)
     assert c.get("/api/smartrx/timeline").status_code == 400
     assert c.get("/api/smartrx/timeline?patient_id=AUDIT-TEST-NONE").get_json()["items"] == []
+
+
+def test_token_is_bound_to_the_evaluated_medicines(monkeypatch):
+    from core.auth import SESSION_COOKIE_NAME
+    from modules.smartrx import clearance as c
+    app = _pharmacy_client(monkeypatch)
+    token = c.issue(1, "tester", "P1", ["Paracetamol 500mg", "Amoxicillin"])
+
+    def send(meds, **extra):
+        with app.test_client() as cl:
+            cl.set_cookie(SESSION_COOKIE_NAME, "ok")
+            return cl.post("/api/pharmacy/prescriptions", json={"patient_id": "P1", "medicines_json": meds, "clearance_token": token, **extra})
+
+    # the pharmacy's own name for the same drug (strength and form added) is fine
+    assert send([{"name": "Paracetamol 500mg Tablet IP"}, {"name": "Amoxicillin 250 Cap"}]).status_code == 200
+    # fewer medicines than were checked is fine
+    assert send([{"name": "Amoxicillin"}]).status_code == 200
+    # an extra medicine that was never checked is refused
+    extra = send([{"name": "Paracetamol"}, {"name": "Amoxicillin"}, {"name": "Diclofenac"}])
+    assert extra.status_code == 409 and extra.get_json()["reason"] == "extra_medicines"
+    # a swapped medicine is logged by default and refused when the name check is enforced
+    assert send([{"name": "Diclofenac 50mg"}, {"name": "Amoxicillin"}]).status_code == 200
+    monkeypatch.setenv("SMARTRX_CLEARANCE_NAME_MATCH", "enforce")
+    swapped = send([{"name": "Diclofenac 50mg"}, {"name": "Amoxicillin"}])
+    assert swapped.status_code == 409 and swapped.get_json()["reason"] == "medicine_not_checked"
+    assert swapped.get_json()["medicines"] == ["Diclofenac 50mg"]
+
+
+def test_a_shared_strength_does_not_make_two_drugs_the_same():
+    from modules.smartrx import clearance as c
+    assert c.uncovered(["Paracetamol 500mg"], ["Amoxicillin 500mg"]) == ["Amoxicillin 500mg"]
+    assert c.uncovered(["Paracetamol 500mg"], ["paracetamol 650 mg tab"]) == []
+
+
+def test_the_token_carries_the_evaluated_names_from_the_server(client, clean):
+    from modules.smartrx import clearance as c
+    cleared = authed(client).post("/api/smartrx/clearance", json={"patient_id": PATIENT, "items": [{"medicine": "Paracetamol 500mg"}]}).get_json()
+    assert c.verify(cleared["token"], 1, "tester", PATIENT) == (True, "ok", ["Paracetamol 500mg"])
