@@ -21,6 +21,12 @@ _PARENTERAL = {"iv", "im", "sc", "intravenous", "intramuscular", "subcutaneous",
 _ROUTE_ALIAS = {"intravenous": "iv", "intramuscular": "im", "subcutaneous": "sc", "subcut": "sc", "inj": "injection"}
 _LAB_PARAM = {"serum potassium": "potassium", "potassium": "potassium", "alt": "alt", "ast": "ast", "qtc": "qtc_ms", "qtc interval": "qtc_ms"}
 
+# Vital signs a rule may test (the `parameter` of a clinical rule). Values come from the request; a rule whose vital was not sent is
+# reported as not evaluated, never assumed normal.
+_VITAL_PARAM = {"systolic bp": "systolic_bp", "systolic blood pressure": "systolic_bp", "diastolic bp": "diastolic_bp",
+                "diastolic blood pressure": "diastolic_bp", "pulse": "pulse", "heart rate": "pulse", "spo2": "spo2",
+                "oxygen saturation": "spo2", "temperature": "temp_c", "respiratory rate": "resp_rate"}
+
 # The check areas a prescriber would assume were looked at. Each is "covered" for a drug only when an active rule exists for it.
 COVERAGE_AREAS = ("renal", "pregnancy", "interactions", "dose_limit", "liver")
 
@@ -149,6 +155,16 @@ def _rule_applies(rule, item, res, ctx: PatientContext, idx, state):
             return None
         if _compare(rule["operator"], value, rule["threshold"]):
             return _alert(f"rule-{rule['id']}-{idx}", "lab", rule["severity"], f"Lab-based Alert ({rule['parameter']} {value})",
+                          rule["message"], rule["recommendation"], rule["source"], drug, rule=rule)
+        return None
+
+    if param in _VITAL_PARAM:
+        value = ctx.vitals.get(_VITAL_PARAM[param])
+        if value is None:
+            state["not_evaluated"].add(f"{rule['drug_name']}: {rule['parameter']} not on record")
+            return None
+        if _compare(rule["operator"], value, rule["threshold"]):
+            return _alert(f"rule-{rule['id']}-{idx}", "vital", rule["severity"], f"Vital-sign Alert ({rule['parameter']} {value:g})",
                           rule["message"], rule["recommendation"], rule["source"], drug, rule=rule)
         return None
 

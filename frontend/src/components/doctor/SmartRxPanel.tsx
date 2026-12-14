@@ -355,6 +355,8 @@ export interface SmartRxPanelProps {
   state: SmartRxState
   acks: Acknowledgements
   onAcknowledge: (alert: SmartRxAlert, reasonCode: string, reasonText: string) => void
+  /** One-click remediation: take the medicine named by the alert off the prescription. */
+  onRemoveMedicine?: (alert: SmartRxAlert) => void
   busyAlertId?: string | null
   error?: string | null
   stale?: boolean
@@ -364,6 +366,7 @@ export default function SmartRxPanel({
   state,
   acks,
   onAcknowledge,
+  onRemoveMedicine,
   busyAlertId,
   error,
   stale,
@@ -612,6 +615,7 @@ export default function SmartRxPanel({
                 acks={activeAcks}
                 busyId={busyAlertId}
                 onAcknowledge={handleAck}
+                onRemoveMedicine={onRemoveMedicine}
                 readOnly={readOnly}
               />
             ))}

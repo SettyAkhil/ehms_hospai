@@ -1,0 +1,2 @@
+drug,population,max_single_mg,max_daily_mg,max_mg_per_kg_day,max_doses_per_week,note,source_id,source_page,source_quote,extracted_by
+Azithromycin,child,,1000,20,,"DRAFT D1. A ceiling for any indication in the cited ICMR table (20 mg/kg/day, maximum 1 g/day). Usual pharyngitis courses are lower (about 10-12 mg/kg/day), so a reviewer may prefer a lower ceiling. Needs the child's weight to evaluate.",SRC_014,35,Azithromycin 20 mg /kg/ day for 7 days (maximum 1g/day),

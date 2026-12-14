@@ -84,6 +84,7 @@ export default function ClinicalAlertCard({
   acks,
   busyId,
   onAcknowledge,
+  onRemoveMedicine,
   readOnly,
   timestamp,
 }: {
@@ -91,6 +92,7 @@ export default function ClinicalAlertCard({
   acks: Acknowledgements
   busyId?: string | null
   onAcknowledge: (a: SmartRxAlert, code: string, text: string) => void
+  onRemoveMedicine?: (a: SmartRxAlert) => void
   readOnly?: boolean
   timestamp?: string
 }) {
@@ -126,6 +128,16 @@ export default function ClinicalAlertCard({
       )}
 
       <EvidenceReference alert={alert} timestamp={timestamp} />
+
+      {!readOnly && onRemoveMedicine && alert.drug_name && (alert.severity === "critical" || alert.severity === "warning") && (
+        <button
+          type="button"
+          onClick={() => onRemoveMedicine(alert)}
+          className="mt-2 h-7 rounded-md border border-[#CBD5E1] bg-white px-3 text-[11.5px] font-semibold text-[#334155] hover:bg-[#F8FAFC] cursor-pointer"
+        >
+          Remove {alert.drug_name} from the prescription
+        </button>
+      )}
 
       {alert.severity === "critical" &&
         (ack ? (

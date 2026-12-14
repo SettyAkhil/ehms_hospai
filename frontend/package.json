@@ -40,7 +40,13 @@
     "test:appt-billing": "rolldown tests/appointment-billing.e2e.ts --platform node --format cjs --no-codeSplitting -o tests/.out/appointment-billing.cjs && node tests/.out/appointment-billing.cjs",
     "test:billing": "rolldown tests/billing-stay.e2e.ts --platform node --format cjs -o tests/.out/billing-stay.cjs && node tests/.out/billing-stay.cjs",
     "test:autocorrect": "rolldown tests/autocorrect.test.ts --platform node --format cjs --no-codeSplitting -o tests/.out/autocorrect.cjs && node tests/.out/autocorrect.cjs",
-    "test:billing-filter": "rolldown tests/billing-filter.test.ts --platform node --format cjs -o tests/.out/billing-filter.cjs && node tests/.out/billing-filter.cjs"
+    "test:billing-filter": "rolldown tests/billing-filter.test.ts --platform node --format cjs -o tests/.out/billing-filter.cjs && node tests/.out/billing-filter.cjs",
+    "test:smartrx-vitals": "rolldown tests/smartrx-vitals.test.ts --platform node --format cjs --no-codeSplitting -o tests/.out/smartrx-vitals.cjs && node tests/.out/smartrx-vitals.cjs",
+    "test:doctor-order-sets": "rolldown tests/doctor-order-sets.test.ts --platform node --format cjs --no-codeSplitting -o tests/.out/doctor-order-sets.cjs && node tests/.out/doctor-order-sets.cjs",
+    "test:suggestion-screen": "rolldown tests/suggestion-screen.test.ts --platform node --format cjs --no-codeSplitting -o tests/.out/suggestion-screen.cjs && node tests/.out/suggestion-screen.cjs",
+    "test:stock-status": "rolldown tests/stock-status.test.ts --platform node --format cjs --no-codeSplitting -o tests/.out/stock-status.cjs && node tests/.out/stock-status.cjs",
+    "test:intervention-tracker": "rolldown tests/intervention-tracker.test.ts --platform node --format cjs --no-codeSplitting -o tests/.out/intervention-tracker.cjs && node tests/.out/intervention-tracker.cjs",
+    "test:smartrx-clearance": "rolldown tests/smartrx-clearance.test.ts --platform node --format cjs --no-codeSplitting -o tests/.out/smartrx-clearance.cjs && node tests/.out/smartrx-clearance.cjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.108.4",

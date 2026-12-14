@@ -1,4 +1,4 @@
-from flask import Blueprint, request, jsonify, g
+from flask import Blueprint, request, jsonify, g, current_app
 from shared.session_auth import (
     require_permissions,
     require_session,
@@ -279,6 +279,23 @@ def create_prescription():
     hospital_id = current_hospital_id()
     if not get_patient(patient_id, hospital_id=hospital_id):
         return jsonify({"error": "Patient not found"}), 404
+
+    # A doctor's prescription must have passed the SmartRx medication safety gate. A scanned paper prescription (doc_id) is exempt:
+    # there is no structured order to evaluate.
+    if not doc_id:
+        from modules.smartrx import clearance as smartrx_clearance
+
+        gate = smartrx_clearance.mode()
+        if gate != "off":
+            ok, why = smartrx_clearance.verify(
+                payload.get("clearance_token"), hospital_id,
+                g.current_user.get("username") or g.current_user.get("id"), patient_id,
+            )
+            if not ok:
+                if gate == "enforce":
+                    return jsonify({"error": "smartrx_clearance_required", "reason": why,
+                                    "message": "This prescription has not passed the SmartRx medication safety check."}), 409
+                current_app.logger.warning("SmartRx clearance missing (%s) for patient %s; mode=warn", why, patient_id)
 
     invoice_id = None
     invoice_no = None

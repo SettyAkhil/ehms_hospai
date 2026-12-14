@@ -25,32 +25,32 @@ const withDrug = (assessment: Record<string, unknown>, extra: Record<string, unk
 // ── a recognised drug with no rule must never read as "checked and safe" ──────────────────────────
 const noRule = withDrug(notCovered)
 check("a drug with no rule gets a banner naming it", /data-testid="smartrx-no-rule-banner"/.test(noRule) && /No safety rule on file for:/.test(noRule) && /Diclofenac 50 mg/.test(noRule))
-check("a drug with no rule is not shown as safe", /No rule on file · verify/.test(noRule) && !/Safe \/ Okay/.test(noRule))
+check("a drug with no rule is not shown as safe", /No rule on file · verify/.test(noRule) && !/Passed \/ Safe/.test(noRule))
 
 const aiOkay = withDrug(notCovered, {}, { status: "ok", overall_summary: "", items: [{ medicine: "Diclofenac 50 mg", verdict: "okay", treats_condition: "pain", alert: null, suggestion: "" }] })
-check("the AI review cannot turn a no-rule drug green", /No rule on file · verify/.test(aiOkay) && !/Safe \/ Okay/.test(aiOkay))
+check("the AI review cannot turn a no-rule drug green", /No rule on file · verify/.test(aiOkay) && !/Passed \/ Safe/.test(aiOkay))
 
 const aiAvoid = withDrug(notCovered, {}, { status: "ok", overall_summary: "", items: [{ medicine: "Diclofenac 50 mg", verdict: "avoid", treats_condition: "pain", alert: "kidney", suggestion: "" }] })
-check("a warning from the AI review is still shown for a no-rule drug", /Avoid \/ Alert/.test(aiAvoid))
+check("a warning from the AI review is still shown for a no-rule drug", /High Risk \/ Avoid/.test(aiAvoid))
 
 const partly = panel({ status: "ready", outcome: ok([], {
   items: [item({ input: "Metformin 500", assessment: { verdict: "okay", label: "No alerts · partly covered", message: "m", suggestion: "s" } })],
   coverage: { drugs_without_rules: [] },
 }) })
 check("no banner when every drug has some rule", !/smartrx-no-rule-banner/.test(partly))
-check("a partly covered drug is not called plainly safe", /partly checked/.test(partly) && !/Safe \/ Okay/.test(partly))
+check("a partly covered drug is not called plainly safe", /partly checked/.test(partly) && !/Passed \/ Safe/.test(partly))
 
 const fullyCovered = panel({ status: "ready", outcome: ok([], {
   items: [item({ input: "Metformin 500", assessment: { verdict: "okay", label: "Okay · No safety alerts", message: "m", suggestion: "s" } })],
   coverage: { drugs_without_rules: [] },
 }) })
-check("a drug covered in every area may still be shown as okay", /Safe \/ Okay/.test(fullyCovered))
+check("a drug covered in every area may still be shown as okay", /Passed \/ Safe/.test(fullyCovered))
 
 const critical = panel({ status: "ready", outcome: ok([], {
   items: [item({ input: "Metformin 500", assessment: { verdict: "critical", label: "Renal Safety Alert", message: "eGFR 20", suggestion: "stop" } })],
   coverage: { drugs_without_rules: [] },
 }) })
-check("a real alert is unaffected", /Avoid \/ Alert/.test(critical))
+check("a real alert is unaffected", /High Risk \/ Avoid/.test(critical))
 
 // ── guideline lookup for the prescribed medicines ─────────────────────────────────────────────────
 check("a typed medicine is reduced to its name", medicineSearchTerm("Tab Telmisartan 40 mg") === "telmisartan", medicineSearchTerm("Tab Telmisartan 40 mg"))

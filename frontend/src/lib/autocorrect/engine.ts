@@ -20,6 +20,11 @@ export interface Lexicon {
   brands: ReadonlySet<string>
   /** Clinical and everyday words the hospital writes (drugs, sig words like "twice", abbreviations), indexed by first letter. */
   preferred?: ReadonlyMap<string, readonly string[]>
+  /** Every known drug name (generic, clinical term or brand), indexed by first letter. Only used in medicine fields. */
+  drugs?: ReadonlyMap<string, readonly string[]>
+  drugSet?: ReadonlySet<string>
+  /** Words from this hospital's own pharmacy inventory: known drugs, and they win a tie between equally close drugs. */
+  inventory?: Set<string>
   /** Words the user reverted a correction of in this session: never corrected again. */
   ignore: Set<string>
 }
@@ -81,4 +86,34 @@ export function correctWord(word: string, lex: Lexicon): string | null {
   if (known.length === 1) return known[0].word
   const swaps = closest.filter((c) => isAdjacentSwap(word, c.word))
   return swaps.length === 1 ? swaps[0].word : null                 // several equally close words: do not guess
+}
+
+function matchCase(typed: string, fixed: string): string | null {
+  if (typed === typed.toLowerCase()) return fixed
+  if (typed === typed.toUpperCase()) return fixed.toUpperCase()
+  if (typed === typed[0].toUpperCase() + typed.slice(1).toLowerCase()) return fixed[0].toUpperCase() + fixed.slice(1)
+  return null                                                     // mixed case such as "PaRacetamol": do not guess
+}
+
+/**
+ * Medicine fields only. A typed word that is not a known drug and not an English word becomes a known drug name ONLY when exactly one drug
+ * is the closest (one edit, two for a long word, same first letter). Two equally close drugs, or none, leave the word exactly as typed:
+ * a wrong drug in a prescription is worse than a typo, so the engine never guesses between candidates.
+ */
+export function correctDrugWord(word: string, lex: Lexicon): string | null {
+  const lower = word.toLowerCase()
+  if (lower.length < 4 || lower.length > 30 || !/^[a-z]+$/.test(lower) || !lex.drugs || !lex.drugSet) return null
+  if (lex.ignore.has(lower) || lex.drugSet.has(lower) || lex.speller.correct(lower)) return null
+  const maxDistance = lower.length >= 9 ? 2 : 1
+  let best = maxDistance + 1
+  let found: string[] = []
+  for (const known of lex.drugs.get(lower[0]) ?? []) {
+    if (Math.abs(known.length - lower.length) > maxDistance) continue
+    const distance = editDistance(lower, known)
+    if (distance < 1 || distance > best) continue
+    if (distance < best) { best = distance; found = [] }
+    found.push(known)
+  }
+  if (found.length > 1 && lex.inventory) found = found.filter((w) => lex.inventory!.has(w))   // equally close: the one this pharmacy stocks
+  return found.length === 1 ? matchCase(word, found[0]) : null
 }

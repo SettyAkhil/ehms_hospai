@@ -279,6 +279,14 @@ export interface AppPrescription {
   rejectedReason?: string
   verificationNotes?: string
 
+  /** Whether the server holds its own record of this prescription (with its SmartRx clearance). Set after sending. */
+  serverRecord?: {
+    status: "recorded" | "refused" | "failed" | "not_sent"
+    id?: number
+    at: string
+    message?: string
+  }
+
   createdAt: string
 }
 
@@ -1402,16 +1410,16 @@ export class PharmacyDatabase {
 
       const cleanName = rawName.toUpperCase()
       const nameKey = cleanName.toLowerCase()
-      const supplierName = (row.supplierName || "VH MEDICALS AND CHEMICALS").trim()
-      const mnfCode = (row.mnfCode || row.manufacturer || "MANK").trim().toUpperCase()
+      const supplierName = (row.supplierName || "").trim()
+      const mnfCode = (row.mnfCode || row.manufacturer || "").trim().toUpperCase()
       const dosageForm = (row.form || row.dosageForm || "TABLET").trim().toUpperCase()
-      const packing = (row.pack || row.packing || "1's").trim()
+      const packing = (row.pack || row.packing || "").trim()
       const strength = (row.strength || row.pack || "").trim()
-      const hsnCode = (row.hsnCode || "3004 039").trim()
-      const mrp = Number(row.mrp) > 0 ? Number(row.mrp) : 100
-      const purchasePrice = Number(row.purchasePrice) > 0 ? Number(row.purchasePrice) : +(mrp * 0.75).toFixed(2)
+      const hsnCode = (row.hsnCode || "").trim()
+      const mrp = Number(row.mrp) > 0 ? Number(row.mrp) : 0
+      const purchasePrice = Number(row.purchasePrice) > 0 ? Number(row.purchasePrice) : 0
       const discount = Number(row.discount) || 0
-      const gst = Number(row.gst) >= 0 ? Number(row.gst) : 5
+      const gst = Number(row.gst) >= 0 ? Number(row.gst) : 0
       const stock = Math.max(0, Number(row.stock) || 0)
       const batchNum = (row.batchNumber || ("BT" + Math.floor(100000 + Math.random() * 900000))).trim()
       const expiryDate = row.expiryDate ? row.expiryDate.trim() : "2028-03-31"
@@ -2059,7 +2067,7 @@ export class PharmacyDatabase {
         const discount = origItem.discount || 0
         const discAmt = grossAmount * (discount / 100)
         const taxable = grossAmount - discAmt
-        const taxRate = origItem.tax || 12
+        const taxRate = origItem.tax ?? 0
         const cgstAmt = (taxable * (taxRate / 2)) / 100
         const sgstAmt = (taxable * (taxRate / 2)) / 100
         const totalPrice = taxable + cgstAmt + sgstAmt
@@ -2205,7 +2213,7 @@ export class PharmacyDatabase {
           expiryDate: item.expiryDate || "2027-12-31",
           quantity: item.returnQuantity,
           availableQuantity: item.returnQuantity,
-          purchasePrice: (item.unitPrice || 0) * 0.7,
+          purchasePrice: (item as any).purchasePrice ?? item.unitPrice ?? 0,
           mrp: item.unitPrice || 0,
         })
       }

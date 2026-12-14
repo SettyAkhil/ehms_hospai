@@ -113,6 +113,17 @@ export interface SmartRxPatient {
   baselineConditions?: string[]
   /** What the patient says is wrong, as typed (comma separated). Split only when the request is built. */
   reportedSymptoms?: string
+  /** Vital signs as the nurse recorded them (free text). Read, never guessed: see `vitalsForRequest`. */
+  vitals?: VitalsInput
+}
+
+/** Vital signs as typed at the nurse station: every field is text, and may be empty or in either unit. */
+export interface VitalsInput {
+  bp?: string
+  pulse?: string
+  temp?: string
+  spo2?: string
+  respiratoryRate?: string
 }
 
 export interface PatientDetails {
@@ -207,6 +218,35 @@ export function splitSymptoms(text?: string): string[] {
     .slice(0, 20)
 }
 
+/**
+ * What the engine is told about the patient's vital signs. Only values that can be read with certainty are sent: a blank, a word, or a
+ * temperature that could be either Celsius or Fahrenheit is left out (the engine then says the vital is "not on record" rather than
+ * assuming a normal one). The server applies its own plausibility ranges as well.
+ */
+export function vitalsForRequest(v: VitalsInput | undefined): Record<string, unknown> | undefined {
+  if (!v) return undefined
+  const out: Record<string, unknown> = {}
+  const num = (text?: string): number | undefined => {
+    const m = /^\s*(\d+(?:\.\d+)?)\s*(?:%|bpm|\/min)?\s*$/i.exec(text ?? "")
+    return m ? Number(m[1]) : undefined
+  }
+  if (v.bp?.trim()) out.bp = v.bp.trim()
+  const pulse = num(v.pulse)
+  if (pulse !== undefined) out.pulse = pulse
+  const spo2 = num(v.spo2)
+  if (spo2 !== undefined) out.spo2 = spo2
+  const rr = num(v.respiratoryRate)
+  if (rr !== undefined) out.resp_rate = rr
+  const raw = /^\s*(\d+(?:\.\d+)?)\s*(?:°|º)?\s*([cf])?\s*$/i.exec(v.temp ?? "")
+  if (raw) {
+    const t = Number(raw[1])
+    const unit = raw[2]?.toLowerCase()
+    if (unit === "f" || (!unit && t >= 80 && t <= 115)) out.temp_c = Math.round(((t - 32) * 5) / 9 * 10) / 10
+    else if (unit === "c" || (!unit && t >= 25 && t <= 45)) out.temp_c = t
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
 export function buildRequest(patient: SmartRxPatient, meds: MedicationLine[], options: { shadow?: boolean } = {}) {
   const request: Record<string, unknown> = { patient_id: patient.patientId, items: medicationItems(meds) }
   if (options.shadow) request.shadow = true
@@ -234,6 +274,8 @@ export function buildRequest(patient: SmartRxPatient, meds: MedicationLine[], op
   if (patient.alt !== undefined) labs.alt = patient.alt
   if (patient.ast !== undefined) labs.ast = patient.ast
   if (patient.qtcMs !== undefined) labs.qtc_ms = patient.qtcMs
+  const vitals = vitalsForRequest(patient.vitals)
+  if (vitals) request.vitals = vitals
   // A value typed in now is current; the date lets the engine tell a fresh result from an old one.
   if (Object.keys(labs).length) request.labs = { ...labs, measured_at: new Date().toISOString().slice(0, 10) }
   return request
@@ -267,6 +309,46 @@ export async function evaluatePrescription(
     const message = error instanceof Error && error.message ? error.message : "The safety service could not be reached."
     return { kind: "unavailable", message }
   }
+}
+
+export type SuggestionScreen =
+  | { verdict: "clear" }
+  | { verdict: "caution"; alerts: SmartRxAlert[] }
+  | { verdict: "blocked"; alerts: SmartRxAlert[] }
+  | { verdict: "unchecked"; message: string }
+
+/**
+ * Runs each suggested medicine through the safety check together with what is already prescribed, so an AI suggestion that
+ * would raise a new critical alert is not offered as a one-click add. Only alerts the suggestion adds count: anything already
+ * raised by the current prescription is excluded. A suggestion that could not be checked is labelled, never shown as safe.
+ */
+export async function screenSuggestions(
+  patient: SmartRxPatient,
+  existing: MedicationLine[],
+  candidates: MedicationLine[],
+): Promise<SuggestionScreen[]> {
+  let baseline = new Set<string>()
+  if (medicationItems(existing).length) {
+    const base = await evaluatePrescription(patient, existing)
+    if (base.kind === "ok") baseline = new Set(base.result.alerts.map((a) => a.id))
+  }
+  const out: SuggestionScreen[] = []
+  for (const candidate of candidates) {
+    const outcome = await evaluatePrescription(patient, [...existing, candidate])
+    if (outcome.kind !== "ok") {
+      out.push({ verdict: "unchecked", message: outcome.message })
+      continue
+    }
+    const added = outcome.result.alerts.filter((a) => !baseline.has(a.id) && (a.severity === "critical" || a.severity === "warning"))
+    out.push(
+      added.some((a) => a.severity === "critical")
+        ? { verdict: "blocked", alerts: added }
+        : added.length
+          ? { verdict: "caution", alerts: added }
+          : { verdict: "clear" },
+    )
+  }
+  return out
 }
 
 export async function fetchSmartRxAiReview(
@@ -358,6 +440,89 @@ export async function recordOverride(
     return { ok: true }
   } catch (error) {
     return { ok: false, message: error instanceof Error && error.message ? error.message : "The acknowledgement could not be saved." }
+  }
+}
+
+export type ClearanceOutcome =
+  | { kind: "cleared"; token: string; engineUnavailable?: boolean }
+  | { kind: "blocked"; blocking: { id: string; check: string; drug_name?: string }[] }
+  | { kind: "engine_unavailable"; message: string }
+  | { kind: "error"; message: string }
+
+/**
+ * Asks the server to clear a prescription for sending. The server runs the check itself and returns a short-lived signed token
+ * only when no critical alert is left unacknowledged. If the check cannot run, medicines are not cleared unless the prescriber
+ * gives a reason, which is written to the audit trail.
+ */
+export async function requestClearance(
+  patient: SmartRxPatient,
+  meds: MedicationLine[],
+  engineUnavailableReason?: string,
+): Promise<ClearanceOutcome> {
+  try {
+    const body: Record<string, unknown> = buildRequest(patient, meds)
+    if (engineUnavailableReason?.trim()) body.engine_unavailable_override = { reason_text: engineUnavailableReason.trim() }
+    const res = await apiFetch<{
+      cleared: boolean
+      token?: string
+      engine_unavailable?: boolean
+      message?: string
+      blocking?: { id: string; check: string; drug_name?: string }[]
+    }>("/api/smartrx/clearance", { method: "POST", body: JSON.stringify(body) })
+    if (res.cleared && res.token) return { kind: "cleared", token: res.token, engineUnavailable: res.engine_unavailable }
+    if (res.engine_unavailable) return { kind: "engine_unavailable", message: res.message || "The safety check could not run." }
+    return { kind: "blocked", blocking: res.blocking || [] }
+  } catch (error) {
+    // The server could not be reached or refused: treat as "check could not run" so medicines are never sent unchecked.
+    return { kind: "engine_unavailable", message: error instanceof Error && error.message ? error.message : "The safety check could not run." }
+  }
+}
+
+/** Audit record of a swap, dose change or removal made because of an alert. Best effort: it never blocks the doctor. */
+export async function recordIntervention(
+  patient: SmartRxPatient,
+  action: "SWAPPED" | "DOSE_ADJUSTED" | "REMOVED",
+  detail: { drugName: string; replacementDrug?: string; alert?: SmartRxAlert; ruleSetVersion?: string },
+): Promise<boolean> {
+  try {
+    await apiFetch("/api/smartrx/interventions", {
+      method: "POST",
+      body: JSON.stringify({
+        patient_id: patient.patientId,
+        encounter_id: patient.encounterId,
+        action,
+        drug_name: detail.drugName,
+        replacement_drug: detail.replacementDrug,
+        alert_id: detail.alert?.id,
+        check: detail.alert?.check,
+        severity: detail.alert?.severity,
+        rule_set_version: detail.ruleSetVersion,
+      }),
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+
+export interface TimelineEvent {
+  at: string
+  kind: "EVALUATED" | "OVERRIDDEN" | "SWAPPED" | "DOSE_ADJUSTED" | "REMOVED" | "ENGINE_UNAVAILABLE_OVERRIDE"
+  actor?: string | null
+  drug_name?: string | null
+  detail?: string
+  severity?: string | null
+}
+
+/** What the safety check showed and what the prescriber did about it, for this patient and visit. Empty when it cannot be loaded. */
+export async function loadTimeline(patient: Pick<SmartRxPatient, "patientId" | "encounterId">): Promise<TimelineEvent[]> {
+  try {
+    const query = new URLSearchParams({ patient_id: patient.patientId })
+    if (patient.encounterId) query.set("encounter_id", patient.encounterId)
+    const res = await apiFetch<{ items?: TimelineEvent[] }>(`/api/smartrx/timeline?${query.toString()}`)
+    return res.items || []
+  } catch {
+    return []
   }
 }
 

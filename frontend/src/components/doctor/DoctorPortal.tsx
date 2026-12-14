@@ -36,6 +36,10 @@ import {
   DispatchResult,
   DispatchTargets,
 } from "../../services/consultationDispatch"
+import SafetyTimeline from "./smartrx/SafetyTimeline"
+import { listOrderSets, removeOrderSet, saveOrderSet } from "../../services/doctorOrderSets"
+import { stockStatusFor, type StockKind } from "../../services/stockStatus"
+import { detectInterventions, matchesDrug, snapshotAlerted, type TrackedAlert } from "../../services/interventionTracker"
 import { LabOrderDatabase, priceForTest } from "../../services/labOrdersDb"
 import { calculateMedicineQuantity } from "../../utils/prescriptionQuantity"
 import {
@@ -99,7 +103,11 @@ import {
   allergyTexts,
   loadAllergies,
   loadOverrides,
+  recordIntervention,
+  screenSuggestions,
+  type SuggestionScreen,
   recordOverride,
+  requestClearance,
   removeAllergy,
   unacknowledgedCriticals,
   type Acknowledgements,
@@ -963,8 +971,8 @@ function rescueShortFormMedications(
   }, [consultation, medications, labTests, uploadedRx, whiteboardImage])
 
   // ── Medication safety check (SmartRx) ───────────────────────────────────────
-  // Decision support: it never signs or blocks by itself. A critical alert has to be acknowledged, with a reason that is
-  // written to the audit trail, before the prescription is sent. If the check cannot run, sending is NOT blocked: the
+  // A critical alert has to be acknowledged, with a reason that is
+  // written to the audit trail, before the prescription is sent. If the check cannot run, medicines are blocked unless a reason is audited (investigations still go): the
   // panel says plainly that it did not run.
   // Allergies as shown on this screen: the record's, plus anything entered now (also used when it could not be saved).
   const [allergies, setAllergies] = useState<AllergyEntry[]>([])
@@ -984,13 +992,46 @@ function rescueShortFormMedications(
             age: Number.isFinite(selected.age) ? selected.age : undefined,
             sex: selected.sex,
             allergies: allergyTexts(allergies, noKnownAllergy),
+            // What the nurse recorded at the station goes to the safety check without retyping. A weight typed on the check panel wins.
+            vitals: selected.vitals,
             ...details,
+            weightKg: details.weightKg ?? weightFromVitals(selected.vitals?.weight),
           }
         : null,
-    [selected?.umr, selected?.encounterId, selected?.age, selected?.sex, diagnosis, allergies, noKnownAllergy, details], // eslint-disable-line react-hooks/exhaustive-deps
+    [selected?.umr, selected?.encounterId, selected?.age, selected?.sex, selected?.vitals, diagnosis, allergies, noKnownAllergy, details], // eslint-disable-line react-hooks/exhaustive-deps
   )
   const smartRx = useSmartRx(smartRxPatient, medications)
   const baselineConditions = useBaselineConditions()
+
+  // What the prescriber did about an alert (removed, swapped or re-dosed the medicine) goes to the audit trail.
+  const trackedAlerts = useRef<TrackedAlert[]>([])
+  useEffect(() => {
+    trackedAlerts.current = []
+  }, [smartRxPatient?.patientId, smartRxPatient?.encounterId])
+  useEffect(() => {
+    if (!smartRxPatient) return
+    const st = smartRx.state
+    const outcome = st.outcome
+    const ready = st.status === "ready" && smartRx.isCurrent && outcome?.kind === "ok"
+    const emptied = !medications.some((m) => m.name.trim())
+    if (!ready && !emptied) return
+    if (trackedAlerts.current.length) {
+      const version = outcome?.kind === "ok" ? outcome.result.rule_set_version : undefined
+      for (const found of detectInterventions(trackedAlerts.current, medications)) {
+        void recordIntervention(smartRxPatient, found.action, {
+          drugName: found.drugName,
+          replacementDrug: found.replacementDrug,
+          alert: found.alert,
+          ruleSetVersion: version,
+        })
+      }
+    }
+    trackedAlerts.current = ready && outcome?.kind === "ok" ? snapshotAlerted(outcome.result.alerts, medications) : []
+  }, [smartRx.state, smartRx.isCurrent, medications]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleRemoveMedicine = (alert: SmartRxAlert) => {
+    setMedications((prev) => prev.filter((m) => !matchesDrug(m.name, alert.drug_name)))
+  }
   const [acks, setAcks] = useState<Acknowledgements>({})
   const [ackBusy, setAckBusy] = useState<string | null>(null)
   const [ackError, setAckError] = useState<string | null>(null)
@@ -1058,24 +1099,110 @@ function rescueShortFormMedications(
     setAcks((prev) => ({ ...prev, [alert.id]: { reasonCode, reasonText, at: new Date().toISOString(), by: doctor.name } }))
   }
 
+  // One send at a time: a double click, or a second button, must not create two prescriptions.
+  const [dispatchBusy, setDispatchBusy] = useState(false)
+  const dispatchLock = useRef(false)
+  const clearanceTokenRef = useRef<string | undefined>(undefined)
+  // Shown when the safety check could not run: medicines go only with a written reason, which is audited.
+  const [engineDown, setEngineDown] = useState<null | {
+    message: string
+    targets: DispatchTargets
+    override?: { medications: typeof medications; labTests: typeof labTests }
+  }>(null)
+  const [engineReason, setEngineReason] = useState("")
+
   const guardedDispatch = async (
     targets: DispatchTargets = {},
     override?: { medications: typeof medications; labTests: typeof labTests },
+    engineUnavailableReason?: string,
   ) => {
-    const onlyInvestigations = targets.lab === true && !targets.pharmacy
-    if (smartRxPatient && !onlyInvestigations) {
-      const outcome = await smartRx.evaluateNow(smartRxPatient, override?.medications ?? medications)
-      const waiting = unacknowledgedCriticals(outcome ?? undefined, acks)
-      if (waiting.length) {
-        setRefDrawer("safety")
-        setError(
-          `Acknowledge the ${waiting.length} critical medication safety alert${waiting.length > 1 ? "s" : ""} (with a reason) before sending. They are in the Clinical Safety Check panel.`,
-        )
-        return
+    if (dispatchLock.current) return
+    dispatchLock.current = true
+    setDispatchBusy(true)
+    try {
+      clearanceTokenRef.current = undefined
+      const onlyInvestigations = targets.lab === true && !targets.pharmacy
+      const meds = (override?.medications ?? medications).filter((m) => m.name.trim())
+      if (smartRxPatient && !onlyInvestigations && meds.length) {
+        const outcome = await smartRx.evaluateNow(smartRxPatient, override?.medications ?? medications)
+        const waiting = unacknowledgedCriticals(outcome ?? undefined, acks)
+        if (waiting.length) {
+          setRefDrawer("safety")
+          setError(
+            `Acknowledge the ${waiting.length} critical medication safety alert${waiting.length > 1 ? "s" : ""} (with a reason) before sending. They are in the Clinical Safety Check panel.`,
+          )
+          return
+        }
+        // The server checks again on its own and signs the clearance the pharmacy API requires.
+        const clearance = await requestClearance(smartRxPatient, override?.medications ?? medications, engineUnavailableReason)
+        if (clearance.kind === "blocked") {
+          setRefDrawer("safety")
+          setError("The server found critical medication safety alerts that are not acknowledged. Open the Clinical Safety Check panel.")
+          return
+        }
+        if (clearance.kind === "engine_unavailable" || clearance.kind === "error") {
+          setEngineReason("")
+          setEngineDown({ message: clearance.message, targets, override })
+          return
+        }
+        clearanceTokenRef.current = clearance.token
       }
+      await handleDispatch(targets, override)
+    } finally {
+      clearanceTokenRef.current = undefined
+      dispatchLock.current = false
+      setDispatchBusy(false)
     }
-    await handleDispatch(targets, override)
   }
+
+  const engineDownDialog = engineDown && (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4" role="dialog" aria-label="Safety check did not run">
+      <div className="w-full max-w-[460px] rounded-xl bg-white p-4 shadow-2xl space-y-3">
+        <h3 className="text-[14px] font-bold text-[#991B1B]">The medication safety check did not run</h3>
+        <p className="text-[12.5px] text-[#334155]">
+          {engineDown.message} Medicines are not sent unchecked. You can send the investigations now, or send the medicines with a written
+          reason; the reason is kept in the audit trail.
+        </p>
+        <textarea
+          value={engineReason}
+          onChange={(e) => setEngineReason(e.target.value)}
+          rows={3}
+          placeholder="Reason for sending without the safety check (at least 5 characters)"
+          className="w-full rounded-lg border border-[#CBD5E1] p-2 text-[12.5px]"
+        />
+        <div className="flex flex-wrap justify-end gap-2">
+          <button type="button" onClick={() => setEngineDown(null)} className="rounded-lg border border-[#E2E8F0] px-3 py-1.5 text-[12px] font-semibold cursor-pointer">
+            Cancel
+          </button>
+          {engineDown.targets.lab && (
+            <button
+              type="button"
+              onClick={() => {
+                const d = engineDown
+                setEngineDown(null)
+                void guardedDispatch({ lab: true }, d.override)
+              }}
+              className="rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-1.5 text-[12px] font-semibold text-[#1E3A8A] cursor-pointer"
+            >
+              Send investigations only
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={engineReason.trim().length < 5}
+            onClick={() => {
+              const d = engineDown
+              setEngineDown(null)
+              void guardedDispatch(d.targets, d.override, engineReason)
+            }}
+            className="rounded-lg bg-[#DC2626] px-3 py-1.5 text-[12px] font-bold text-white disabled:opacity-40 cursor-pointer"
+          >
+            Send medicines with reason
+          </button>
+        </div>
+      </div>
+    </div>
+  )
 
   // The clinical safety check and the national guidelines live in a side drawer the doctor opens when they want them,
   // instead of filling the prescription page. A launcher bar with the alert count stays on the page, and a blocked
@@ -1088,6 +1215,7 @@ function rescueShortFormMedications(
       state={smartRx.state}
       acks={acks}
       onAcknowledge={handleAcknowledge}
+      onRemoveMedicine={handleRemoveMedicine}
       busyAlertId={ackBusy}
       error={ackError}
       stale={smartRx.state.status === "ready" && !smartRx.isCurrent}
@@ -1101,7 +1229,7 @@ function rescueShortFormMedications(
               age: Number.isFinite(selected.age) ? selected.age : undefined,
               sex: selected.sex,
               diagnosis: diagnosis || undefined,
-              weightKg: details.weightKg,
+              weightKg: smartRxPatient?.weightKg ?? details.weightKg,
               allergies: allergies.map((a) => a.text),
               creatinineMgDl: details.creatinineMgDl,
               liverStatus: details.liverDisease ? details.liverDisease : undefined,
@@ -1184,7 +1312,12 @@ function rescueShortFormMedications(
           </div>
           <button type="button" onClick={() => setRefDrawer(null)} className="text-[13px] font-semibold text-[#475569] hover:text-[#0F172A] cursor-pointer">Close ✕</button>
         </header>
-        <div className="flex-1 overflow-y-auto p-4">{refDrawer === "safety" ? safetyCheck : guidelines}</div>
+        <div className="flex-1 overflow-y-auto p-4">
+          {refDrawer === "safety" ? safetyCheck : guidelines}
+          {refDrawer === "safety" && smartRxPatient && (
+            <SafetyTimeline patient={smartRxPatient} refreshKey={`${Object.keys(acks).length}:${smartRx.state.signature}`} />
+          )}
+        </div>
       </aside>
     </div>
   )
@@ -1283,7 +1416,7 @@ function rescueShortFormMedications(
       }
     }
 
-    const result = dispatchConsultation(saved, doctor, targets)
+    const result = dispatchConsultation(saved, doctor, targets, clearanceTokenRef.current)
     setDispatchResult(result)
     if (result.errors.length) {
       setError(result.errors.join(" "))
@@ -1341,6 +1474,7 @@ function rescueShortFormMedications(
   return (
     <div className="flex-1 flex flex-col lg:h-full bg-[#F0F2F5] lg:overflow-hidden">
       {referenceDrawer}
+      {engineDownDialog}
       {isSuperAdmin && onBackToOverview && (
         <div className="bg-[#0F172A] text-white px-4 lg:px-6 py-2 flex items-center justify-between border-b border-slate-700 shrink-0">
           <div className="flex items-center gap-2.5">
@@ -1598,6 +1732,7 @@ function rescueShortFormMedications(
                     diagnosis={diagnosis}
                     onDiagnosis={setDiagnosis}
                     safetyPanel={safetyPanel}
+                    smartRxPatient={smartRxPatient}
                     voiceSummary={voiceSummary}
                     aiStatus={aiStatus}
                     sheetMode={sheetMode}
@@ -1796,6 +1931,7 @@ function rescueShortFormMedications(
                     pending={pending}
                     dispatchResult={dispatchResult}
                     onDispatch={guardedDispatch}
+                    dispatchBusy={dispatchBusy}
                     safetyPanel={safetyPanel}
                     patientName={selected.name}
                     patientAge={Number.isFinite(selected.age) ? selected.age : undefined}
@@ -4384,6 +4520,13 @@ function NoteField({
   )
 }
 
+/** A weight in kilograms from the nurse's free-text field ("3.5", "3.5 kg"), or undefined when it cannot be read with certainty. */
+function weightFromVitals(text?: string): number | undefined {
+  const m = /^\s*(\d+(?:\.\d+)?)\s*(?:kg|kgs)?\s*$/i.exec(text ?? "")
+  const kg = m ? Number(m[1]) : NaN
+  return Number.isFinite(kg) && kg >= 0.3 && kg <= 400 ? kg : undefined
+}
+
 const CLINICAL_ORDER_SETS = [
   {
     id: "uri",
@@ -4475,6 +4618,7 @@ function PrescriptionSheetStep({
   onBackToVoice,
   onStartFresh,
   safetyPanel,
+  smartRxPatient,
 }: {
   notification: DoctorNotification
   doctor: DoctorAccount
@@ -4507,10 +4651,17 @@ function PrescriptionSheetStep({
   onBackToVoice: () => void
   onStartFresh: () => void
   safetyPanel?: React.ReactNode
+  smartRxPatient?: SmartRxPatient | null
 }) {
   const hasVideo = !!video || !!persistedVideo
   const [videoOpen, setVideoOpen] = useState(hasVideo)
   const [dragging, setDragging] = useState(false)
+
+  // The doctor's own saved order sets
+  const doctorSetKey = doctor.id || doctor.username || doctor.name
+  const [mySets, setMySets] = useState(() => listOrderSets(doctorSetKey))
+  const [savingSet, setSavingSet] = useState(false)
+  const [setName, setSetName] = useState("")
 
   // Lab quick-add input state
   const [rxLabName, setRxLabName] = useState("")
@@ -4531,6 +4682,27 @@ function PrescriptionSheetStep({
       safety_status?: string
     }>
   } | null>(null)
+
+  // Each suggestion is screened with what is already prescribed, so one that would raise a new critical alert is not a one-click add.
+  const [aiScreens, setAiScreens] = useState<SuggestionScreen[]>([])
+  useEffect(() => {
+    const suggestions = aiRxResult?.medication_suggestions
+    setAiScreens([])
+    if (!suggestions?.length || !smartRxPatient) return
+    let cancelled = false
+    const candidates = suggestions.map((m) => ({
+      name: m.generic_name,
+      strength: m.strength_and_form,
+      frequency: m.dosage_frequency,
+      duration: m.duration,
+    }))
+    screenSuggestions(smartRxPatient, medications, candidates).then((res) => {
+      if (!cancelled) setAiScreens(res)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [aiRxResult, smartRxPatient?.patientId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const fetchAiRxSuggestions = async () => {
     const symptomParts = [
@@ -4768,6 +4940,23 @@ function PrescriptionSheetStep({
                               </p>
                             )}
                           </div>
+                          {(() => {
+                            const screen = aiScreens[idx]
+                            if (!screen) return smartRxPatient ? <p className="text-[10.5px] text-[#64748B]">Checking safety…</p> : null
+                            if (screen.verdict === "clear") return <p className="text-[10.5px] font-semibold text-[#166534]">No new safety alerts</p>
+                            if (screen.verdict === "unchecked")
+                              return <p className="text-[10.5px] font-semibold text-[#92400E]">Safety check did not run: review it yourself</p>
+                            const worst = screen.verdict === "blocked"
+                            return (
+                              <div className={`rounded border px-2 py-1 text-[10.5px] ${worst ? "border-[#FCA5A5] bg-[#FEF2F2] text-[#991B1B]" : "border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]"}`}>
+                                <b>{worst ? "Not offered: critical safety alert" : "Caution"}</b>
+                                {screen.alerts.slice(0, 2).map((a) => (
+                                  <div key={a.id}>{a.title}</div>
+                                ))}
+                              </div>
+                            )
+                          })()}
+                          {aiScreens[idx]?.verdict === "blocked" ? null : (
                           <button
                             type="button"
                             onClick={() => {
@@ -4779,6 +4968,7 @@ function PrescriptionSheetStep({
                           >
                             + Add to Prescription
                           </button>
+                          )}
                         </div>
                       )
                     })}
@@ -4899,6 +5089,68 @@ function PrescriptionSheetStep({
                       {set.icon} {set.title}
                     </button>
                   ))}
+                  {mySets.map((set) => (
+                    <span key={set.id} className="inline-flex items-center overflow-hidden rounded-full border border-[#BBF7D0] bg-[#F0FDF4]">
+                      <button
+                        type="button"
+                        onClick={() => onSheetText(sheetText ? `${sheetText}\n\n${set.text}` : set.text)}
+                        className="px-2.5 py-1 text-[11px] font-semibold text-[#15803D] hover:bg-[#DCFCE7] cursor-pointer"
+                        title="Your saved set"
+                      >
+                        ★ {set.title}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Delete ${set.title}`}
+                        onClick={() => {
+                          removeOrderSet(doctorSetKey, set.id)
+                          setMySets(listOrderSets(doctorSetKey))
+                        }}
+                        className="px-1.5 py-1 text-[11px] text-[#64748B] hover:text-[#B91C1C] cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                  {savingSet ? (
+                    <span className="inline-flex items-center gap-1">
+                      <input
+                        value={setName}
+                        onChange={(e) => setSetName(e.target.value)}
+                        maxLength={60}
+                        placeholder="Name this set"
+                        data-autocorrect="off"
+                        className="h-7 w-36 rounded border border-[#CBD5E1] px-2 text-[11px]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = saveOrderSet(doctorSetKey, setName, sheetText, { patientName: notification.patientName, umr: notification.umr })
+                          if (!res.ok) return toast.error(res.message)
+                          setMySets(listOrderSets(doctorSetKey))
+                          setSavingSet(false)
+                          setSetName("")
+                          toast.success("Order set saved")
+                        }}
+                        className="rounded bg-[#15803D] px-2 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                      >
+                        Save
+                      </button>
+                      <button type="button" onClick={() => setSavingSet(false)} className="text-[11px] text-[#64748B] cursor-pointer">
+                        Cancel
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={!sheetText.trim()}
+                      onClick={() => setSavingSet(true)}
+                      title="Save the text on this sheet as your own reusable set. Do not include patient details."
+                      className="text-[11px] font-semibold border border-dashed border-[#94A3B8] text-[#475569] hover:border-[#15803D] hover:text-[#15803D] px-2.5 py-1 rounded-full disabled:opacity-40 cursor-pointer"
+                    >
+                      + Save this sheet as my set
+                    </button>
+                  )}
                 </div>
 
                 <DictationTextarea
@@ -4906,6 +5158,7 @@ function PrescriptionSheetStep({
                   onChange={(event) => onSheetText(event.target.value)}
                   rows={12}
                   spellCheck={false}
+                  data-autocorrect="medicine"
                   placeholder={
                     "Diagnosis: Acute pharyngitis\n\nRx:\nAzithromycin 500mg OD 3 days after food\nParacetamol 650mg TDS 5 days\n\nInvestigations:\nComplete Blood Count (CBC)\n\nAdvice: warm saline gargles, review in 5 days"
                   }
@@ -5507,6 +5760,7 @@ function ReviewAndDispatch({
   pending,
   dispatchResult,
   onDispatch,
+  dispatchBusy,
   onBackToSheet,
   onGoToCharges,
   onNextPatient,
@@ -5538,6 +5792,7 @@ function ReviewAndDispatch({
   pending: { pharmacy: boolean ;lab: boolean ;unreadSheet: boolean }
   dispatchResult: DispatchResult | null
   onDispatch: (targets?: DispatchTargets) => void
+  dispatchBusy?: boolean
   onBackToSheet: () => void
   onGoToCharges?: () => void
   onNextPatient?: () => void
@@ -5821,7 +6076,7 @@ function ReviewAndDispatch({
             }
             onDispatch()
           }}
-          sending={false}
+          sending={dispatchBusy}
           alreadySent={alreadyDispatched}
         />
       ) : (
@@ -5915,6 +6170,14 @@ function ReviewAndDispatch({
                           placeholder="e.g. Paracetamol or par 650"
                           className={`${cell} font-semibold text-gray-900`}
                         />
+                        {!pharmacySent && (
+                          <StockBadge
+                            name={medication.name}
+                            strength={medication.strength}
+                            quantity={medication.quantity}
+                            onPick={(name) => update("name", name)}
+                          />
+                        )}
                       </td>
                       <td className="px-3 py-1.5 w-24">
                         <input
@@ -6221,6 +6484,7 @@ function ReviewAndDispatch({
                 : undefined
             }
             onSend={() => onDispatch({ pharmacy: true, lab: false })}
+            busy={dispatchBusy}
           />
           <DispatchHalf
             title="Investigations"
@@ -6237,6 +6501,7 @@ function ReviewAndDispatch({
                 : undefined
             }
             onSend={() => onDispatch({ pharmacy: false, lab: true })}
+            busy={dispatchBusy}
           />
         </div>
 
@@ -6254,7 +6519,7 @@ function ReviewAndDispatch({
                 </Btn>
               )}
             {canDispatch ? (
-              <Btn variant="primary" size="sm" onClick={() => onDispatch()}>
+              <Btn variant="primary" size="sm" disabled={dispatchBusy} onClick={() => onDispatch()}>
                 {pending.pharmacy && pending.lab ? "Send both →" : "Send all pending →"}
               </Btn>
             ) : !canDispatch ? (
@@ -6331,6 +6596,57 @@ function ReviewAndDispatch({
   )
 }
 
+const STOCK_STYLE: Record<StockKind, string> = {
+  in_stock: "bg-[#DCFCE7] text-[#166534]",
+  low: "bg-[#FEF3C7] text-[#92400E]",
+  out_of_stock: "bg-[#FEE2E2] text-[#991B1B]",
+  unclassified: "bg-[#F1F5F9] text-[#475569]",
+  unknown: "",
+}
+
+/** Pharmacy stock for one prescribed medicine, with one-click close names when it is missing or unclassified. Information only. */
+const StockBadge = React.memo(function StockBadge({
+  name,
+  strength,
+  quantity,
+  onPick,
+}: {
+  name: string
+  strength?: string
+  quantity: number
+  onPick: (name: string) => void
+}) {
+  const status = useMemo(() => {
+    if (!name.trim()) return null
+    const query = strength && !name.includes(strength) ? `${name} ${strength}` : name
+    return stockStatusFor(
+      findMatchingMedicine({ medicineName: query, strength }, PharmacyDatabase.getMedicines(), PharmacyDatabase.getBatches()),
+      quantity,
+    )
+  }, [name, strength, quantity])
+  if (!status || status.kind === "unknown" || status.kind === "in_stock") {
+    return status?.kind === "in_stock" ? (
+      <span className={`mt-0.5 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${STOCK_STYLE.in_stock}`}>{status.label}</span>
+    ) : null
+  }
+  return (
+    <div className="mt-0.5 flex flex-wrap items-center gap-1">
+      <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${STOCK_STYLE[status.kind]}`}>{status.label}</span>
+      {status.suggestions.length > 0 && <span className="text-[10px] text-[#64748B]">Use:</span>}
+      {status.suggestions.map((sugg) => (
+        <button
+          key={sugg}
+          type="button"
+          onClick={() => onPick(sugg)}
+          className="rounded border border-[#CBD5E1] bg-white px-1.5 py-0.5 text-[10px] font-semibold text-[#1E3A8A] hover:bg-[#EFF6FF] cursor-pointer"
+        >
+          {sugg}
+        </button>
+      ))}
+    </div>
+  )
+})
+
 /** One destination on the review screen: what it gets, whether it has it yet. */
 function DispatchHalf({
   title,
@@ -6343,6 +6659,7 @@ function DispatchHalf({
   emptyLabel,
   note,
   onSend,
+  busy,
 }: {
   title: string
   destination: string
@@ -6354,6 +6671,7 @@ function DispatchHalf({
   emptyLabel: string
   note?: string
   onSend: () => void
+  busy?: boolean
 }) {
   const palette =
     tone === "emerald"
@@ -6391,7 +6709,7 @@ function DispatchHalf({
         </div>
       ) : pending ? (
         <div className="mt-auto pt-1">
-          <Btn variant="primary" size="sm" onClick={onSend}>
+          <Btn variant="primary" size="sm" disabled={busy} onClick={onSend}>
             Send to {destination.split(" → ")[0].toLowerCase()} →
           </Btn>
         </div>

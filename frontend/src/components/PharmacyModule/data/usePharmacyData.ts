@@ -661,6 +661,8 @@ export function usePharmacyData() {
         time: (p as any).prescribedAt || (p.createdAt ? new Date(p.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true }) : p.arrivalTime || (p as any).time || ""),
         rawItems: Array.isArray(p.items) ? p.items : [],
         verificationNotes: p.verificationNotes || "",
+        sourceType: p.sourceType,
+        serverRecord: p.serverRecord,
         imageUrl: p.imageUrl,
         createdAt: p.createdAt,
       }))
