@@ -8,6 +8,7 @@
     "prebuild": "node scripts/copy-dictionaries.mjs",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
+    "typecheck:baseline": "node scripts/check-typecheck.mjs",
     "preview": "vite preview",
     "format": "oxfmt",
     "start": "node server/prod.mjs",
