@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 !deploy/.env.example
+!deploy/.env.prod.example
 
 # live data - never commit patient information
 backend/.pgdata/
