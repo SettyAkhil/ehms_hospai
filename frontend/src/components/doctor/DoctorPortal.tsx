@@ -445,7 +445,7 @@ export default function DoctorPortal({
       cancelled = true
       clearTimeout(timer)
     }
-  }, [sheetText, sheetMode])
+  }, [sheetText, sheetMode, selectedEncounterId])
 
   const notifications = useMemo(
     () => DoctorPortalDatabase.getNotifications(doctor.id),
@@ -512,6 +512,10 @@ export default function DoctorPortal({
     [selected, revision],
   )
 
+  // Work that finishes later (reading a sheet, transcribing, checking, sending) must not land on whichever patient is open by then.
+  const visitRef = useRef<string | undefined>(undefined)
+  visitRef.current = selected?.encounterId
+
   const consultation: ConsultationRecord | undefined = useMemo(
     () =>
       selected
@@ -568,11 +572,12 @@ export default function DoctorPortal({
   const handleTranscript = useCallback(
     (turns: TranscriptTurn[], durationSeconds?: number) => {
       const seconds = durationSeconds ?? voiceDuration
+      persistVoice(turns, seconds)   // always saved to the visit it was recorded for
+      if (visitRef.current !== selected?.encounterId) return
       setTranscript(turns)
       if (durationSeconds !== undefined) setVoiceDuration(durationSeconds)
-      persistVoice(turns, seconds)
     },
-    [persistVoice, voiceDuration],
+    [persistVoice, voiceDuration, selected?.encounterId],
   )
 
   // Recomputed on data changes and at most twice a minute, not on every clock
@@ -764,6 +769,7 @@ export default function DoctorPortal({
     setError(null)
     setSheetMode("upload")
 
+    const visit = selected?.encounterId
     let attachment: UploadedRx
     try {
       const { dataUrl, kind } = await readPrescriptionFile(file)
@@ -775,6 +781,7 @@ export default function DoctorPortal({
         kind,
       }
     } catch (err) {
+      if (visitRef.current !== visit) return
       setError(
         err instanceof Error
           ? `${file.name} could not be read: ${err.message}`
@@ -783,7 +790,8 @@ export default function DoctorPortal({
       return
     }
 
-    setUploadedRx(attachment)
+    const stillOpen = visitRef.current === visit
+    if (stillOpen) setUploadedRx(attachment)
     if (consultation) {
       DoctorPortalDatabase.updateConsultation(consultation.id, {
         uploadedPrescription: {
@@ -792,7 +800,7 @@ export default function DoctorPortal({
         },
       })
     }
-    await runSplitOn({ source: "upload", attachment })
+    if (stillOpen) await runSplitOn({ source: "upload", attachment })
   }
 
   const handleWhiteboardCommit = useCallback(
@@ -946,12 +954,16 @@ function rescueShortFormMedications(
         result = { ...result, medications: mergedMedications }
       }
 
-      setSplit(result)
-      setMedications(result.medications)
-      setLabTests(result.labTests)
-      if (result.diagnosis) setDiagnosis(result.diagnosis)
-      if (result.advice) setAdvice(result.advice)
-      if (result.ocrText && !sheetText.trim()) setSheetText(result.ocrText)
+      // Saved to the visit the sheet belongs to; shown only if that visit is still open.
+      const stillOpen = visitRef.current === selected.encounterId
+      if (stillOpen) {
+        setSplit(result)
+        setMedications(result.medications)
+        setLabTests(result.labTests)
+        if (result.diagnosis) setDiagnosis(result.diagnosis)
+        if (result.advice) setAdvice(result.advice)
+        if (result.ocrText && !sheetText.trim()) setSheetText(result.ocrText)
+      }
 
       DoctorPortalDatabase.updateConsultation(consultation.id, {
         rawText: result.ocrText || sheetText,
@@ -963,6 +975,7 @@ function rescueShortFormMedications(
         labTests: result.labTests,
         unclassified: result.unclassified,
       })
+      if (!stillOpen) return null
 
       if (result.degradedReason) setError(result.degradedReason)
       // A split that read nothing leaves the doctor on the sheet, where the fix
@@ -975,6 +988,7 @@ function rescueShortFormMedications(
       }
       return result
     } catch (err) {
+      if (visitRef.current !== selected.encounterId) return null
       setError(
         err instanceof Error
           ? err.message
@@ -1193,8 +1207,8 @@ function rescueShortFormMedications(
     setAllergyBusy(true)
     setAllergyError(null)
     const entry = await addAllergy(targetUmr, text, severity)
-    if (selectedUmrRef.current !== targetUmr) return
     setAllergyBusy(false)
+    if (selectedUmrRef.current !== targetUmr) return
     setNoKnownAllergy(false)
     setAllergies((prev) => (prev.some((e) => e.text.toLowerCase() === entry.text.toLowerCase()) ? prev : [...prev, entry]))
   }
@@ -1202,7 +1216,9 @@ function rescueShortFormMedications(
   const handleRemoveAllergy = async (entry: AllergyEntry) => {
     if (!selected) return
     setAllergyError(null)
-    if (!(await removeAllergy(selected.umr, entry))) {
+    const targetUmr = selected.umr
+    if (!(await removeAllergy(targetUmr, entry))) {
+      if (selectedUmrRef.current !== targetUmr) return
       setAllergyError(`${entry.text} could not be removed from the record. Try again.`)
       return
     }
@@ -1217,6 +1233,7 @@ function rescueShortFormMedications(
     // The acknowledgement counts only once the audit trail has it.
     const saved = await recordOverride(smartRxPatient, alert, { reasonCode, reasonText }, version)
     setAckBusy(null)
+    if (visitRef.current !== smartRxPatient.encounterId) return   // alert ids repeat between patients
     if (!saved.ok) {
       setAckError(`The acknowledgement could not be saved (${saved.message}). Try again.`)
       return
@@ -1230,6 +1247,7 @@ function rescueShortFormMedications(
   const clearanceTokenRef = useRef<string | undefined>(undefined)
   // Shown when the safety check could not run: medicines go only with a written reason, which is audited.
   const [engineDown, setEngineDown] = useState<null | {
+    visit: string   // the dialog and its medicines belong to this visit only
     message: string
     targets: DispatchTargets
     override?: { medications: typeof medications; labTests: typeof labTests }
@@ -1263,7 +1281,13 @@ function rescueShortFormMedications(
         }
       }
       if (smartRxPatient && !onlyInvestigations && meds.length) {
+        const movedOn = () => {
+          if (visitRef.current === smartRxPatient.encounterId) return false
+          toast.error(`Nothing was sent for ${selected?.patientName}: another patient was opened while the safety check ran.`)
+          return true
+        }
         const outcome = await smartRx.evaluateNow(smartRxPatient, override?.medications ?? medications)
+        if (movedOn()) return
         const waiting = unacknowledgedCriticals(outcome ?? undefined, acks)
         if (waiting.length) {
           setRefDrawer("safety")
@@ -1274,6 +1298,7 @@ function rescueShortFormMedications(
         }
         // The server checks again on its own and signs the clearance the pharmacy API requires.
         const clearance = await requestClearance(smartRxPatient, override?.medications ?? medications, engineUnavailableReason)
+        if (movedOn()) return
         if (clearance.kind === "blocked") {
           setRefDrawer("safety")
           setError("The server found critical medication safety alerts that are not acknowledged. Open the Clinical Safety Check panel.")
@@ -1281,7 +1306,7 @@ function rescueShortFormMedications(
         }
         if (clearance.kind === "engine_unavailable" || clearance.kind === "error") {
           setEngineReason("")
-          setEngineDown({ message: clearance.message, targets, override })
+          setEngineDown({ visit: smartRxPatient.encounterId ?? "", message: clearance.message, targets, override })
           return
         }
         clearanceTokenRef.current = clearance.token
@@ -1294,7 +1319,7 @@ function rescueShortFormMedications(
     }
   }
 
-  const engineDownDialog = engineDown && (
+  const engineDownDialog = engineDown && engineDown.visit === (selected?.encounterId ?? "") && (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4" role="dialog" aria-label="Safety check did not run">
       <div className="w-full max-w-[460px] rounded-xl bg-white p-4 shadow-2xl space-y-3">
         <h3 className="text-[14px] font-bold text-[#991B1B]">The medication safety check did not run</h3>
@@ -1472,6 +1497,7 @@ function rescueShortFormMedications(
     const enc = db.getEncounters().find((e) => e.id === selected.encounterId)
     setTimelineLoading(true)
     const events = await DoctorPortalDatabase.fetchVisitTimeline((enc as any)?.dbAppointmentId)
+    if (visitRef.current !== selected.encounterId) return
     setTimelineEvents(events)
     setTimelineKey((k) => k + 1)
     setTimelineLoading(false)
@@ -1673,8 +1699,10 @@ function rescueShortFormMedications(
       smartrxAcks: acks,
       disposition,
     })
+    const stillOpen = () => visitRef.current === selected.encounterId
+    const fail = (message: string) => (stillOpen() ? setError(message) : toast.error(`${selected.patientName}: ${message}`))
     if (!serverSyncRes.ok) {
-      setError(serverSyncRes.error || "The server did not accept the consultation.")
+      fail(serverSyncRes.error || "The server did not accept the consultation.")
       return
     }
     if ((currentEnc as any)?.dbAppointmentId != null) {
@@ -1683,15 +1711,15 @@ function rescueShortFormMedications(
         disposition,
       )
       if (!dispRes.ok) {
-        setError(dispRes.error || "The server did not accept the disposition.")
+        fail(dispRes.error || "The server did not accept the disposition.")
         return
       }
     }
 
     const result = dispatchConsultation(saved, doctor, targets, clearanceTokenRef.current)
-    setDispatchResult(result)
+    if (stillOpen()) setDispatchResult(result)
     if (result.errors.length) {
-      setError(result.errors.join(" "))
+      fail(result.errors.join(" "))
     } else {
       // Ensure consultation is cleanly marked complete and moves patient out of active queue
       try {
@@ -1705,6 +1733,7 @@ function rescueShortFormMedications(
         duration: 4000,
         id: `consultation-done-${selected.encounterId}`,
       })
+      if (!stillOpen()) return
       resetSheet()
       setSelectedEncounterId(null)
       leaveBoard()

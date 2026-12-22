@@ -77,32 +77,15 @@ def record_note_audit(
 
 
 def invalidate_encounter_reviews(cur, hospital_id: str, encounter_id: str | None, patient_id: str) -> list[str]:
-    """Mark any existing AI case reviews for this patient/encounter as stale when clinical facts change."""
-    invalidated: list[str] = []
-    try:
-        if encounter_id:
-            cur.execute(
-                """UPDATE smartrx.ai_review_session
-                   SET status = 'superseded'
-                   WHERE hospital_id = %s AND patient_id = %s AND encounter_id = %s AND status <> 'superseded'
-                   RETURNING session_id""",
-                (hospital_id, str(patient_id), str(encounter_id)),
-            )
-        else:
-            cur.execute(
-                """UPDATE smartrx.ai_review_session
-                   SET status = 'superseded'
-                   WHERE hospital_id = %s AND patient_id = %s AND status <> 'superseded'
-                   RETURNING session_id""",
-                (hospital_id, str(patient_id)),
-            )
-        invalidated = [str(r[0]) for r in cur.fetchall()]
-    except Exception:
-        try:
-            cur.connection.rollback()
-        except Exception:
-            pass
-    return invalidated
+    """Mark this patient's current AI reviews stale when clinical facts change: those of the visit and those tied to no visit.
+    A failure is raised, not swallowed: a fact must not change while the reviews made without it stay current."""
+    sql = "UPDATE smartrx.ai_review_session SET status = 'stale' WHERE hospital_id = %s AND patient_id = %s AND status = 'current'"
+    params = [hospital_id, str(patient_id)]
+    if encounter_id:
+        sql += " AND (encounter_id = %s OR encounter_id IS NULL)"
+        params.append(str(encounter_id))
+    cur.execute(sql + " RETURNING id", params)
+    return [str(r[0]) for r in cur.fetchall()]
 
 
 def reconcile_fact(

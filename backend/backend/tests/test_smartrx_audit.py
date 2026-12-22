@@ -20,7 +20,7 @@ def clean(db, owner_cursor):
 
 
 def override(**kw):
-    base = {"patient_id": PATIENT, "encounter_id": "ENC-1", "alert_id": "allergy-0-PENICILLIN", "check": "allergy", "severity": "critical",
+    base = {"patient_id": PATIENT, "encounter_id": "ENC-AUDIT-1", "alert_id": "allergy-0-PENICILLIN", "check": "allergy", "severity": "critical",
             "drug_name": "Augmentin 625", "rule_set_version": "2026.11.24-abc", "reason_code": "benefit_outweighs_risk"}
     base.update(kw)
     return base
@@ -29,13 +29,13 @@ def override(**kw):
 def test_every_evaluation_is_logged_with_alert_metadata_only(client, clean):
     cur = clean
     body = authed(client).post("/api/smartrx/evaluate", json={
-        "patient_id": PATIENT, "encounter_id": "ENC-1", "patient_allergies": "penicillin",
+        "patient_id": PATIENT, "encounter_id": "ENC-AUDIT-1", "patient_allergies": "penicillin",
         "items": [{"medicine": "Augmentin 625"}]}).get_json()
     assert body["has_critical"] is True
     cur.execute("""SELECT hospital_id, user_id, encounter_id, check_status, item_count, critical_count, alerts, input_sha256, rule_set_version
                    FROM smartrx.evaluation_log WHERE patient_id = %s""", (PATIENT,))
     hospital, user, enc, status, items, criticals, alerts, digest, version = cur.fetchone()
-    assert (hospital, user, enc, items) == (1, "tester", "ENC-1", 1) and criticals >= 1 and len(digest) == 64
+    assert (hospital, user, enc, items) == (1, "tester", "ENC-AUDIT-1", 1) and criticals >= 1 and len(digest) == 64
     assert version == body["rule_set_version"] and status == body["check_status"]
     assert all(set(a) == {"id", "check", "severity", "drug_name", "provenance", "source_ref"} for a in alerts)   # nothing clinical beyond the alert
     cur.execute("SELECT alerts::text FROM smartrx.evaluation_log WHERE patient_id = %s", (PATIENT,))
@@ -60,10 +60,10 @@ def test_override_is_recorded_listed_and_hospital_scoped(client, clean, owner_cu
     assert c.get(f"/api/smartrx/overrides?patient_id={PATIENT}").get_json()["items"] == []
     res = c.post("/api/smartrx/overrides", json=override())
     assert res.status_code == 201 and res.get_json()["alert_id"] == "allergy-0-PENICILLIN"
-    c.post("/api/smartrx/overrides", json=override(encounter_id="ENC-2", alert_id="renal-1-0", reason_code="other", reason_text="Dialysis patient, nephrology agrees"))
+    c.post("/api/smartrx/overrides", json=override(encounter_id="ENC-AUDIT-2", alert_id="renal-1-0", reason_code="other", reason_text="Dialysis patient, nephrology agrees"))
     both = c.get(f"/api/smartrx/overrides?patient_id={PATIENT}").get_json()["items"]
     assert len(both) == 2 and both[0]["by"] == "tester"
-    one = c.get(f"/api/smartrx/overrides?patient_id={PATIENT}&encounter_id=ENC-1").get_json()["items"]
+    one = c.get(f"/api/smartrx/overrides?patient_id={PATIENT}&encounter_id=ENC-AUDIT-1").get_json()["items"]
     assert [o["alert_id"] for o in one] == ["allergy-0-PENICILLIN"]
     owner_cursor.execute("UPDATE smartrx.alert_override SET hospital_id = 99 WHERE patient_id = %s", (PATIENT,))      # the administrator moves them
     assert c.get(f"/api/smartrx/overrides?patient_id={PATIENT}").get_json()["items"] == []     # another hospital's rows are invisible

@@ -148,6 +148,9 @@ def evaluate_prescription():
     if shadow and not _is_rule_reviewer():
         return jsonify({"status": "forbidden", "error": "Shadow mode previews draft rules and is limited to rule reviewers."}), 403
 
+    refused = _other_patients_visit(payload)
+    if refused:
+        return refused
     hospital_id = current_hospital_id()
     started = time.perf_counter()
     with get_connection(autocommit=True) as conn:   # one connection for the check and its audit record
@@ -265,6 +268,9 @@ def record_override():
         data = validate_override(request.get_json(silent=True))
     except ValidationError as exc:
         return _bad_request(exc)
+    refused = _other_patients_visit(data)
+    if refused:
+        return refused
     hospital_id = current_hospital_id()
     user = g.current_user
     with get_connection() as conn:
@@ -300,6 +306,9 @@ def record_intervention():
         data = validate_intervention(request.get_json(silent=True))
     except ValidationError as exc:
         return _bad_request(exc)
+    refused = _other_patients_visit(data)
+    if refused:
+        return refused
     with get_connection() as conn:
         cur = conn.cursor()
         _audit_intervention(cur, current_hospital_id(), g.current_user, data, data["action"], data["replacement_drug"])
@@ -337,12 +346,16 @@ def request_clearance():
         payload = validate_evaluate(body)
     except ValidationError as exc:
         return _bad_request(exc)
+    refused = _other_patients_visit(payload)
+    if refused:
+        return refused
     hospital_id = current_hospital_id()
     user = g.current_user
     user_key = user.get("username") or user.get("id")
+    visit = payload.get("encounter_id")
     basis = clearance_mod.evaluated_names(payload["items"])
     if not payload["items"]:
-        return jsonify({"cleared": True, "token": clearance_mod.issue(hospital_id, user_key, payload["patient_id"], basis), "blocking": []})
+        return jsonify({"cleared": True, "token": clearance_mod.issue(hospital_id, user_key, payload["patient_id"], basis, visit), "blocking": []})
 
     with get_connection() as conn:
         cur = conn.cursor()
@@ -366,7 +379,7 @@ def request_clearance():
     if blocking:
         return jsonify({"cleared": False, "blocking": blocking, "rule_set_version": result.get("rule_set_version")})
     return jsonify({"cleared": True, "blocking": [], "rule_set_version": result.get("rule_set_version"),
-                    "token": clearance_mod.issue(hospital_id, user_key, payload["patient_id"], basis)})
+                    "token": clearance_mod.issue(hospital_id, user_key, payload["patient_id"], basis, visit)})
 
 
 def _clearance_without_engine(conn, cur, body, payload, hospital_id, user, user_key, basis):
@@ -381,7 +394,7 @@ def _clearance_without_engine(conn, cur, body, payload, hospital_id, user, user_
     _audit_intervention(cur, hospital_id, user, data, "ENGINE_UNAVAILABLE_OVERRIDE")
     conn.commit()
     return jsonify({"cleared": True, "engine_unavailable": True, "blocking": [],
-                    "token": clearance_mod.issue(hospital_id, user_key, payload["patient_id"], basis)})
+                    "token": clearance_mod.issue(hospital_id, user_key, payload["patient_id"], basis, payload.get("encounter_id"))})
 
 
 @smartrx_bp.route("/api/smartrx/timeline", methods=["GET"])
@@ -470,17 +483,29 @@ def _patient_in_hospital(cur, patient_id, hospital_id):
 
 
 def _verify_encounter_patient_ownership(cur, hospital_id, patient_id, encounter_id):
-    """Verify that encounter_id (if present in appointments) belongs to patient_id and hospital_id."""
-    if not patient_id or not encounter_id:
+    """False when the server holds this visit under a different patient. Visit ids the server never issued (made offline, or by
+    another module) cannot be checked here and are allowed through."""
+    number = clearance_mod.visit_number(encounter_id)
+    if not patient_id or number is None:
         return True
-    cur.execute(
-        "SELECT patient_id FROM appointments WHERE encounter_id = %s AND hospital_id = %s LIMIT 1",
-        (str(encounter_id), hospital_id),
-    )
+    cur.execute("SELECT patient_id FROM encounters WHERE id = %s AND hospital_id = %s", (number, hospital_id))
     row = cur.fetchone()
     if row is not None and str(row[0]) != str(patient_id):
         return False
     return True
+
+
+def _other_patients_visit(body):
+    """A 409 answer when the request pairs a patient with someone else's visit, otherwise None."""
+    body = body if isinstance(body, dict) else {}
+    patient_id, encounter_id = str(body.get("patient_id") or "").strip(), body.get("encounter_id")
+    if not patient_id or clearance_mod.visit_number(encounter_id) is None:
+        return None
+    with get_connection(autocommit=True) as conn:
+        if _verify_encounter_patient_ownership(conn.cursor(), current_hospital_id(), patient_id, encounter_id):
+            return None
+    logger.warning("SmartRx: refused a request that paired a visit with the wrong patient")
+    return jsonify({"error": "Encounter does not belong to selected patient"}), 409
 
 
 def _entry_json(row):
@@ -983,6 +1008,14 @@ def smartrx_decisions():
         justification = str(data.get("justification") or "").strip()
         if decision in ("modify", "reject") and len(justification) < 3:
             return jsonify({"status": "error", "error": "Clinical justification is required for modify or reject."}), 400
+        refused = _other_patients_visit(data)
+        if refused:
+            return refused
+        if data.get("review_id"):
+            cur.execute("SELECT patient_id FROM smartrx.ai_review_session WHERE id::text = %s AND hospital_id = %s", (str(data["review_id"]), hospital_id))
+            review = cur.fetchone()
+            if review and review[0] not in ("unknown", str(data.get("patient_id") or "")):
+                return jsonify({"error": "That review belongs to a different patient"}), 409
         user = getattr(g, "current_user", None) or {}
         cur.execute("""
             INSERT INTO smartrx.doctor_decision_log
@@ -1410,14 +1443,9 @@ def smartrx_ai_review():
     """Non-blocking clinical pharmacology review for any medicine typed by the doctor."""
     body = request.get_json(silent=True) or {}
     ai_started, ai_prompt_hash = time.perf_counter(), None
-    req_patient_id = str(body.get("patient_id") or "").strip()
-    req_encounter_id = str(body.get("encounter_id") or "").strip()
-    if req_patient_id and req_encounter_id:
-        hospital_id = current_hospital_id()
-        with get_connection(autocommit=True) as conn:
-            cur = conn.cursor()
-            if not _verify_encounter_patient_ownership(cur, hospital_id, req_patient_id, req_encounter_id):
-                return jsonify({"error": "Encounter does not belong to selected patient"}), 409
+    refused = _other_patients_visit(body)
+    if refused:
+        return refused
     items = body.get("items") or []
     if not isinstance(items, list) or not items:
         return jsonify({"status": "ok", "overall_summary": "", "items": []})
@@ -1554,6 +1582,9 @@ def smartrx_case_review():
     hospital_id = current_hospital_id()
     if not [m for m in (body.get("medicines") or []) if isinstance(m, dict) and str(m.get("medicine") or "").strip()]:
         return jsonify(pipeline.empty_report())
+    refused = _other_patients_visit(body)
+    if refused:
+        return refused
 
     if body.get("async") is True or async_review.should_use_async():
         with get_connection(autocommit=True) as conn:
@@ -1612,19 +1643,28 @@ def _save_review_session(hospital_id, body, prompt, prompt_hash, out, ai_status,
         snapshot = (meta or {}).get("snapshot")
         with get_connection(autocommit=True) as conn:
             cur = conn.cursor()
+            # a review is as old as its request: one that started earlier and finishes later must not replace a newer one
+            age = max(0.0, time.perf_counter() - started)
+            status = "current"
             if patient_id:
-                cur.execute("UPDATE smartrx.ai_review_session SET status = 'stale' WHERE hospital_id = %s AND patient_id = %s AND encounter_id IS NOT DISTINCT FROM %s AND status = 'current'",
-                            (hospital_id, patient_id, encounter_id))
+                same_visit = "hospital_id = %s AND patient_id = %s AND encounter_id IS NOT DISTINCT FROM %s"
+                cur.execute(f"SELECT 1 FROM smartrx.ai_review_session WHERE {same_visit} AND created_at > NOW() - make_interval(secs => %s) LIMIT 1",
+                            (hospital_id, patient_id, encounter_id, age))
+                if cur.fetchone():
+                    status = "stale"
+                else:
+                    cur.execute(f"UPDATE smartrx.ai_review_session SET status = 'stale' WHERE {same_visit} AND status = 'current'",
+                                (hospital_id, patient_id, encounter_id))
             cur.execute(
                 """INSERT INTO smartrx.ai_review_session (id, hospital_id, user_id, patient_id, encounter_id, context_sha256, rule_set_version, engine_version,
-                       ai_model, ai_status, ai_latency_ms, snapshot, report, context_snapshot, validation_rejects, async_job_id)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s, %s)""",
+                       ai_model, ai_status, ai_latency_ms, snapshot, report, context_snapshot, validation_rejects, async_job_id, status, created_at)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s, %s, %s, NOW() - make_interval(secs => %s))""",
                 (session_id, hospital_id, str(user.get("username") or user.get("id") or "")[:60], patient_id or "unknown", encounter_id,
                  prompt_hash or hashlib.sha256(json.dumps(body.get("medicines") or [], sort_keys=True).encode()).hexdigest(),
                  rule_set_version, ENGINE_VERSION, model, ai_status, int((time.perf_counter() - started) * 1000),
                  json.dumps({"prompt": prompt}), json.dumps({k: v for k, v in out.items() if k != "session_id"}, default=str),
                  json.dumps(snapshot, default=str) if snapshot else None, (meta or {}).get("validation_rejects", 0),
-                 session_id if ai_status == "pending" else None))
+                 session_id if ai_status == "pending" else None, status, age))
         return session_id
     except Exception as exc:  # noqa: BLE001
         logger.warning("could not store the AI review session: %s", exc)
