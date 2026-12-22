@@ -37,8 +37,15 @@ PASSWORD = "Zx9!kQ2#mV7pLw"
 ALL_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 
+def _hospital_now():
+    """Slots are read in the hospital's time (IST), whatever timezone the test machine is in."""
+    from services.doctor_availability_service import get_hospital_now
+
+    return get_hospital_now()
+
+
 def _hhmm(delta_minutes=0):
-    return (datetime.datetime.now() + datetime.timedelta(minutes=delta_minutes)).strftime("%H:%M")
+    return (_hospital_now() + datetime.timedelta(minutes=delta_minutes)).strftime("%H:%M")
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -165,7 +172,7 @@ def test_only_active_doctors_can_be_booked(app_client, admin_client):
     appointment = {
         "patient_name": "Test Patient",
         "visit_type": "OP",
-        "appointment_date": datetime.date.today().isoformat(),
+        "appointment_date": _hospital_now().date().isoformat(),
         "doctor_name": name,
         "department": "General Medicine",
         "patient_gender": "Male",
