@@ -158,33 +158,7 @@ export default function ResultEntryView({ initialOrder, initialTest, onComplete 
     ])
   }
 
-  const handleAutoFillNormalValues = () => {
-    if (!testDefinition) return
-    const normalValues: Record<string, LabParameterResult> = {}
-    testDefinition.parameters.forEach((param) => {
-      let defaultVal = param.defaultValue || ""
-      if (!defaultVal && param.referenceRange) {
-        if (param.referenceRange.low !== undefined && param.referenceRange.high !== undefined) {
-          const mid = (param.referenceRange.low + param.referenceRange.high) / 2
-          defaultVal = String(Number.isInteger(mid) ? mid : mid.toFixed(1))
-        } else if (param.referenceRange.text) {
-          defaultVal = param.referenceRange.text.split("-")[0]?.trim() || "Normal"
-        }
-      }
-      normalValues[param.name] = {
-        value: defaultVal || "Normal",
-        unit: param.unit || "",
-        referenceRange: param.referenceRange
-          ? (param.referenceRange.low !== undefined && param.referenceRange.high !== undefined
-              ? `${param.referenceRange.low} - ${param.referenceRange.high}`
-              : param.referenceRange.text || "")
-          : "",
-        flag: "",
-      }
-    })
-    setParamValues(normalValues)
-    showToast("Filled standard physiological reference values!")
-  }
+  // Bulk auto-fill of clinical/diagnostic values is disabled for patient safety.
 
   const handleRemoveCultureRow = (index: number) => {
     if (!isOrderPaid) return
@@ -383,16 +357,6 @@ export default function ResultEntryView({ initialOrder, initialTest, onComplete 
                   Test Parameter Observations
                 </span>
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleAutoFillNormalValues}
-                    disabled={!isOrderPaid}
-                    className="px-2.5 py-1 bg-purple-50 hover:bg-purple-100 text-[#7552B8] border border-purple-200 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
-                    title="Automatically fill normal baseline values for rapid entry"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>Auto-Fill Normal Values</span>
-                  </button>
                   <span className="text-[11px] text-slate-400">Biological Reference Ranges Verified</span>
                 </div>
               </div>

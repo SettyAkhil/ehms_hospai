@@ -21,6 +21,7 @@ import { apiFetch } from "../lib/api"
 import { RoleDatabase, ALL_SYSTEM_MODULES } from "../services/roleDb"
 import { HospAILogo } from "./HospAILogo"
 import { KalpraLogo } from "./KalpraLogo"
+import MfaModal from "./auth/MfaModal"
 import "./Login.css"
 
 interface LoginRoleOption {
@@ -167,7 +168,6 @@ export function loginUserFromAuthenticated(
   // would misclassify (or over-grant) any real staff account that happens to
   // contain "admin" in its name or ID.
   const isSystemAdmin =
-    authenticated.username?.toLowerCase() === "admin" ||
     authenticated.user_type === "admin" ||
     accessRole === "owner" ||
     assignedRole === "ROLE_ADMIN" ||
@@ -299,6 +299,11 @@ function writeLastRole(roleId: string | null) {
 
 export default function Login({ onLogin }: LoginProps) {
   const [step, setStep] = useState<"role" | "credentials">("role")
+  const [mfaPrompt, setMfaPrompt] = useState<{
+    mode: "challenge" | "enroll"
+    mfaToken: string
+    roleIdToSend: string | null
+  } | null>(null)
   const [user, setUser] = useState("")
   const [pass, setPass] = useState("")
   const [userReadOnly, setUserReadOnly] = useState(true)
@@ -491,7 +496,13 @@ export default function Login({ onLogin }: LoginProps) {
     try {
       let authenticated: AuthenticatedUser | undefined
       try {
-        const response = await apiFetch<{ user?: AuthenticatedUser; error?: string }>("/api/auth/login", {
+        const response = await apiFetch<{
+          user?: AuthenticatedUser
+          mfa_required?: boolean
+          mfa_enroll_required?: boolean
+          mfa_token?: string
+          error?: string
+        }>("/api/auth/login", {
           method: "POST",
           body: JSON.stringify({
             username,
@@ -502,6 +513,14 @@ export default function Login({ onLogin }: LoginProps) {
         })
         if (response?.error) {
           throw Object.assign(new Error(response.error), { status: 401 })
+        }
+        if ((response?.mfa_required || response?.mfa_enroll_required) && response?.mfa_token) {
+          setMfaPrompt({
+            mode: response.mfa_required ? "challenge" : "enroll",
+            mfaToken: response.mfa_token,
+            roleIdToSend,
+          })
+          return
         }
         authenticated = response?.user
       } catch (backendErr: any) {
@@ -981,6 +1000,22 @@ export default function Login({ onLogin }: LoginProps) {
           </div>
         </div>
       </div>
+
+      {mfaPrompt && (
+        <MfaModal
+          mode={mfaPrompt.mode}
+          mfaToken={mfaPrompt.mfaToken}
+          onSuccess={(authUser) => {
+            writeLastRole(rememberDevice ? mfaPrompt.roleIdToSend : null)
+            setMfaPrompt(null)
+            onLogin(loginUserFromAuthenticated(authUser))
+          }}
+          onCancel={() => {
+            setMfaPrompt(null)
+            setPass("")
+          }}
+        />
+      )}
     </div>
   )
 }

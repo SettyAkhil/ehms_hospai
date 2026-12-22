@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react"
+import React, { useState, useEffect, useRef } from "react"
 import DictationTextarea from "./voice/DictationTextarea"
 import { useLiveDoctorAvailability } from "../services/doctorLiveAvailability"
 import { opRegistrationFee, opConsultationFee } from "../services/opFees"
@@ -6,7 +6,7 @@ import { BillingDatabase } from "../services/billingDb"
 import { PriceMaster } from "../services/priceMaster"
 import { Icon } from "./icons"
 import { StatusBadge, Btn, Input } from "./shared"
-import { db, DBPatient, DBOPEncounter, hasRecordedVitals } from "../services/db"
+import { db, DBPatient, DBOPEncounter, hasRecordedVitals, isHeldForPayment } from "../services/db"
 import { getDoctorMaster, getBookableDoctors, getDoctorConsultationFee, availabilityOf, type MasterDoctor } from "../services/doctorMaster"
 import { HospAILogo } from "./HospAILogo"
 import { useBranding } from "./branding/DocumentBranding"
@@ -343,8 +343,9 @@ export default function OPWorkflow({
       toast.error("Please register the patient first.")
       return
     }
-    if (targetId) {
-      db.callToNurseStation(targetId, "OP Reception")
+    if (targetId && isHeldForPayment(db.callToNurseStation(targetId, "OP Reception"))) {
+      toast.error("Consultation fee not paid yet. Collect it at Billing before calling this patient.")
+      return
     }
     notifyPatientCalledToNurse(enc || patient, "OP Nurse Station", "Room 102")
     setDbEncounters(db.getEncounters())
@@ -2984,7 +2985,7 @@ export default function OPWorkflow({
       <div class="meta-col">
         <div class="label">Attending Doctor</div>
         <div class="value">${patient.assignedDoctor || "Duty Doctor"}</div>
-        <div class="sub">${patient.room || "Room 101"}</div>
+        <div class="sub">${patient.room || ""}</div>
       </div>
     </div>
 

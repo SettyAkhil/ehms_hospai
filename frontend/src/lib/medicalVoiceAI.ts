@@ -1,3 +1,5 @@
+import { findSymptoms, looksLikeDialogue, splitNote, symptomsNamed, type NoteSection, type SymptomMention } from "./clinicalNote"
+import { contextConflicts, describeReaction, findClaimedDemographics, findCurrentMedicines, findDrugReactions, findPastConditions, withoutDrugReactions, type ContextConflict, type DrugReaction } from "./clinicalFacts"
 /**
  * Consultation voice engine: transcription clean-up, speaker separation and the
  * clinical note summary built from what was actually said in the room.
@@ -42,6 +44,10 @@ export interface TranscriptTurn {
   /** The phrases or acoustic cues that decided the speaker, shown in the UI as the reason. */
   cues: string[]
   languageCode: string
+  /** Set when the turn came from a written note: which part of the note it is. */
+  section?: NoteSection
+  /** A doctor's question that asks about symptoms the wording alone would not reveal (a question the AI review proposed). */
+  asks?: string[]
   /** Acoustic voice-style features captured for this utterance, used for adaptive speaker learning. */
   voiceFeatures?: VoiceStyleFeatures
 }
@@ -71,6 +77,21 @@ export interface ConsultationNoteSummary {
 
   chiefComplaint: string
   historyOfPresentIllness: string
+  /** Symptoms the note says the patient does NOT have. A symptom not mentioned at all is treated as not present. */
+  deniedSymptoms: string[]
+  /** Denials read across a comma ("No fever, cough"): recorded as absent, but the doctor should confirm them. */
+  symptomsToConfirm: string[]
+  allergiesMentioned: string[]
+  pastHistory: string[]
+  /** Reactions to medicines the patient describes. Each is patient-reported and unconfirmed until the doctor confirms it. */
+  drugReactions: DrugReaction[]
+  /** Medicines the patient says they already take. */
+  currentMedicines: string[]
+  /** What the patient said about themselves: where it disagrees with the record, the doctor must confirm the right patient. */
+  claimed: { age?: number ;weightKg?: number }
+  /** What a written note said about medicines and tests. The prescription sheet remains the source for orders. */
+  medicinesMentioned: string[]
+  investigationsMentioned: string[]
   /** Symptoms recognised in the patient's own words, with onset where stated. */
   symptoms: RecognisedSymptom[]
   patientReported: string[]
@@ -653,6 +674,8 @@ export function buildTurn(
     atMs: number
     previousSpeaker?: Speaker
     forcedSpeaker?: Speaker | null
+    /** The speaker named by a "Doctor:" / "Patient:" label in the text itself. Unlike a correction it is not "set by the doctor". */
+    labelledSpeaker?: Speaker | null
     voiceMatch?: VoiceStyleMatch | null
     voiceFeatures?: VoiceStyleFeatures | null
   },
@@ -670,7 +693,14 @@ export function buildTurn(
         basis: "manual" as SpeakerBasis,
         cues: ["set by the doctor"],
       }
-    : attributeSpeaker(text, options.previousSpeaker, options.voiceMatch)
+    : options.labelledSpeaker
+      ? {
+          speaker: options.labelledSpeaker,
+          confidence: 1,
+          basis: "label" as SpeakerBasis,
+          cues: ["speaker label in the text"],
+        }
+      : attributeSpeaker(text, options.previousSpeaker, options.voiceMatch)
 
   return {
     id: nextTurnId(),
@@ -687,19 +717,54 @@ export function buildTurn(
 
 /** Parses a pasted or typed conversation into turns, splitting lines and sentence boundaries so doctor & patient separate cleanly. */
 export function diarizeTranscript(transcript: string): TranscriptTurn[] {
-  const lines = transcript
-    .split(/\n+|(?<=[.?!])\s+(?=[A-Z\u0900-\u097F\u0C00-\u0C7F])/)
-    .map((line) => line.trim())
-    .filter(Boolean)
   const turns: TranscriptTurn[] = []
-  for (const line of lines) {
-    const turn = buildTurn(line, {
-      atMs: turns.length * 1000,
-      previousSpeaker: turns[turns.length - 1]?.speaker,
-    })
-    if (turn) turns.push(turn)
+  // A "Doctor:" / "Patient:" label names the speaker of the WHOLE line. Splitting a line into sentences and guessing each one again
+  // from wording is what put a doctor's "It is above the recommended range" under the patient and a patient's "I drink tea" under the doctor.
+  for (const rawLine of transcript.split(/\n+/)) {
+    const labelled = /^\s*(doctor|dr|patient|pt)\s*[:\-]\s*/i.exec(rawLine)
+    const labelledSpeaker: Speaker | null = labelled ? (/^(doctor|dr)$/i.test(labelled[1]) ? "doctor" : "patient") : null
+    const body = labelled ? rawLine.slice(labelled[0].length) : rawLine
+    const pieces = body
+      .split(/(?<=[.?!])\s+(?=[A-Z\u0900-\u097F\u0C00-\u0C7F])/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+    for (const piece of pieces) {
+      const turn = buildTurn(piece, {
+        atMs: turns.length * 1000,
+        previousSpeaker: turns[turns.length - 1]?.speaker,
+        labelledSpeaker,
+      })
+      if (turn) turns.push(turn)
+    }
   }
   return turns
+}
+
+/**
+ * A written note becomes turns the summary can read: what the patient told the doctor (complaints, history, allergies)
+ * as patient turns, and the doctor's findings, diagnosis, medicines, advice and follow-up as doctor turns, each tagged
+ * with the part of the note it came from so nothing is guessed from wording.
+ */
+export function noteToTurns(text: string): TranscriptTurn[] {
+  const turns: TranscriptTurn[] = []
+  for (const segment of splitNote(text)) {
+    const patientSide = segment.section === "complaint" || segment.section === "history" || segment.section === "allergy"
+    const pieces = segment.section === "rx" || segment.section === "investigations" ? [segment.text] : sentences(segment.text)
+    for (const piece of pieces) {
+      const turn = buildTurn(piece, { atMs: turns.length * 1000, forcedSpeaker: patientSide ? "patient" : "doctor" })
+      if (turn) {
+        turn.section = segment.section
+        turn.cues = [`from the ${segment.section} part of the note`]
+        turns.push(turn)
+      }
+    }
+  }
+  return turns
+}
+
+/** A pasted consultation: a conversation (speaker labels or questions) is split by speaker, a written note by its parts. */
+export function parsePastedConsultation(text: string): TranscriptTurn[] {
+  return looksLikeDialogue(text) ? diarizeTranscript(text) : noteToTurns(text)
 }
 
 /** Re-assigns one turn's speaker. The correction is authoritative from then on. */
@@ -733,34 +798,6 @@ export function formatTranscript(turns: TranscriptTurn[]): string {
 
 // ── Clinical note summarisation ──────────────────────────────────────────────
 
-const SYMPTOM_LEXICON: { term: string ;pattern: RegExp }[] = [
-  { term: "Fever", pattern: /\bfever\b/i },
-  { term: "Cough", pattern: /\bcough\b/i },
-  { term: "Headache", pattern: /\bheadache\b/i },
-  { term: "Throat pain", pattern: /\bthroat pain\b/i },
-  { term: "Chest pain", pattern: /\bchest pain\b/i },
-  { term: "Abdominal pain", pattern: /\babdominal pain\b/i },
-  { term: "Back pain", pattern: /\bback pain\b/i },
-  { term: "Joint pain", pattern: /\bjoint pain\b/i },
-  { term: "Breathlessness", pattern: /\bbreathlessness\b/i },
-  { term: "Vomiting", pattern: /\bvomiting\b/i },
-  { term: "Nausea", pattern: /\bnausea\b/i },
-  { term: "Loose motions", pattern: /\bloose motions\b/i },
-  { term: "Constipation", pattern: /\bconstipation\b/i },
-  { term: "Dizziness", pattern: /\bdizziness\b/i },
-  { term: "Weakness", pattern: /\bweakness\b/i },
-  { term: "Loss of appetite", pattern: /\bloss of appetite\b/i },
-  { term: "Swelling", pattern: /\bswelling\b/i },
-  { term: "Itching", pattern: /\bitching\b/i },
-  { term: "Disturbed sleep", pattern: /\bdisturbed sleep\b/i },
-  {
-    term: "Burning micturition",
-    pattern: /\bburning (urination|micturition)\b/i,
-  },
-  { term: "Rash", pattern: /\brash\b/i },
-  { term: "Palpitations", pattern: /\bpalpitations?\b/i },
-]
-
 const ONSET_RE =
   /\b((?:since|from|for the last|past)\s+(?:\d+\s+)?(?:day|days|week|weeks|month|months|year|years|yesterday|morning|night|evening)|\d+\s+(?:day|days|week|weeks|month|months|year|years))\b/i
 
@@ -776,8 +813,12 @@ const ADVICE_RE =
   /\b(take rest|get rest|avoid|drink|diet|fluids|steam|warm water|gargle|walk|exercise|do not|don'?t|stop|continue|monitor)\b/i
 const FOLLOWUP_RE =
   /\b(come back|follow up|follow-up|review (after|in)|see me (again|after)|next visit|revisit|after (\d+|a|one|two|three) (day|days|week|weeks|month|months))\b/i
+const EXPLICIT_ASSESSMENT_RE =
+  /\b(?:my |the )?(?:provisional|working|clinical|probable|likely)\s+(?:assessment|diagnosis|impression)\b|\b(?:assessment|impression|diagnosis)\s*(?:is|:)/i
+const MEASUREMENT_READING_RE =
+  /\b(?:above|below|within|outside|over|under)\s+(?:the\s+)?(?:recommended|normal|target|expected|reference|desired)\b|\b(?:elevated|raised|high|low)\b.*\b(?:bp|blood pressure|sugar|glucose|pulse|temperature|saturation)\b|\b(?:bp|blood pressure|sugar|glucose|pulse|temperature)\b.*\b(?:elevated|raised|high|low)\b/i
 const ASSESSMENT_RE =
-  /\b(this (is|looks like|seems)|it (is|looks like|seems)|diagnosis|most likely|probably|viral|bacterial|infection|inflammation|gastritis|migraine|allergy|allergic|sprain|strain|anemia|anaemia|uncontrolled|under control)\b/i
+  /\b(this (is|looks like|seems)|it (is|looks like|seems)|(?:my |the )?(?:provisional|working|clinical|probable|likely)\s+(?:assessment|diagnosis|impression)|diagnosis|most likely|probably|viral|bacterial|infection|inflammation|gastritis|migraine|allergy|allergic|sprain|strain|anemia|anaemia|uncontrolled|under control)\b/i
 
 function firstSentence(text: string): string {
   return sentences(text)[0] || text.trim()
@@ -809,6 +850,37 @@ function formatDuration(seconds: number): string {
   return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`
 }
 
+
+const SHORT_NO_RE = /^\s*(no|nope|nothing|not really|none|never|nahi|नहीं|లేదు|ledu)\b[\s.,!]*(doctor|sir|madam)?[\s.,!]*$/i
+const SHORT_YES_RE = /^\s*(yes|yeah|yep|ha|haan|हाँ|avunu|అవును|a little|a bit|some|sometimes)\b/i
+
+/**
+ * Symptoms across the whole consultation, with whether the patient has them. In a conversation the doctor asks ("Any chest
+ * pain?") and the patient answers ("No."): the answer decides, so a symptom the doctor merely asked about is not a complaint.
+ */
+function collectSymptoms(turns: TranscriptTurn[]): SymptomMention[] {
+  const found = new Map<string, SymptomMention>()
+  const add = (m: SymptomMention) => {
+    const earlier = found.get(m.term)
+    if (!earlier || (earlier.negated && !m.negated) || (earlier.negated && earlier.inferred && m.negated && !m.inferred)) found.set(m.term, m)
+  }
+  turns.forEach((turn, i) => {
+    if (turn.speaker === "patient") {
+      // a past rash after a medicine is a drug reaction (recorded as such), not a symptom the patient has today
+      findSymptoms(withoutDrugReactions(turn.text)).forEach(add)
+      return
+    }
+    if (turn.section || !/\?\s*$/.test(turn.text)) return
+    const asked = turn.asks?.length ? turn.asks : symptomsNamed(turn.text)
+    const answer = turns[i + 1]
+    if (!asked.length || !answer || answer.speaker !== "patient") return
+    if (SHORT_NO_RE.test(answer.text)) asked.forEach((term) => add({ term, negated: true, inferred: false, onset: "", saidAs: answer.text }))
+    else if (SHORT_YES_RE.test(answer.text) && !findSymptoms(answer.text).length)
+      asked.forEach((term) => add({ term, negated: false, inferred: false, onset: "", saidAs: `${turn.text} ${answer.text}` }))
+  })
+  return [...found.values()]
+}
+
 /**
  * Summarises the consultation into a clinical note.
  *
@@ -830,38 +902,46 @@ export function summariseConsultation(
   const patientText = patientTurns.map((t) => t.text)
   const doctorText = doctorTurns.map((t) => t.text)
 
-  // Symptoms, in the patient's own words, with the onset they gave.
-  const symptoms: RecognisedSymptom[] = []
-  for (const entry of SYMPTOM_LEXICON) {
-    const source = patientText.find((line) => entry.pattern.test(line)) || ""
-    if (!source) continue
-    symptoms.push({
-      term: entry.term,
-      saidAs: firstSentence(source),
-      onset: (source.match(ONSET_RE)?.[0] || "").trim(),
-    })
-  }
+  // Symptoms, with whether the patient has them. A symptom that is not mentioned is treated as not present; "no chest pain" is
+  // recorded as a denial and never as a complaint.
+  const mentions = collectSymptoms(turns)
+  const present = mentions.filter((m) => !m.negated)
+  const symptoms: RecognisedSymptom[] = present.map((m) => ({
+    term: m.term,
+    saidAs: firstSentence(m.saidAs),
+    onset: m.onset,
+  }))
+  const deniedSymptoms = mentions.filter((m) => m.negated && !m.inferred).map((m) => m.term)
+  const symptomsToConfirm = mentions.filter((m) => m.negated && m.inferred).map((m) => m.term)
 
-  const complaintLine = patientText.find((line) =>
-    SYMPTOM_LEXICON.some((s) => s.pattern.test(line)),
-  )
+  const sectionText = (name: NoteSection) => turns.filter((t) => t.section === name).map((t) => t.text)
+  const complaintSection = sectionText("complaint")
   const chiefComplaint = symptoms.length
     ? symptoms
         .slice(0, 3)
         .map((s) => (s.onset ? `${s.term} (${s.onset})` : s.term))
         .join(", ")
-    : complaintLine
-      ? firstSentence(complaintLine)
-      : patientText.length
-        ? firstSentence(patientText[0])
-        : ""
+    : mentions.length
+      ? ""
+      : complaintSection.length
+        ? firstSentence(complaintSection[0])
+        : patientText.length
+          ? firstSentence(patientText[0])
+          : ""
 
   const historyOfPresentIllness = patientText.length
-    ? patientText.join(" ").replace(/\s+/g, " ").trim()
+    ? patientText
+        .filter((line) => !SHORT_NO_RE.test(line) && !(SHORT_YES_RE.test(line) && line.length < 25))
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim()
     : ""
 
-  // Every declarative sentence the doctor spoke, as sentences rather than lines.
-  const statements = doctorText
+  // Every declarative sentence the doctor spoke, as sentences rather than lines. Turns that came from a written note already
+  // know which part of the note they are, and are used as such below.
+  const statements = doctorTurns
+    .filter((t) => !t.section)
+    .map((t) => t.text)
     .flatMap(sentences)
     .filter((part) => !/\?\s*$/.test(part))
 
@@ -871,39 +951,52 @@ export function summariseConsultation(
   // "come back after 7 days" is follow-up, not advice.
   const claimed = new Set<string>()
 
-  const assessmentSentence = statements.find(
-    (part) => ASSESSMENT_RE.test(part) && !EXAM_RE.test(part),
-  )
-  const assessment = assessmentSentence || ""
+  // The doctor's own words for the assessment win ("My provisional assessment is ..."); a sentence that only reads a measurement
+  // ("It is above the recommended range") is an observation about the finding, never the diagnosis.
+  const assessmentSentence =
+    statements.find((part) => EXPLICIT_ASSESSMENT_RE.test(part)) ||
+    statements.find((part) => ASSESSMENT_RE.test(part) && !EXAM_RE.test(part) && !MEASUREMENT_READING_RE.test(part))
+  const assessment = sectionText("diagnosis").join(" ") || assessmentSentence || ""
   if (assessmentSentence) claimed.add(assessmentSentence)
 
   const followUpSentence = statements.find((part) => FOLLOWUP_RE.test(part))
-  const followUp = followUpSentence || ""
+  const followUp = sectionText("followup").join(" ") || followUpSentence || ""
   if (followUpSentence) claimed.add(followUpSentence)
 
-  const doctorObservations = unique(
-    statements.filter(
+  const doctorObservations = unique([
+    ...sectionText("exam"),
+    ...statements.filter(
       (part) =>
         !claimed.has(part) &&
-        (EXAM_RE.test(part) || EXAM_INSTRUCTION_RE.test(part)),
+        (EXAM_RE.test(part) || EXAM_INSTRUCTION_RE.test(part) || MEASUREMENT_READING_RE.test(part)),
     ),
-  )
+  ])
   doctorObservations.forEach((part) => claimed.add(part))
 
-  const advice = unique(
-    statements.filter((part) => !claimed.has(part) && ADVICE_RE.test(part)),
-  )
+  const advice = unique([
+    ...sectionText("advice"),
+    ...statements.filter((part) => !claimed.has(part) && ADVICE_RE.test(part)),
+  ])
+
+  // What the PATIENT said, from the patient's own turns: a drug reaction, long-standing conditions, current medicines, age and weight.
+  const patientSaid = patientText.join(" ")
+  const drugReactions = findDrugReactions(patientSaid)
+  const pastConditions = findPastConditions(patientSaid)
+  const currentMedicines = findCurrentMedicines(patientSaid)
+  const claimedAbout = findClaimedDemographics(patientSaid)
 
   const who = options.patientName ? options.patientName : "The patient"
   const uncertainTurns = turns.filter(
     (t) => t.basis !== "manual" && t.basis !== "label" && t.confidence < 0.5,
   ).length
 
-  const subjective = historyOfPresentIllness
-    ? `${who} reports ${chiefComplaint || "the symptoms below"}. ${historyOfPresentIllness}`
-    : chiefComplaint
-      ? `${who} reports ${chiefComplaint}.`
-      : "Nothing recorded from the patient in this conversation."
+  const denialText = deniedSymptoms.length || symptomsToConfirm.length ? ` Denies: ${[...deniedSymptoms, ...symptomsToConfirm].join(", ")}.` : ""
+  const subjective =
+    (historyOfPresentIllness
+      ? `${who} reports ${chiefComplaint || "the symptoms below"}. ${historyOfPresentIllness}`
+      : chiefComplaint
+        ? `${who} reports ${chiefComplaint}.`
+        : "Nothing recorded from the patient in this conversation.") + denialText
 
   const objective = doctorObservations.length
     ? doctorObservations.join(" ")
@@ -955,6 +1048,15 @@ export function summariseConsultation(
 
     chiefComplaint,
     historyOfPresentIllness,
+    deniedSymptoms,
+    symptomsToConfirm,
+    allergiesMentioned: unique([...sectionText("allergy"), ...drugReactions.map(describeReaction)]),
+    pastHistory: unique([...sectionText("history"), ...pastConditions]),
+    drugReactions,
+    currentMedicines,
+    claimed: claimedAbout,
+    medicinesMentioned: sectionText("rx"),
+    investigationsMentioned: sectionText("investigations"),
     symptoms,
     patientReported: unique(patientText.map(firstSentence)),
     doctorObservations,

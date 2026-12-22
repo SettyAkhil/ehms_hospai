@@ -432,7 +432,7 @@ const AuthLogin = ({ onNavigate }: { onNavigate: (s: Screen) => void }) => {
           </div>
           <div className="mb-2 inline-flex items-center gap-1.5 px-2.5 py-1 bg-secondary text-secondary-foreground rounded text-xs font-medium border border-primary/20">
             <Building2 className="w-3 h-3" />
-            St. Mary Medical Center
+            HospAI Clinical Center
           </div>
           <h1 className="text-2xl font-semibold text-foreground mb-1">
             {mode === "login"
@@ -3930,10 +3930,10 @@ const SettingsView = () => {
                 </div>
                 <div>
                   <div className="text-sm font-medium text-foreground">
-                    Dr. Sarah Chen, MD
+                    {user?.username || "Clinician"}
                   </div>
                   <div className="text-xs text-muted-foreground">
-                    Cardiologist · St. Mary Medical Center
+                    HospAI Clinical Center
                   </div>
                   <button className="text-xs text-primary hover:underline mt-1">
                     Change avatar
@@ -3941,11 +3941,11 @@ const SettingsView = () => {
                 </div>
               </div>
               {[
-                { label: "Full Name", value: "Dr. Sarah Chen, MD" },
-                { label: "Email", value: "dr.chen@stmary.org" },
-                { label: "NPI Number", value: "1234567890" },
-                { label: "Specialty", value: "Cardiology" },
-                { label: "Department", value: "Cardiology — Unit 4B" },
+                { label: "Full Name", value: user?.username || "" },
+                { label: "Email", value: "" },
+                { label: "NPI Number", value: "" },
+                { label: "Specialty", value: "" },
+                { label: "Department", value: "" },
               ].map((f) => (
                 <div key={f.label}>
                   <label className="block text-xs font-medium text-foreground mb-1.5">
@@ -3976,11 +3976,11 @@ const SettingsView = () => {
             </div>
             <div className="bg-card border border-border rounded-xl p-6 space-y-5">
               {[
-                { label: "Primary Model", value: "GPT-4o (Medical Fine-tune)" },
-                { label: "Embedding Model", value: "text-embedding-3-large" },
-                { label: "OCR Model", value: "Tesseract 5.3 + Medical NER" },
-                { label: "Context Window", value: "128K tokens" },
-                { label: "RAG Chunk Size", value: "512 tokens" },
+                { label: "Primary Model", value: "Configured via Backend (vLLM)" },
+                { label: "Embedding Model", value: "Configured via Backend" },
+                { label: "OCR Model", value: "Configured via Backend" },
+                { label: "Context Window", value: "Server-configured" },
+                { label: "RAG Chunk Size", value: "Server-configured" },
               ].map((f) => (
                 <div key={f.label}>
                   <label className="block text-xs font-medium text-foreground mb-1.5">

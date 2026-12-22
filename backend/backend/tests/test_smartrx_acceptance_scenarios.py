@@ -93,7 +93,7 @@ def test_s2_triple_whammy_is_critical(draft_db):
     assert "critical" in severities(r, "interaction"), r["alerts"]
 
 
-@pytest.mark.xfail(strict=True, reason="GAP: no renal rule for diclofenac or levofloxacin. The approved renal rules cover only metformin, enoxaparin, nitrofurantoin, dabigatran, spironolactone. Spec: Renal Safety = HIGH_RISK at eGFR 32.")
+# The Diclofenac rule is still a draft: this passes with drafts loaded, and prescribers do not see it until a clinician approves it.
 def test_s2_renal_safety_flags_diclofenac_at_egfr_32(draft_db):
     r = run(draft_db, S2, **S2_PATIENT)
     assert {"critical", "warning"} & severities(r, "renal"), r["alerts"]

@@ -216,19 +216,19 @@ export default function CompleteLabReportModal({
   const billNo =
     order.billing?.receiptNo ||
     order.billing?.invoiceNo ||
-    `BIL${order.id.replace(/\D/g, "").padStart(6, "0").slice(-6) || "152090"}`
+    "—"
 
-  const resultNo = `RES${order.id.replace(/\D/g, "") || "241926"} / ${
-    order.opNumber?.replace(/\D/g, "") || "260900310"
-  }`
+  const resultNo = order.id
+    ? `RES${order.id.replace(/\D/g, "") || order.id}${order.opNumber ? ` / ${order.opNumber}` : ""}`
+    : "—"
 
-  const billBarcodeNo = billNo.replace(/^BIL/i, "IL")
+  const billBarcodeNo = billNo !== "—" ? billNo.replace(/^BIL/i, "IL") : "—"
 
   const doctorRef = order.doctorName
     ? order.doctorName.startsWith("Dr.")
       ? order.doctorName.toUpperCase()
       : `Dr.${order.doctorName.toUpperCase()}`
-    : "Dr.AMULYA GADEPALLI"
+    : "—"
 
   // Primary specimen / sample type
   const firstDef = findTestDefinition(order.tests[0]?.name || "")

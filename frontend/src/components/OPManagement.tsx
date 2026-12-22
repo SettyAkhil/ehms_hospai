@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react"
+import toast from "react-hot-toast"
 import { ACTIVE_DOCTORS, MasterDoctor } from "../services/doctorMaster"
 import { doesDoctorMatchEncounter, isUnassignedDoctor } from "../services/doctorPortalDb"
 import { notifyPatientCalledToNurse } from "../services/patientMessaging"
@@ -52,29 +53,34 @@ function calculateNEWS2(vitals?: {
   if (!vitals || !vitals.bp) return { score: 0, risk: "Low" }
   let score = 0
 
-  // Pulse (bpm)
-  const pulse = parseInt(vitals.pulse) || 75
-  if (pulse <= 40 || pulse >= 131) score += 3
-  else if (pulse >= 111) score += 2
-  else if (pulse <= 50 || pulse >= 91) score += 1
+  // Only score vitals that were actually recorded (do not fabricate normal defaults)
+  const pulse = parseInt(vitals.pulse)
+  if (!isNaN(pulse)) {
+    if (pulse <= 40 || pulse >= 131) score += 3
+    else if (pulse >= 111) score += 2
+    else if (pulse <= 50 || pulse >= 91) score += 1
+  }
 
-  // Temp (F)
-  const tempF = parseFloat(vitals.temp) || 98.6
-  if (tempF < 95.0) score += 3
-  else if (tempF >= 102.2) score += 2
-  else if (tempF <= 96.8 || tempF >= 100.4) score += 1
+  const tempF = parseFloat(vitals.temp)
+  if (!isNaN(tempF)) {
+    if (tempF < 95.0) score += 3
+    else if (tempF >= 102.2) score += 2
+    else if (tempF <= 96.8 || tempF >= 100.4) score += 1
+  }
 
-  // SpO2 (%)
-  const spo2 = parseInt(vitals.spo2) || 98
-  if (spo2 <= 91) score += 3
-  else if (spo2 <= 93) score += 2
-  else if (spo2 <= 95) score += 1
+  const spo2 = parseInt(vitals.spo2)
+  if (!isNaN(spo2)) {
+    if (spo2 <= 91) score += 3
+    else if (spo2 <= 93) score += 2
+    else if (spo2 <= 95) score += 1
+  }
 
-  // BP Systolic
-  const bpSys = parseInt((vitals.bp || "").split("/")[0]) || 120
-  if (bpSys <= 90 || bpSys >= 220) score += 3
-  else if (bpSys <= 100) score += 2
-  else if (bpSys <= 110) score += 1
+  const bpSys = parseInt((vitals.bp || "").split("/")[0])
+  if (!isNaN(bpSys)) {
+    if (bpSys <= 90 || bpSys >= 220) score += 3
+    else if (bpSys <= 100) score += 2
+    else if (bpSys <= 110) score += 1
+  }
 
   let risk: "Low" | "Medium" | "High" = "Low"
   if (score >= 7) risk = "High"
@@ -425,8 +431,11 @@ export default function OPManagement({
 
   // Call Patient to Nurse Station
   const callToNurse = (enc: DBOPEncounter) => {
+    if (isHeldForPayment(db.callToNurseStation(enc.id, staffName))) {
+      toast.error("Consultation fee not paid yet. Collect it at Billing before calling this patient.")
+      return
+    }
     notifyPatientCalledToNurse(enc)
-    db.callToNurseStation(enc.id, staffName)
   }
 
   // Export CSV Report
@@ -453,7 +462,7 @@ export default function OPManagement({
       e.sex,
       `"${e.dept}"`,
       `"${e.assignedDoctor || "Unassigned"}"`,
-      e.room || "Room 101",
+      e.room || "",
       e.status,
       e.registrationTime || "10:00 AM",
     ])
@@ -845,7 +854,7 @@ export default function OPManagement({
                                   |
                                 </span>
                                 <span className="font-mono text-slate-800 text-[10.5px] font-bold">
-                                  {enc.room || "Room 101"}
+                                  {enc.room || ""}
                                 </span>
                               </span>
                             </div>
@@ -881,7 +890,7 @@ export default function OPManagement({
                                         assignedDoctorId: docObj?.id,
                                         doctorId: docObj?.id,
                                         dept: enc.dept && enc.dept !== "Awaiting Triage" ? enc.dept : (docObj?.specialty || enc.dept),
-                                        room: enc.room || docObj?.room || "Room 101",
+                                        room: enc.room || docObj?.room || "",
                                         status: enc.status === "Registered" ? "Doctor Assigned" : (enc.status || "Doctor Assigned"),
                                       } as any)
                                     }
@@ -1128,7 +1137,7 @@ export default function OPManagement({
                                       assignedDoctorId: docObj?.id,
                                       doctorId: docObj?.id,
                                       dept: enc.dept && enc.dept !== "Awaiting Triage" ? enc.dept : (docObj?.specialty || enc.dept),
-                                      room: enc.room || docObj?.room || "Room 101",
+                                      room: enc.room || docObj?.room || "",
                                       status: enc.status === "Registered" ? "Doctor Assigned" : (enc.status || "Doctor Assigned"),
                                     } as any)
                                   }

@@ -797,10 +797,10 @@ export class RadiologyWorkflowDb {
               matchedStudyIds.add(sKey)
               result.push({
                 id: rep.studyId,
-                patient: rep.patientName || "Walk-in Patient",
-                umr: rep.umr || rep.mrn || "UMR-9999",
-                mrn: rep.mrn || rep.umr || "UMR-9999",
-                encounterId: rep.encounterId || "OP-1002",
+                patient: rep.patientName || "Patient",
+                umr: rep.umr || rep.mrn || "—",
+                mrn: rep.mrn || rep.umr || "—",
+                encounterId: rep.encounterId || "—",
                 study: rep.testName || "Radiology Examination",
                 department: "Radiology",
                 modality: getModalityForTest(rep.testName || "") || "XR",
@@ -1146,7 +1146,7 @@ export class RadiologyWorkflowDb {
         (study.scanningStage && study.scanningStage >= 2)
 
       if (!isCleared) {
-        console.warn(`Proceeding with investigation for examination "${study.study}".`)
+        throw new Error(`Billing clearance is required before starting investigation "${study.study}".`)
       }
     }
 
@@ -2006,20 +2006,16 @@ export class RadiologyWorkflowDb {
     let defaultFindings = ""
     let defaultImpression = ""
     let technique = study.technique || `Diagnostic ${study.modality || "Radiology"} scan protocol.`
-    let indication = study.indication || "Diagnostic investigation ordered per clinical consultation."
+    let indication = study.indication || ""
 
     if (matchedTemplate) {
       if (matchedTemplate.rawContent && matchedTemplate.rawContent.trim().length > 10) {
         defaultFindings = matchedTemplate.rawContent
       } else if (matchedTemplate.sections && matchedTemplate.sections.length > 0) {
         defaultFindings = matchedTemplate.sections
-          .map((sec) => `${sec.title.toUpperCase()}:\n` + sec.fields.map((f) => `  • ${f.label}: ${f.defaultValue || f.options?.[0] || "Unremarkable"}`).join("\n"))
+          .map((sec) => `${sec.title.toUpperCase()}:\n` + sec.fields.map((f) => `  • ${f.label}: ${f.defaultValue || ""}`).join("\n"))
           .join("\n\n")
       }
-      defaultImpression = "Findings are consistent with standard clinical examination limits."
-    } else {
-      defaultFindings = `${(study.study || "EXAMINATION").toUpperCase()}\n\nTECHNIQUE: ${technique}\nINDICATION: ${indication}\n\nFINDINGS:\n• Anatomical structures visualised within normal limits.\n• No acute pathological alterations detected.\n`
-      defaultImpression = `Standard diagnostic radiological impression for ${study.study || "examination"}.`
     }
 
     return {

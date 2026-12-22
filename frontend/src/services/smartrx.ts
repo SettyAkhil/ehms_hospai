@@ -49,6 +49,53 @@ export interface SmartRxAiReview {
   items: SmartRxAiItemReview[]
 }
 
+export interface SmartRxItemStatuses {
+  medicine_identity_status: "IDENTIFIED" | "AMBIGUOUS" | "NOT_MAPPED"
+  patient_fact_status: "VERIFIED" | "PATIENT_REPORTED" | "CLINICIAN_REPORTED" | "MISSING" | "CONFLICTING" | "REJECTED"
+  clinical_knowledge_status:
+    | "APPROVED_EVIDENCE_FOUND"
+    | "REFERENCE_FOUND_NOT_APPROVED"
+    | "EVIDENCE_NOT_APPLICABLE"
+    | "NO_MATCHING_EVIDENCE"
+    | "SOURCE_UNAVAILABLE"
+    | "RETRIEVAL_FAILED"
+  rule_execution_status:
+    | "PASS"
+    | "ALERT"
+    | "NOT_APPLICABLE"
+    | "PATIENT_DATA_REQUIRED"
+    | "APPROVED_RULE_UNAVAILABLE"
+    | "EXECUTION_FAILED"
+  clinical_assessment_status:
+    | "SUPPORTED"
+    | "CONDITIONALLY_SUPPORTED"
+    | "CLINICAL_REVIEW_REQUIRED"
+    | "POTENTIALLY_INAPPROPRIATE"
+    | "ASSESSMENT_INCOMPLETE"
+  status_explanation?: string
+}
+
+export interface SmartRxMissingInfoItem {
+  key: string
+  category: string
+  label: string
+  reason: string
+  affected_medicines: string[]
+}
+
+export interface SmartRxIntelligentQuestion {
+  id: string
+  question: string
+  reason: string
+  affected_medicines: string[]
+  concern: string
+  supporting_evidence: string
+  expected_response_type: string
+  allowed_answers?: string[]
+  unit?: string
+  potential_effect: string
+}
+
 export interface SmartRxResult {
   status: string
   check_status?: "complete" | "partial" | "not_run"
@@ -64,14 +111,23 @@ export interface SmartRxResult {
     index: number
     input: string
     matched: boolean
+    method?: string
+    confidence?: number
+    ambiguous?: boolean
     ingredients: string[]
     brand?: string | null
     generic?: string | null
+    nlem_level?: string | null
+    route_hint?: string | null
+    strengths?: string[]
     guideline_role?: string | null
     assessment?: SmartRxItemAssessment
+    statuses?: SmartRxItemStatuses
     /** Which check areas had a rule for this drug; the areas in `no_rule_for` were NOT checked. */
     rule_coverage?: { checked: string[]; no_rule_for: string[] }
   }[]
+  missing_info?: SmartRxMissingInfoItem[]
+  intelligent_questions?: SmartRxIntelligentQuestion[]
   coverage?: { rules_not_evaluated?: string[]; drugs_without_rules?: string[] }
   context?: Record<string, unknown>
 }
@@ -380,6 +436,180 @@ export async function fetchSmartRxAiReview(
   }
 }
 
+import type { ScreenRecords } from "../lib/reviewRecords"
+
+// ── AI case review (advisory) ───────────────────────────────────────────────────────────────
+
+export interface DatasetFact {
+  kind: string
+  medicine: string | null
+  text: string
+  severity: string | null
+  source: string | null
+  source_version?: string | null
+  /** "approved", or "draft": in the dataset but not yet signed off by a clinician. */
+  status: string
+}
+
+export type Assessment = "appropriate_within_scope" | "conditionally_appropriate" | "requires_review" | "high_risk" | "insufficient_evidence"
+
+export interface ReviewQuestion {
+  text: string
+  symptom: string
+  why: string
+  answer_type?: "yes_no" | "number" | "date" | "text" | "choice"
+  choices?: string[]
+  unit?: string
+  evidence: string[]
+}
+
+/** The rules engine's findings, computed on the server for this review. The AI cannot change them. */
+export interface DeterministicFindings {
+  ran: boolean
+  check_status?: string | null
+  partial_reasons?: string[]
+  rule_set_version?: string | null
+  alerts: { id: string; severity: string; title: string; message?: string; drug_name?: string; recommendation?: string; source?: string; is_blocking?: boolean }[]
+}
+
+export interface CaseReview {
+  status: "ok" | "unavailable" | "pending"
+  reason?: string
+  session_id?: string | null
+  /** What the review was based on: each kind of record, with its state and what is on file. */
+  context?: Record<string, { state: string; items?: { value: string; source?: string; state?: string }[] }>
+  /** "run": the claim check ran. */
+  claim_check?: string
+  deterministic: DeterministicFindings
+  /** Written by the server from validated findings only. */
+  conclusion: string
+  /** The model's own opening paragraph: shown labelled as unverified. */
+  summary: string
+  summary_validated?: boolean
+  condition_reviews: { condition: string; current_situation: string; progression: string; possible_complications: string[]; monitoring: string[]; evidence: string[]; from_dataset: boolean }[]
+  medicine_reviews: { medicine: string; indication: string; purpose: string; benefit_for_patient: string; assessment: Assessment; assessment_basis: string[]; monitoring: string[]; evidence: string[]; ingredients?: string[] }[]
+  positive_observations: { medicine: string; observation: string; benefit: string; evidence: string[]; assessment: Assessment; claim_check?: "verified"; quote?: string }[]
+  rejected_positive_count?: number
+  /** Supported concerns only: each cites a dataset entry that exists, that the model judged to apply, and that is about the medicine. */
+  concerns: { medicine: string | null; severity: "info" | "watch" | "important"; title: string; detail: string; evidence: string[]; evidence_status?: "approved" | "draft"; claim_check?: "verified" | "not_run"; quote?: string }[]
+  /** The model's other observations: kept visible, never shown as findings. */
+  unverified_observations: { medicine: string | null; title: string; detail: string; reason: string }[]
+  gaps: string[]
+  investigations: { test: string; reason: string }[]
+  alternatives: { instead_of: string; option: string; reason: string; evidence: string[] }[]
+  symptom_matches: { symptom: string; note: string; evidence: string[] }[]
+  questions: ReviewQuestion[]
+  /** One verdict per dataset line the model was given: does it bear on THIS patient, and how. */
+  fact_reviews: { id: string; applies: boolean; why: string }[]
+  /** Every dataset line shown or cited above, by id. */
+  evidence?: Record<string, DatasetFact>
+  dataset?: {
+    available: boolean
+    facts_given: number
+    facts_cited: number
+    facts_judged?: number
+    facts_applying?: number
+    passages_given?: number
+    resolved: Record<string, string[]>
+    /** Medicines that could not be matched to an active ingredient, so the dataset could say nothing about them. */
+    unmatched?: string[]
+  }
+}
+
+export interface CaseReviewInput {
+  patient: SmartRxPatient
+  /** Terms the patient has, and terms the patient was asked about and does not have. Anything else is "not mentioned" and is not sent. */
+  symptomsPresent: string[]
+  symptomsDenied: string[]
+  history?: string
+  examination?: string
+  /** The nurse's readings as text (BP, pulse, temperature, SpO2, weight), the same ones the doctor sees. */
+  vitals?: string
+  /** Investigations ordered on this prescription. */
+  investigations?: string[]
+  /** The prescription sheet as the doctor wrote it: diagnosis, medicines, investigations, advice. */
+  prescriptionText?: string
+  /** Lab results and radiology reports held on this screen (their stores are in the browser, not the SmartRx database). */
+  records?: ScreenRecords
+  medicines: MedicationLine[]
+}
+
+/** The request body: what the model may read, plus the exact request the safety check uses, so the server runs the rules engine itself. */
+export function buildCaseReviewRequest(input: CaseReviewInput) {
+  const p = input.patient
+  return {
+    patient_id: p.patientId,
+    encounter_id: p.encounterId,
+    diagnosis: p.diagnosis,
+    patient: {
+      age: p.age, sex: p.sex, weight_kg: p.weightKg, creatinine_mg_dl: p.creatinineMgDl, potassium: p.potassium, alt: p.alt, ast: p.ast,
+      qtc_ms: p.qtcMs, pregnant: p.pregnant, lactating: p.lactating, liver_disease: p.liverDisease, allergies: p.allergies,
+      conditions: p.baselineConditions,
+    },
+    symptoms_present: input.symptomsPresent,
+    symptoms_denied: input.symptomsDenied,
+    history: input.history,
+    examination: input.examination,
+    vitals: input.vitals?.slice(0, 300) || undefined,
+    investigations: (input.investigations ?? []).map((x) => x.trim().slice(0, 120)).filter(Boolean).slice(0, 30),
+    prescription_text: input.prescriptionText?.trim().slice(0, 2500) || undefined,
+    medicines: medicationItems(input.medicines),
+    screen_records: input.records && (input.records.labs.length || input.records.radiology.length) ? input.records : undefined,
+    evaluation: buildRequest(p, input.medicines),
+  }
+}
+
+export type ReviewDecision = "acknowledged" | "accepted_suggestion" | "modified_prescription" | "dismissed"
+
+/** What the doctor did with a review. Stored by the server and never edited. Returns false if it could not be stored. */
+export async function recordReviewDecision(sessionId: string, decision: ReviewDecision, note?: string): Promise<boolean> {
+  try {
+    await apiFetch(`/api/smartrx/case-review/${encodeURIComponent(sessionId)}/decision`, { method: "POST", body: JSON.stringify({ decision, note }), timeoutMs: 8000 })
+    return true
+  } catch {
+    return false
+  }
+}
+
+const UNAVAILABLE: CaseReview = {
+  status: "unavailable", deterministic: { ran: false, alerts: [] }, conclusion: "", summary: "", condition_reviews: [], medicine_reviews: [],
+  positive_observations: [], concerns: [], unverified_observations: [], gaps: [], investigations: [], alternatives: [], symptom_matches: [],
+  questions: [], fact_reviews: [],
+}
+
+const isReport = (res: any): res is CaseReview => !!res && (res.status === "ok" || res.status === "unavailable") && Array.isArray(res.concerns) && !!res.deterministic
+
+export interface ReviewStage { key: string; label: string; state: "running" | "done" | "skipped" | "failed"; at?: number; detail?: string | null }
+export interface ReviewPolling { intervalMs?: number; maxPolls?: number; onStages?: (stages: ReviewStage[]) => void }
+
+/** Asks for the review. If the server answers "pending" (asynchronous mode) the engine's findings are already in that answer; the AI part is fetched
+ *  from the stored session until it is ready. A review that never finishes comes back as unavailable with the engine's findings kept. */
+export async function requestCaseReview(input: CaseReviewInput, polling: ReviewPolling = {}): Promise<CaseReview> {
+  const { intervalMs = 1200, maxPolls = 60, onStages } = polling
+  try {
+    const res = await apiFetch<CaseReview>("/api/smartrx/case-review", {
+      method: "POST",
+      body: JSON.stringify({ ...buildCaseReviewRequest(input), async: true }),
+      timeoutMs: 60000,
+    })
+    if (res && res.status === "pending" && res.session_id && res.deterministic) {
+      for (let i = 0; i < maxPolls; i++) {
+        await new Promise((r) => setTimeout(r, intervalMs))
+        let got: { ai_status?: string; report?: CaseReview; stages?: ReviewStage[] } | undefined
+        try {
+          got = await apiFetch<{ ai_status?: string; report?: CaseReview; stages?: ReviewStage[] }>(`/api/smartrx/case-review/${encodeURIComponent(res.session_id)}`, { timeoutMs: 8000 })
+        } catch { continue }
+        if (got?.stages && onStages) onStages(got.stages)
+        if (got && got.ai_status && got.ai_status !== "pending" && isReport(got.report)) return { ...got.report, session_id: res.session_id }
+      }
+      return { ...UNAVAILABLE, deterministic: res.deterministic, reason: "timeout", session_id: res.session_id, conclusion: res.conclusion || "" }
+    }
+    return isReport(res) ? res : UNAVAILABLE
+  } catch {
+    return UNAVAILABLE
+  }
+}
+
 // ── acknowledging critical alerts ─────────────────────────────────────────────────────────────
 
 export const OVERRIDE_REASONS = [
@@ -481,8 +711,8 @@ export async function requestClearance(
 /** Audit record of a swap, dose change or removal made because of an alert. Best effort: it never blocks the doctor. */
 export async function recordIntervention(
   patient: SmartRxPatient,
-  action: "SWAPPED" | "DOSE_ADJUSTED" | "REMOVED",
-  detail: { drugName: string; replacementDrug?: string; alert?: SmartRxAlert; ruleSetVersion?: string },
+  action: "SWAPPED" | "DOSE_ADJUSTED" | "REMOVED" | "ALLERGY_FROM_CONSULT" | "REACTION_DISMISSED" | "CONTEXT_CONFIRMED" | "CONTEXT_CORRECTED" | "CONTEXT_UNCERTAIN" | "FACT_VERIFIED" | "FACT_REJECTED" | "FACT_EDITED",
+  detail: { drugName: string; reasonText?: string; replacementDrug?: string; alert?: SmartRxAlert; ruleSetVersion?: string },
 ): Promise<boolean> {
   try {
     await apiFetch("/api/smartrx/interventions", {
@@ -497,6 +727,7 @@ export async function recordIntervention(
         check: detail.alert?.check,
         severity: detail.alert?.severity,
         rule_set_version: detail.ruleSetVersion,
+        reason_text: detail.reasonText,
       }),
     })
     return true
@@ -507,7 +738,8 @@ export async function recordIntervention(
 
 export interface TimelineEvent {
   at: string
-  kind: "EVALUATED" | "OVERRIDDEN" | "SWAPPED" | "DOSE_ADJUSTED" | "REMOVED" | "ENGINE_UNAVAILABLE_OVERRIDE"
+  kind: string
+  version?: string | null
   actor?: string | null
   drug_name?: string | null
   detail?: string
@@ -719,5 +951,30 @@ export async function fetchTreatmentOptions(diagnosis: string): Promise<Treatmen
     return { kind: "ok", items: Array.isArray(data.items) ? data.items : [], disclaimer: data.disclaimer || TREATMENT_DISCLAIMER }
   } catch (error) {
     return { kind: "unavailable", message: error instanceof Error && error.message ? error.message : "The treatment listings could not be reached." }
+  }
+}
+
+
+/** The server's calculation of scheduled administrations and units to dispense for each line. Null when it could not be reached. */
+export async function fetchSupplyPlans(lines: { dosage?: string; frequency?: string; duration?: string }[]) {
+  try {
+    const res = await apiFetch<{ plans?: any[] }>("/api/smartrx/dosing/plan", {
+      method: "POST",
+      body: JSON.stringify({ items: lines.map((l) => ({ dosage: l.dosage ?? "", frequency: l.frequency ?? "", duration: l.duration ?? "" })) }),
+      timeoutMs: 8000,
+    })
+    if (!Array.isArray(res?.plans) || res.plans.length !== lines.length) return null
+    return res.plans.map((p) => ({
+      status: p.status,
+      administrationsPerDay: p.administrations_per_day ?? null,
+      unitsPerDose: p.units_per_dose ?? null,
+      durationDays: p.duration_days ?? null,
+      totalAdministrations: p.total_administrations ?? null,
+      dispensingUnits: p.dispensing_units ?? null,
+      assumptions: p.assumptions ?? [],
+      source: "server" as const,
+    }))
+  } catch {
+    return null
   }
 }

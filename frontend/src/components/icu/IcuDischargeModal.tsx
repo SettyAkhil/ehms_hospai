@@ -622,7 +622,7 @@ export function IcuJourneyFlowsheetPdfModal({
   onClose: () => void
 }) {
   const branding = useBranding()
-  const totalDays = patient.totalDays || 10
+  const totalDays = patient.totalDays ?? 0
   const dayRecords = useMemo(
     () => getPatientDayRecords(patient.mrn, totalDays),
     [patient.mrn, totalDays, patient.isManualCharting],
@@ -693,7 +693,7 @@ export function IcuJourneyFlowsheetPdfModal({
                 <tbody>
                   <tr className="border-b border-slate-200">
                     <td className="w-32 bg-slate-50 px-2.5 py-1.5 font-bold text-slate-600">Patient Name:</td>
-                    <td className="px-2.5 py-1.5 font-bold text-slate-900 text-[11px]">{patient.name || "Patient"} ({patient.age || 68}y · {patient.sex === "M" ? "Male" : "Female"})</td>
+                    <td className="px-2.5 py-1.5 font-bold text-slate-900 text-[11px]">{patient.name || "Patient"} ({patient.age != null ? `${patient.age}y` : "Age N/A"} · {patient.sex === "M" ? "Male" : patient.sex === "F" ? "Female" : "Unknown"})</td>
                     <td className="w-32 bg-slate-50 px-2.5 py-1.5 font-bold text-slate-600">MRN / UMR:</td>
                     <td className="px-2.5 py-1.5 font-mono font-bold text-blue-900">{patient.mrn}</td>
                   </tr>
@@ -716,10 +716,10 @@ export function IcuJourneyFlowsheetPdfModal({
                   <tr>
                     <td className="bg-slate-50 px-2.5 py-1.5 font-bold text-slate-600">Severity Baseline:</td>
                     <td colSpan={3} className="px-2.5 py-1.5">
-                      <span className="font-semibold text-slate-800 mr-4">SOFA: <strong className="font-mono text-blue-800">{patient.score?.sofa || 9}/24</strong></span>
-                      <span className="font-semibold text-slate-800 mr-4">APACHE II: <strong className="font-mono text-purple-800">{patient.score?.apache || 22}</strong></span>
-                      <span className="font-semibold text-slate-800 mr-4">RASS Score: <strong className="font-mono text-emerald-800">0 (Alert &amp; Calm)</strong></span>
-                      <span className="font-semibold text-slate-800">Code: <strong className="font-mono text-slate-900">{patient.code || "Full Code"}</strong></span>
+                      <span className="font-semibold text-slate-800 mr-4">SOFA: <strong className="font-mono text-blue-800">{patient.score?.sofa != null ? `${patient.score.sofa}/24` : "N/A"}</strong></span>
+                      <span className="font-semibold text-slate-800 mr-4">APACHE II: <strong className="font-mono text-purple-800">{patient.score?.apache != null ? patient.score.apache : "N/A"}</strong></span>
+                      <span className="font-semibold text-slate-800 mr-4">RASS Score: <strong className="font-mono text-emerald-800">Not Recorded</strong></span>
+                      <span className="font-semibold text-slate-800">Code: <strong className="font-mono text-slate-900">{patient.code || "Not Recorded"}</strong></span>
                     </td>
                   </tr>
                 </tbody>

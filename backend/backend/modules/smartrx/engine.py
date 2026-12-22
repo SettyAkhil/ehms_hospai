@@ -7,6 +7,8 @@ explicitly instead of staying silent.
 import re
 from . import allergy as allergy_mod
 from . import checks
+from . import knowledge_service
+from . import missing_info as missing_info_mod
 from . import resolver as resolver_mod
 from . import treatment as treatment_mod
 from . import vocabulary
@@ -219,10 +221,24 @@ def evaluate(cur, kb: KnowledgeBase, ctx: PatientContext, items: list, hospital_
     alerts, resolved, partial = [], [], []
     state = {"renal_unknown": {}, "not_evaluated": set()}
 
-    # 1. resolve every prescribed line
+    # 1. resolve every prescribed line (DB catalogue + V3 Indian brand / generic / synonym fallback)
     for idx, it in enumerate(items):
         name = (it.get("medicine") or it.get("name") or "").strip()
         res = resolver_mod.resolve(cur, kb, name, it.get("strength"), allow_fuzzy=idx < FUZZY_BUDGET)
+        if not res.matched or not res.moieties:
+            v3_ident = knowledge_service.resolve_medicine_identity(
+                cur, kb, name, strength_hint=it.get("strength"), allow_fuzzy=False, check_db_catalog=False
+            )
+            if v3_ident.identity_status == "IDENTIFIED":
+                res.matched = True
+                res.method = v3_ident.resolution_method
+                res.confidence = v3_ident.confidence
+                res.brand = res.brand or v3_ident.brand_name
+                res.generic = res.generic or v3_ident.generic_name
+                if v3_ident.moieties:
+                    res.moieties = v3_ident.moieties
+                if v3_ident.route and not res.route_hint:
+                    res.route_hint = v3_ident.route.lower()
         resolved.append((idx, {**it, "name": name}, res))
 
     names_by_id = lambda moieties: ", ".join(kb.moiety_label(m) for m in moieties)  # noqa: E731
@@ -475,6 +491,85 @@ def evaluate(cur, kb: KnowledgeBase, ctx: PatientContext, items: list, hospital_
             "suggestion": "See AI clinical pharmacology check below or verify active ingredient and dose.",
         }
 
+    def _five_dim_statuses(idx, item, res, ing):
+        cov = coverage_by_idx.get(idx) or rule_coverage(kb, ())
+        drug_l = item["name"].strip().lower()
+        drug_alerts = [
+            a for a in alerts
+            if a.get("check") != "coverage" and drug_l and drug_l in str(a.get("drug_name") or "").lower()
+        ]
+        suit = item_suitability.get(idx, "no_guideline")
+
+        # 1. Medicine identity status
+        if not res.matched:
+            med_status = "NOT_MAPPED"
+        elif res.ambiguous or res.method == "fuzzy" or not ing:
+            med_status = "AMBIGUOUS"
+        else:
+            med_status = "IDENTIFIED"
+
+        # 2. Patient fact status
+        allergy_missing = "allergy_status_not_recorded" in partial
+        renal_missing = idx in state["renal_unknown"]
+        if allergy_missing and renal_missing:
+            fact_status = "MISSING"
+        elif any(a.get("check") == "allergy" and a.get("matched_on") for a in drug_alerts):
+            fact_status = "VERIFIED"
+        elif renal_missing or allergy_missing:
+            fact_status = "MISSING"
+        else:
+            fact_status = "VERIFIED"
+
+        # 3. Clinical knowledge status
+        if suit in ("first_line", "alternative", "adjunct", "avoid", "off_guideline") or cov["checked"]:
+            knowledge_status = "APPROVED_EVIDENCE_FOUND"
+        elif res.matched:
+            knowledge_status = "NO_MATCHING_EVIDENCE"
+        else:
+            knowledge_status = "NO_MATCHING_EVIDENCE"
+
+        # 4. Rule execution status
+        if any(a.get("severity") in ("critical", "warning") for a in drug_alerts):
+            rule_status = "ALERT"
+        elif renal_missing or any(item["name"].lower() in n.lower() for n in state["not_evaluated"]):
+            rule_status = "PATIENT_DATA_REQUIRED"
+        elif cov["checked"] or suit in ("first_line", "alternative", "adjunct"):
+            rule_status = "PASS"
+        else:
+            rule_status = "APPROVED_RULE_UNAVAILABLE"
+
+        # 5. Clinical assessment status
+        if any(a.get("severity") == "critical" for a in drug_alerts):
+            assess_status = "POTENTIALLY_INAPPROPRIATE"
+        elif any(a.get("severity") == "warning" for a in drug_alerts) or suit == "off_guideline":
+            assess_status = "CLINICAL_REVIEW_REQUIRED"
+        elif med_status != "IDENTIFIED" or rule_status in ("PATIENT_DATA_REQUIRED", "APPROVED_RULE_UNAVAILABLE"):
+            assess_status = "ASSESSMENT_INCOMPLETE" if med_status == "NOT_MAPPED" or rule_status == "PATIENT_DATA_REQUIRED" else "CLINICAL_REVIEW_REQUIRED"
+        elif suit in ("first_line", "alternative", "adjunct") and fact_status == "VERIFIED":
+            assess_status = "SUPPORTED"
+        else:
+            assess_status = "CONDITIONALLY_SUPPORTED"
+
+        parts = [
+            f"Medicine identity: {'Verified' if med_status == 'IDENTIFIED' else med_status.replace('_', ' ').title()}",
+            f"Clinical knowledge: {knowledge_status.replace('_', ' ').title()}",
+            f"Rule execution: {rule_status.replace('_', ' ').title()}",
+        ]
+        if fact_status == "MISSING":
+            parts.append("Patient-specific assessment: Pending required patient information")
+        return {
+            "medicine_identity_status": med_status,
+            "patient_fact_status": fact_status,
+            "clinical_knowledge_status": knowledge_status,
+            "rule_execution_status": rule_status,
+            "clinical_assessment_status": assess_status,
+            "status_explanation": ". ".join(parts) + ".",
+        }
+
+    missing_items, intelligent_questions = missing_info_mod.analyze_missing_information(
+        ctx=ctx, resolved_items=lines, kb=kb, state=state, partial=partial
+    )
+
     return {
         "engine_version": ENGINE_VERSION,
         "mode": mode,
@@ -488,11 +583,15 @@ def evaluate(cur, kb: KnowledgeBase, ctx: PatientContext, items: list, hospital_
         "items": [{"index": i, "input": r.input, "matched": r.matched, "method": r.method, "confidence": r.confidence,
                    "ambiguous": r.ambiguous, "brand": r.brand, "generic": r.generic,
                    "ingredients": [kb.moiety_label(m) for m in r.moieties], "nlem_level": r.nlem_level,
+                   "route_hint": r.route_hint, "strengths": r.strengths,
                    "guideline_role": item_suitability.get(i), "assessment": _item_assessment(i, item, r),
+                   "statuses": _five_dim_statuses(i, item, r, ing),
                    "rule_coverage": coverage_by_idx.get(i)}
-                  for i, item, r in resolved],
+                  for (i, item, r), (_, _, _, ing) in zip(resolved, lines)],
         "context": ctx.summary(),
         "guideline_suitability": guideline_summary,
+        "missing_info": missing_items,
+        "intelligent_questions": intelligent_questions,
         "coverage": {"rules_not_evaluated": sorted(state["not_evaluated"]),
                      "drugs_without_rules": [it["name"] for i, it, r in resolved if r.matched and not (coverage_by_idx.get(i) or {}).get("checked")]},
     }

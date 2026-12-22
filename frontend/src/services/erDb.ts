@@ -457,6 +457,14 @@ export interface ErVisitRecord {
   timeline_events?: ErTimelineEventItem[]
 }
 
+/** Dispositions after which the patient has left the ER: a later arrival is a new visit, not this one. */
+const ENDED_ER_OUTCOMES = new Set(["discharge", "death", "lama", "dama"])
+
+export function isActiveErVisit(v: Pick<ErVisitRecord, "status" | "disposition">): boolean {
+  if (v.status === "closed" || v.status === "discharged") return false
+  return !ENDED_ER_OUTCOMES.has(v.disposition?.outcome ?? "")
+}
+
 export interface TriageCategoryConfig {
   id: number
 
@@ -647,7 +655,7 @@ export class ErDatabase {
 
       gender: patientData.gender || "Unknown",
 
-      age: patientData.age || 30,
+      age: patientData.age ?? 0,
 
       phone: patientData.phone || "",
 
@@ -658,9 +666,9 @@ export class ErDatabase {
 
       address: patientData.address || "",
 
-      allergies: patientData.allergies,
+      allergies: patientData.allergies || "",
 
-      blood_group: patientData.blood_group || "O+",
+      blood_group: patientData.blood_group || "",
 
       created_at: new Date().toISOString(),
     }
@@ -676,11 +684,11 @@ export class ErDatabase {
           umr: newPatient.patient_id,
           name: `${newPatient.name} ${newPatient.last_name}`.trim(),
           age: newPatient.age,
-          sex: (newPatient.gender?.toLowerCase() === "female" ? "Female" : "Male") as any,
+          sex: (newPatient.gender?.toLowerCase() === "female" ? "Female" : newPatient.gender?.toLowerCase() === "male" ? "Male" : "Unknown") as any,
           gender: newPatient.gender,
           phone: newPatient.phone,
           address: newPatient.address || "",
-          bloodGroup: newPatient.blood_group || "O+",
+          bloodGroup: newPatient.blood_group || "",
           createdAt: newPatient.created_at || new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         })
@@ -732,13 +740,13 @@ export class ErDatabase {
           patient_id: v.patient_id || patientId,
           name: updates.name || v.patient?.name || v.patient_name || "",
           last_name: updates.last_name !== undefined ? updates.last_name : (v.patient?.last_name || v.patient_last_name || ""),
-          gender: updates.gender || v.patient?.gender || v.patient_gender || "Other",
-          age: updates.age !== undefined ? updates.age : (v.patient?.age ?? v.patient_age ?? 30),
+          gender: updates.gender || v.patient?.gender || v.patient_gender || "Unknown",
+          age: updates.age !== undefined ? updates.age : (v.patient?.age ?? v.patient_age ?? 0),
           phone: updates.phone !== undefined ? updates.phone : (v.patient?.phone || v.patient_phone || ""),
           emergency_contact: updates.emergency_contact !== undefined ? updates.emergency_contact : (v.patient?.emergency_contact || v.patient_emergency_contact || ""),
           address: updates.address !== undefined ? updates.address : (v.patient?.address || ""),
-          allergies: updates.allergies !== undefined ? updates.allergies : (v.patient?.allergies || "No Known Allergies"),
-          blood_group: updates.blood_group || v.patient?.blood_group || "O+",
+          allergies: updates.allergies !== undefined ? updates.allergies : (v.patient?.allergies || ""),
+          blood_group: updates.blood_group || v.patient?.blood_group || "",
           guardian_name: updates.guardian_name !== undefined ? updates.guardian_name : (v.patient?.guardian_name || ""),
           created_at: v.patient?.created_at || new Date().toISOString(),
         }
@@ -838,10 +846,7 @@ export class ErDatabase {
 
     for (const v of visits) {
       const isActive =
-        v.status !== "closed" &&
-        v.status !== "discharged" &&
-        v.disposition !== "Discharged" &&
-        v.disposition !== "Transferred"
+        isActiveErVisit(v)
       if (!isActive) {
         deduplicated.push(v)
         continue
@@ -1017,9 +1022,9 @@ export class ErDatabase {
 
               last_name: "",
 
-              gender: core.sex || "Male",
+              gender: core.sex || "Unknown",
 
-              age: core.age || 30,
+              age: core.age ?? 0,
 
               phone: core.phone || "",
 
@@ -1027,7 +1032,7 @@ export class ErDatabase {
 
               address: core.address || "",
 
-              blood_group: "O+",
+              blood_group: core.bloodGroup || "",
 
               created_at: new Date().toISOString(),
             }
@@ -1046,12 +1051,12 @@ export class ErDatabase {
         patient_id: v.patient_id || `P-${v.id}`,
         name: v.patient_name || "Emergency Patient",
         last_name: v.patient_last_name || "",
-        gender: v.patient_gender || "Male",
-        age: v.patient_age || 35,
+        gender: v.patient_gender || "Unknown",
+        age: v.patient_age ?? 0,
         phone: v.patient_phone || "",
         emergency_contact: v.patient_emergency_contact || v.patient_phone || "",
         address: v.patient_address || "",
-        blood_group: v.patient_blood_group || "O+",
+        blood_group: v.patient_blood_group || "",
         created_at: v.arrival_at || new Date().toISOString(),
       }
     }
@@ -1177,10 +1182,7 @@ export class ErDatabase {
     if (patient) {
       const activeVisits = visits.filter((v) => {
         const isActive =
-          v.status !== "closed" &&
-          v.status !== "discharged" &&
-          v.disposition !== "Discharged" &&
-          v.disposition !== "Transferred"
+          isActiveErVisit(v)
         if (!isActive) return false
         const vPid = (v.patient_id || v.patient?.patient_id || "").trim().toUpperCase()
         const pPid = (patient!.patient_id || "").trim().toUpperCase()
@@ -2682,18 +2684,7 @@ export class ErDatabase {
 
           triageBedLabel: "ER Bed 01 (Red Zone - Resuscitation)",
 
-          suggestedTreatments: [
-            {
-              intervention_type: "Immediate IV Resuscitation & High Flow O2",
-              description:
-                "Wide bore IV lines, O2 at 6-8 L/min, continuous ECG and SpO2 monitoring",
-            },
-
-            {
-              intervention_type: "Emergency Cardiac / Airway Protocol",
-              description: "Stat ECG, cardiac loading doses / airway standby",
-            },
-          ],
+          suggestedTreatments: []  /* no built-in treatment orders: the doctor decides */,
         }
       }
 
@@ -2740,18 +2731,7 @@ export class ErDatabase {
 
           triageBedLabel: "ER Bed 03 (Yellow Zone - High Care)",
 
-          suggestedTreatments: [
-            {
-              intervention_type: "Vital Stabilization & IV Access",
-              description:
-                "IV Line secured, 0.9% Normal Saline slow infusion, continuous multi-para monitoring",
-            },
-
-            {
-              intervention_type: "Targeted Analgesia / Nebulization",
-              description: "Immediate symptomatic relief per protocol",
-            },
-          ],
+          suggestedTreatments: []  /* no built-in treatment orders: the doctor decides */,
         }
       }
 
@@ -2786,13 +2766,7 @@ export class ErDatabase {
 
           triageBedLabel: "ER Bed 06 (Yellow Zone - Observation)",
 
-          suggestedTreatments: [
-            {
-              intervention_type: "Antipyretic / IV Antiemetic",
-              description:
-                "IV Paracetamol 1g / Ondansetron 4mg for acute symptom control",
-            },
-          ],
+          suggestedTreatments: []  /* no built-in treatment orders: the doctor decides */,
         }
       }
 
@@ -2810,12 +2784,7 @@ export class ErDatabase {
 
         triageBedLabel: "ER Bed 08 (Green Zone - Ambulatory)",
 
-        suggestedTreatments: [
-          {
-            intervention_type: "Clinical Evaluation & Basic Vitals Review",
-            description: "Standard clinical evaluation and vitals monitoring",
-          },
-        ],
+        suggestedTreatments: []  /* no built-in treatment orders: the doctor decides */,
       }
     }
 

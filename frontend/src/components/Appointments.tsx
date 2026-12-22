@@ -12,6 +12,7 @@ import {
 } from "../services/appointmentBooking"
 import {
   getDoctorMaster,
+  syncDoctorMasterFromBackend,
   getBookableDoctors,
   pickDoctorForSpecialty,
   availabilityOf,
@@ -188,6 +189,14 @@ export function AppointmentBookingModal({
   const [isAnalyzing, setIsAnalyzing] = useState(false)
 
   // Direct Doctor & Specialty Selection
+  // The roster is loaded from the backend after sign-in and lives outside React: redraw when it arrives.
+  const [, setRosterVersion] = useState(0)
+  useEffect(() => {
+    const bump = () => setRosterVersion((v) => v + 1)
+    window.addEventListener("doctor_master_updated", bump)
+    void syncDoctorMasterFromBackend()
+    return () => window.removeEventListener("doctor_master_updated", bump)
+  }, [])
   const allRosterDoctors = getDoctorMaster()
   const allDoctors = getBookableDoctors()
   const allSpecialties = Array.from(

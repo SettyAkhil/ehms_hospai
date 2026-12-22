@@ -55,8 +55,15 @@ function isAdjacentSwap(a: string, b: string): boolean {
   return diff.length === 2 && diff[1] === diff[0] + 1 && a[diff[0]] === b[diff[1]] && a[diff[1]] === b[diff[0]]
 }
 
-/** The replacement for `word`, or null to leave it exactly as typed. */
-export function correctWord(word: string, lex: Lexicon): string | null {
+/**
+ * The replacement for `word`, or null to leave it exactly as typed. A capitalised word ("Pateint") is only touched where a sentence or a
+ * line begins (`sentenceStart`): anywhere else a capital means a name, and a name is never "corrected".
+ */
+export function correctWord(word: string, lex: Lexicon, opts: { sentenceStart?: boolean } = {}): string | null {
+  if (opts.sentenceStart && /^[A-Z][a-z]+(?:'[a-z]+)?$/.test(word)) {
+    const fixed = correctWord(word.toLowerCase(), lex)
+    return fixed ? fixed[0].toUpperCase() + fixed.slice(1) : null
+  }
   if (word.length < 3 || word.length > 30) return null
   if (!PLAIN_WORD.test(word)) return null                        // capitals (names, abbreviations), digits, hyphens, symbols: untouched
   if (lex.ignore.has(word) || lex.brands.has(word)) return null
@@ -78,14 +85,44 @@ export function correctWord(word: string, lex: Lexicon): string | null {
     const distance = editDistance(word, known)
     if (distance >= 1 && distance <= maxDistance) candidates.push({ word: known, distance })
   }
+  // The dictionary's suggestion list often misses the plain word ("feverr" -> "fever"): look at every one-letter fix ourselves.
+  for (const fix of oneEditWords(word)) {
+    if (fix === word || candidates.some((c) => c.word === fix) || !lex.speller.correct(fix)) continue
+    candidates.push({ word: fix, distance: editDistance(word, fix) })
+  }
   if (!candidates.length) return null
   const best = Math.min(...candidates.map((c) => c.distance))
   const closest = candidates.filter((c) => c.distance === best)
   if (closest.length === 1) return closest[0].word
+  const doubled = closest.filter((c) => c.word.length === word.length - 1 && isDoubledLetterFix(word, c.word))   // "feverr" -> "fever", not "fevers"
+  if (doubled.length === 1) return doubled[0].word
   const known = closest.filter((c) => lex.preferred?.get(c.word[0])?.includes(c.word))   // ties go to the clinical word
   if (known.length === 1) return known[0].word
   const swaps = closest.filter((c) => isAdjacentSwap(word, c.word))
-  return swaps.length === 1 ? swaps[0].word : null                 // several equally close words: do not guess
+  if (swaps.length === 1) return swaps[0].word
+  return null                                                     // several equally close words: do not guess
+}
+
+
+const ALPHABET = "abcdefghijklmnopqrstuvwxyz"
+
+/** Every string one deletion, swap, replacement or insertion away that keeps the first letter. */
+function oneEditWords(word: string): string[] {
+  const out = new Set<string>()
+  for (let i = 1; i <= word.length; i++) {
+    if (i < word.length) out.add(word.slice(0, i) + word.slice(i + 1))                                    // delete
+    if (i < word.length - 1) out.add(word.slice(0, i) + word[i + 1] + word[i] + word.slice(i + 2))        // swap
+    for (const ch of ALPHABET) {
+      if (i < word.length) out.add(word.slice(0, i) + ch + word.slice(i + 1))                              // replace
+      out.add(word.slice(0, i) + ch + word.slice(i))                                                       // insert
+    }
+  }
+  return [...out].filter((w) => w.length >= 3 && w[0] === word[0])
+}
+
+function isDoubledLetterFix(typed: string, fixed: string): boolean {
+  for (let i = 1; i < typed.length; i++) if (typed[i] === typed[i - 1] && typed.slice(0, i) + typed.slice(i + 1) === fixed) return true
+  return false
 }
 
 function matchCase(typed: string, fixed: string): string | null {

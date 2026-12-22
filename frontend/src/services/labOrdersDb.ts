@@ -775,10 +775,7 @@ export class LabOrderDatabase {
         }
       }
     } catch (apiErr) {
-      console.warn("Backend billing API unavailable for lab payment, proceeding with offline/local settlement:", apiErr)
-      if (!invoiceNo) {
-        invoiceNo = `INV-LAB-${Date.now().toString().slice(-6)}`
-      }
+      throw apiErr instanceof Error ? apiErr : new Error("Backend billing API unavailable; cannot mark lab order as paid.")
     }
 
     const receiptNo = `${invoiceNo || "RCPT"}-P${paymentId}`

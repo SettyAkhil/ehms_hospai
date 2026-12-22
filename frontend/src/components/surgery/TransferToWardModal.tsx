@@ -19,16 +19,14 @@ export default function TransferToWardModal({
 }: TransferToWardModalProps) {
   const [availableBeds, setAvailableBeds] = useState<BedRecord[]>([])
   const [selectedBedId, setSelectedBedId] = useState<number | null>(null)
-  const [wardName, setWardName] = useState("Orthopedic Surgical Ward")
-  const [transferredBy, setTransferredBy] = useState("Nurse Brenda (PACU In-Charge)")
-  const [dietOrder, setDietOrder] = useState("Sips of water after 2 hours, progress to liquid diet")
-  const [drainCare, setDrainCare] = useState("Closed suction drain to bulb suction, record output Q4H")
-  const [ivFluids, setIvFluids] = useState("IV Ringer Lactate @ 75 mL/hr for 12 hours")
-  const [painRegimen, setPainRegimen] = useState("IV Paracetamol 1g Q8H + IV Tramadol 50mg SOS for breakthrough pain")
-  const [mobilization, setMobilization] = useState("Bed rest tonight; assist sitting on edge of bed tomorrow morning (POD 1)")
-  const [handoverNotes, setHandoverNotes] = useState(
-    `Patient extubated, hemodynamically stable. Modified Aldrete Score 9/10. Surgical dressing dry and intact. Post-op orders written in chart.`,
-  )
+  const [wardName, setWardName] = useState("")
+  const [transferredBy, setTransferredBy] = useState("")
+  const [dietOrder, setDietOrder] = useState("")
+  const [drainCare, setDrainCare] = useState("")
+  const [ivFluids, setIvFluids] = useState("")
+  const [painRegimen, setPainRegimen] = useState("")
+  const [mobilization, setMobilization] = useState("")
+  const [handoverNotes, setHandoverNotes] = useState("")
   const [submitting, setSubmitting] = useState(false)
 
   const [bedsError, setBedsError] = useState<string | null>(null)

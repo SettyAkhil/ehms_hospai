@@ -35,6 +35,30 @@ import {
 } from "../services/diagnosticTariffDb"
 import { AdminCredentialsModal } from "./AdminCredentialsModal"
 
+function generateSecurePassword(length = 14): string {
+  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+  const lower = "abcdefghijkmnopqrstuvwxyz"
+  const digits = "23456789"
+  const symbols = "@#$%&*!"
+  const all = upper + lower + digits + symbols
+  const buf = new Uint32Array(length)
+  crypto.getRandomValues(buf)
+  const chars = [
+    upper[buf[0] % upper.length],
+    lower[buf[1] % lower.length],
+    digits[buf[2] % digits.length],
+    symbols[buf[3] % symbols.length],
+  ]
+  for (let i = 4; i < length; i++) {
+    chars.push(all[buf[i] % all.length])
+  }
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = buf[i] % (i + 1)
+    ;[chars[i], chars[j]] = [chars[j], chars[i]]
+  }
+  return chars.join("")
+}
+
 const WIPE_DEPARTMENT_OPTIONS: Array<{
   id: string
   label: string
@@ -575,7 +599,7 @@ export default function Administration({
   }>({
     specialty: "General Medicine",
     qualification: "MBBS, MD",
-    room: "Room 101",
+    room: "",
     consultationFee: 0,
   })
   const [resetPassUser, setResetPassUser] = useState<AppUser | null>(null)
@@ -1785,7 +1809,7 @@ export default function Administration({
           roleId: userToSave.roleId,
           specialty: userDoctorDetails.specialty || userToSave.department || "General Medicine",
           qualification: userDoctorDetails.qualification || "M.B.B.S.",
-          room: userDoctorDetails.room || "Room 101",
+          room: userDoctorDetails.room || "",
           consultationFee: userDoctorDetails.consultationFee || 500,
           section: "Main",
           verified: userToSave.status === "Active",
@@ -1963,14 +1987,14 @@ export default function Administration({
     setEditingDoctor({
       id: nextId,
       name: "",
-      qualification: "M.B.B.S.",
+      qualification: "",
       specialty: "General Medicine",
       section: "Main",
       verified: true,
       username: "",
       roleId: "ROLE_DOCTOR",
       password: "",
-      room: `Room ${200 + (nextNum % 50)}`,
+      room: "",
       staffId: nextId,
       consultationFee: 0,
     })
@@ -2034,8 +2058,8 @@ export default function Administration({
       name: trimmedName,
       staffId: docStaffId,
       specialty: editingDoctor.specialty?.trim() || "General Medicine",
-      qualification: editingDoctor.qualification?.trim() || "M.B.B.S.",
-      room: editingDoctor.room?.trim() || "Room 101",
+      qualification: editingDoctor.qualification?.trim() || "",
+      room: editingDoctor.room?.trim() || "",
       section: editingDoctor.section || "Main",
       verified: editingDoctor.verified !== undefined ? editingDoctor.verified : true,
       consultationFee:
@@ -3793,14 +3817,14 @@ export default function Administration({
                                     setUserDoctorDetails({
                                       specialty: matchedDoc.specialty || u.department || "General Medicine",
                                       qualification: matchedDoc.qualification || "MBBS, MD",
-                                      room: matchedDoc.room || "Room 101",
+                                      room: matchedDoc.room || "",
                                       consultationFee: matchedDoc.consultationFee ?? 0,
                                     })
                                   } else {
                                     setUserDoctorDetails({
                                       specialty: u.department || "General Medicine",
                                       qualification: "MBBS, MD",
-                                      room: "Room 101",
+                                      room: "",
                                       consultationFee: 0,
                                     })
                                   }
@@ -3826,6 +3850,26 @@ export default function Administration({
                                 className="text-[12px] bg-white hover:bg-amber-50 text-amber-700 border border-amber-300 px-2.5 py-1 font-semibold cursor-pointer"
                               >
                                 🔑 Reset
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (!window.confirm(`Reset two-factor authentication (MFA) for @${u.username}?`)) return
+                                  try {
+                                    await apiFetch("/api/auth/mfa/disable", {
+                                      method: "POST",
+                                      body: JSON.stringify({ user_id: Number(u.id) || u.id }),
+                                    })
+                                    toast.success(`MFA reset for @${u.username}.`)
+                                  } catch (err: any) {
+                                    toast.error(err?.message || "Failed to reset MFA")
+                                  }
+                                }}
+                                title="Reset two-factor authentication for this user"
+                                className="text-[12px] bg-white hover:bg-blue-50 text-blue-700 border border-blue-200 px-2 py-1 font-semibold cursor-pointer"
+                              >
+                                🛡️ MFA
                               </button>
 
                               <button
@@ -5946,10 +5990,9 @@ export default function Administration({
                     <button
                       type="button"
                       onClick={() => {
-                        const rand = Math.floor(100 + Math.random() * 900)
                         setEditingDoctor({
                           ...editingDoctor,
-                          password: `Doctor@${rand}`,
+                          password: generateSecurePassword(),
                         })
                       }}
                       className="text-[11px] text-[#1B4FD8] hover:underline font-semibold cursor-pointer"
@@ -6091,7 +6134,7 @@ export default function Administration({
                     onClick={() =>
                       setCredentialsForm({
                         ...credentialsForm,
-                        password: `Pass#${Math.floor(1000 + Math.random() * 9000)}`,
+                        password: generateSecurePassword(),
                       })
                     }
                     className="text-[11px] font-semibold text-[#1B4FD8] hover:underline"
@@ -6484,7 +6527,7 @@ export default function Administration({
                     onClick={() =>
                       setEditingUser({
                         ...editingUser,
-                        password: `Hosp@${Math.floor(1000 + Math.random() * 9000)}`,
+                        password: generateSecurePassword(),
                       })
                     }
                     className="text-[11px] font-bold text-[#1B4FD8] hover:underline flex items-center gap-1 cursor-pointer"
@@ -6825,7 +6868,7 @@ export default function Administration({
                   <button
                     type="button"
                     onClick={() =>
-                      setNewPassInput(`Hosp@${Math.floor(1000 + Math.random() * 9000)}`)
+                      setNewPassInput(generateSecurePassword())
                     }
                     className="text-[11px] font-bold text-[#1B4FD8] hover:underline cursor-pointer"
                   >

@@ -1,4 +1,5 @@
 import "./shim"
+import { volatileGetItem, volatileSetItem } from "../src/lib/volatileStore"
 import { InsuranceEngineService as E } from "../src/services/insuranceDb"
 import { BedDatabase } from "../src/services/bedDb"
 import { PLAN } from "../src/components/insurance/planSteps"
@@ -205,12 +206,12 @@ async function step(name: string, fn: () => unknown) {
     if (c.status !== "ELIGIBILITY_PENDING") throw new Error("jumped to " + c.status)
   })
   await step("an already-wrong case (final bill, no eligibility) is repaired", () => {
-    const raw = JSON.parse(localStorage.getItem("hospai_insurance_cases_v2") || "[]")
+    const raw = JSON.parse(volatileGetItem("hospai_insurance_cases_v2") || "[]")
     const target = raw.find((x: any) => x.billingClaimId === billId)
     target.status = "FINAL_BILL_READY"
     delete target.eligibility
     delete target.preAuth
-    localStorage.setItem("hospai_insurance_cases_v2", JSON.stringify(raw))
+    volatileSetItem("hospai_insurance_cases_v2", JSON.stringify(raw))
     const c = E.getClaims().find((x) => x.billingClaimId === billId)!
     if (c.status !== "ELIGIBILITY_PENDING") throw new Error("not repaired: " + c.status)
   })

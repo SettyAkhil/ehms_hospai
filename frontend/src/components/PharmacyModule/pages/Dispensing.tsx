@@ -262,12 +262,7 @@ export default function Dispensing({ onNavigate }: DispensingProps) {
   const [loadedRxMeta, setLoadedRxMeta] = useState<any>(null)
   const [showUpiQrModal, setShowUpiQrModal] = useState(false)
   const [hospitalUpiId, setHospitalUpiId] = useState(() => {
-    const saved = localStorage.getItem("hospai_pharmacy_upi_id")
-    if (!saved || saved === "vhpharmacy@sbi") {
-      localStorage.setItem("hospai_pharmacy_upi_id", "8790689532@ibl")
-      return "8790689532@ibl"
-    }
-    return saved
+    return localStorage.getItem("hospai_pharmacy_upi_id") || ""
   })
   const [isEditingUpiId, setIsEditingUpiId] = useState(false)
   const [paymentToast, setPaymentToast] = useState<{
@@ -323,7 +318,7 @@ export default function Dispensing({ onNavigate }: DispensingProps) {
     try {
       PharmacyDatabase.addNotification(
         `UPI Payment Received: ₹${amt.toFixed(2)}`,
-        `Received ₹${amt.toFixed(2)} on ${hospitalUpiId} for ${patientName || "Mr. G KUMAR"}. Ref: ${ref}`,
+        `Received ₹${amt.toFixed(2)} on ${hospitalUpiId} for ${patientName || "Walk-in Patient"}. Ref: ${ref}`,
         "success",
       )
       window.dispatchEvent(new CustomEvent("hospai_pharmacy_updated"))
@@ -440,7 +435,7 @@ export default function Dispensing({ onNavigate }: DispensingProps) {
             expiryDate: new Date(Date.now() + 365 * 86400000).toISOString().split("T")[0],
             quantity: medStock,
             availableQuantity: medStock,
-            mrp: Number((med as any).mrp || 25),
+            mrp: Number((med as any).mrp || 0),
             purchasePrice: Number((med as any).purchasePrice || 18),
             supplier: "Central Hospital Pharmacy Depot",
           })
@@ -879,7 +874,7 @@ export default function Dispensing({ onNavigate }: DispensingProps) {
     try {
       PharmacyDatabase.addNotification(
         `Card Payment Received: ₹${amt.toFixed(2)}`,
-        `Received ₹${amt.toFixed(2)} via Debit/Credit Card for ${patientName || "Mr. G KUMAR"}. Auth: ${ref}`,
+        `Received ₹${amt.toFixed(2)} via Debit/Credit Card for ${patientName || "Walk-in Patient"}. Auth: ${ref}`,
         "success",
       )
       window.dispatchEvent(new CustomEvent("hospai_pharmacy_updated"))
@@ -926,12 +921,18 @@ export default function Dispensing({ onNavigate }: DispensingProps) {
       return
     }
 
+    const razorpayKey = ((import.meta as any).env?.VITE_RAZORPAY_KEY_ID || "").trim()
+    if (!razorpayKey) {
+      alert("Razorpay merchant key (VITE_RAZORPAY_KEY_ID) is not configured.")
+      return
+    }
+
     const options = {
-      // Razorpay key id (public, not a secret): set VITE_RAZORPAY_KEY_ID to the live key in production.
-      key: (import.meta as any).env?.VITE_RAZORPAY_KEY_ID || "rzp_test_TYrv3Z5h61z8uC",
+      // Razorpay key id (public, not a secret): set VITE_RAZORPAY_KEY_ID in environment.
+      key: razorpayKey,
       amount: Math.round(amount * 100), // Convert INR to Paisa
       currency: "INR",
-      name: "Global Hospital Pharmacy",
+      name: localStorage.getItem("hospai_hospital_name") || "Hospital Pharmacy",
       description: "Pharmacy Bill Payment",
       image: "https://cdn-icons-png.flaticon.com/512/3063/3063126.png",
       handler: function (response: any) {
@@ -1234,7 +1235,7 @@ export default function Dispensing({ onNavigate }: DispensingProps) {
     setPaymentToast({
       show: true,
       title: `Transaction Completed (${billId})`,
-      message: `Dispensed ${cart.length} item(s) for ${patientName || "Mr. G KUMAR"}. Bill Total: ₹${finalAmount.toFixed(2)}.`,
+      message: `Dispensed ${cart.length} item(s) for ${patientName || "Walk-in Patient"}. Bill Total: ₹${finalAmount.toFixed(2)}.`,
       amount: finalAmount,
       ref: billId,
     })

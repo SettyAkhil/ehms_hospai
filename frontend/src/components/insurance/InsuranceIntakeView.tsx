@@ -36,6 +36,7 @@ import PhoneInput from "../ui/PhoneInput"
 import { InsuranceEngineService, STATUS_META } from "../../services/insuranceDb"
 import { InsuranceSync } from "../../services/insuranceSync"
 import { BillingDatabase } from "../../services/billingDb"
+import { apiFetch } from "../../lib/api"
 
 const INTAKE_DRAFT_KEY = "hospai_insurance_intake_draft_v1"
 
@@ -69,8 +70,30 @@ export default function InsuranceIntakeView({
   const [patientModalOpen, setPatientModalOpen] = useState(false)
 
   // Search tab state
-  const [searchTab, setSearchTab] = useState<"uhid" | "name" | "mobile" | "ip">("uhid")
+  const [searchTab, setSearchTab] = useState<"uhid" | "name" | "mobile" | "ip">("name")
   const [searchQuery, setSearchQuery] = useState("")
+  const [remoteMatches, setRemoteMatches] = useState<Array<{
+    uhid: string
+    name: string
+    age: string
+    gender: string
+    dob: string
+    phone: string
+    email: string
+    address: string
+    ip: string
+    dept: string
+    admission: string
+    admittedOn: string
+    encounterType: string
+    referralStatus: string
+    insurer?: string
+    tpa?: string
+    policy?: string
+    member?: string
+    corporate?: string
+    sum?: string
+  }>>([])
 
   // ── PATIENT DEMOGRAPHICS (Auto-restored from draft if any) ──
   const [uhid, setUhid] = useState<string>(() => initialDraft.uhid || "")
@@ -437,6 +460,72 @@ export default function InsuranceIntakeView({
     notify(`Loaded EMR records for ${p.name} (${p.uhid}) · ${p.referralStatus}`, "success")
   }
 
+  const mapServerPatient = (p: any): typeof hospitalPatients[0] => {
+    const fullName = String(
+      p.full_name || p.name || `${p.first_name || ""} ${p.last_name || ""}`.trim() || "",
+    ).trim()
+    const uid = String(p.patient_id || p.umr || p.uhid || p.id || "").trim()
+    return {
+      uhid: uid,
+      name: fullName,
+      age: p.age != null ? String(p.age) : "",
+      gender: p.gender || "Male",
+      dob: p.dob || "",
+      phone: p.phone || p.mobile || "",
+      email: p.email || "",
+      address: p.address || "",
+      ip: p.ip_no || p.ip_number || "",
+      dept: p.department || "General Medicine",
+      admission: p.care_type === "IP" ? "Planned Surgical / Medical" : "Outpatient / Cashless",
+      admittedOn: (p.created_at || "").slice(0, 10) || new Date().toISOString().slice(0, 10),
+      encounterType: p.care_type || "EMR",
+      referralStatus: p.insurance_provider && p.insurance_provider !== "Self-Pay" ? `Insured · ${p.insurance_provider}` : "EMR Record",
+      insurer: p.insurance_provider && p.insurance_provider !== "Self-Pay" ? p.insurance_provider : undefined,
+      policy: p.policy_number || undefined,
+    }
+  }
+
+  useEffect(() => {
+    const q = searchQuery.trim()
+    if (q.length < 2 || q === uhid.trim()) {
+      setRemoteMatches([])
+      return
+    }
+    let cancelled = false
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await apiFetch<{ patients?: any[] }>(
+          `/api/patients?q=${encodeURIComponent(q)}&limit=10`,
+        )
+        if (cancelled) return
+        const mapped = (Array.isArray(res?.patients) ? res.patients : [])
+          .map(mapServerPatient)
+          .filter((p) => p.uhid && p.name)
+        setRemoteMatches(mapped)
+      } catch {
+        if (!cancelled) setRemoteMatches([])
+      }
+    }, 250)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [searchQuery, uhid])
+
+  const matchesAnyField = (p: typeof hospitalPatients[0], rawQuery: string): boolean => {
+    const q = rawQuery.toLowerCase().trim()
+    if (!q) return false
+    const qDigits = q.replace(/\D/g, "")
+    const pDigits = (p.phone || "").replace(/\D/g, "")
+    return (
+      p.uhid.toLowerCase().includes(q) ||
+      p.name.toLowerCase().includes(q) ||
+      (qDigits.length > 0 && pDigits.includes(qDigits)) ||
+      (p.phone || "").toLowerCase().includes(q) ||
+      (p.ip || "").toLowerCase().includes(q)
+    )
+  }
+
   const matchesReferredSearch = (
     p: typeof hospitalPatients[0],
     tab: "uhid" | "name" | "mobile" | "ip",
@@ -454,18 +543,37 @@ export default function InsuranceIntakeView({
     return (p.ip || "").toLowerCase().includes(q)
   }
 
-  const executeReferredSearch = () => {
+  const executeReferredSearch = async () => {
     const q = searchQuery.trim()
     if (!q) {
       notify("Please enter search terms.", "error")
       return
     }
-    const match = hospitalPatients.find((p) => matchesReferredSearch(p, searchTab, q))
+    const match =
+      hospitalPatients.find((p) => matchesReferredSearch(p, searchTab, q)) ||
+      hospitalPatients.find((p) => matchesAnyField(p, q)) ||
+      remoteMatches.find((p) => matchesAnyField(p, q))
     if (match) {
       handleSelectPatient(match)
-    } else {
-      notify(`No insurance-referred patient found matching "${searchQuery}". Only patients referred to Insurance appear here.`, "error")
+      return
     }
+    try {
+      const res = await apiFetch<{ patients?: any[] }>(
+        `/api/patients?q=${encodeURIComponent(q)}&limit=10`,
+      )
+      const fetched = (Array.isArray(res?.patients) ? res.patients : [])
+        .map(mapServerPatient)
+        .filter((p) => p.uhid && p.name)
+      setRemoteMatches(fetched)
+      const serverMatch = fetched.find((p) => matchesAnyField(p, q)) || fetched[0]
+      if (serverMatch) {
+        handleSelectPatient(serverMatch)
+        return
+      }
+    } catch {
+      // fall through to not-found toast
+    }
+    notify(`No patient found matching "${searchQuery}".`, "error")
   }
 
   const handleSimulateCardUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -805,17 +913,24 @@ export default function InsuranceIntakeView({
                   {searchQuery.trim().length > 0 && searchQuery.trim() !== uhid.trim() && (
                     <div className="border border-slate-200 bg-slate-50 divide-y divide-slate-200">
                       {(() => {
-                        const matches = hospitalPatients.filter((p) =>
-                          matchesReferredSearch(p, searchTab, searchQuery),
+                        const localMatches = hospitalPatients.filter(
+                          (p) =>
+                            matchesReferredSearch(p, searchTab, searchQuery) ||
+                            matchesAnyField(p, searchQuery),
                         )
-                        if (matches.length === 0) {
+                        const seen = new Set(localMatches.map((p) => p.uhid.toLowerCase()))
+                        const combined = [
+                          ...localMatches,
+                          ...remoteMatches.filter((p) => !seen.has(p.uhid.toLowerCase())),
+                        ]
+                        if (combined.length === 0) {
                           return (
                             <div className="px-3 py-2 text-[11px] text-slate-500">
-                              No insurance-referred patients match "{searchQuery}".
+                              No patients match "{searchQuery}".
                             </div>
                           )
                         }
-                        return matches.slice(0, 6).map((p) => (
+                        return combined.slice(0, 6).map((p) => (
                           <button
                             key={p.uhid}
                             type="button"

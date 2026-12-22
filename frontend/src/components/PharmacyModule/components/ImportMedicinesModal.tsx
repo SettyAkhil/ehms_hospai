@@ -429,8 +429,8 @@ export default function ImportMedicinesModal({
         ? row[supplierIdx]
         : "General Supplier").trim()
 
-      const rawStock = qtyIdx !== -1 ? parseIntNum(row[qtyIdx]) : (isPositional ? parseIntNum(row[0]) : 50)
-      const stock = isNaN(rawStock) ? 50 : Math.max(0, rawStock)
+      const rawStock = qtyIdx !== -1 ? parseIntNum(row[qtyIdx]) : (isPositional ? parseIntNum(row[0]) : 0)
+      const stock = isNaN(rawStock) ? 0 : Math.max(0, rawStock)
 
       const mnfCode = (mnfCodeIdx !== -1 && row[mnfCodeIdx] 
         ? row[mnfCodeIdx] 
@@ -454,21 +454,17 @@ export default function ImportMedicinesModal({
       const rawPurchase = purchaseIdx !== -1 ? parseNum(row[purchaseIdx]) : (isPositional ? parseNum(row[8]) : NaN)
       const rawMrp = mrpIdx !== -1 ? parseNum(row[mrpIdx]) : (isPositional ? parseNum(row[7]) : NaN)
 
-      const purchasePrice = !isNaN(rawPurchase) && rawPurchase > 0 
-        ? rawPurchase 
-        : (!isNaN(rawMrp) && rawMrp > 0 ? +(rawMrp * 0.75).toFixed(2) : 75)
+      const purchasePrice = !isNaN(rawPurchase) && rawPurchase > 0 ? rawPurchase : 0
 
-      const mrp = !isNaN(rawMrp) && rawMrp > 0
-        ? rawMrp
-        : +(purchasePrice * 1.33).toFixed(2)
+      const mrp = !isNaN(rawMrp) && rawMrp > 0 ? rawMrp : 0
 
       const rawDis = disIdx !== -1 ? parseNum(row[disIdx]) : (isPositional ? parseNum(row[9]) : 0)
       const discount = isNaN(rawDis) ? 0 : rawDis
 
-      // Resolve SGST & CGST
-      let sgst = 2.5
-      let cgst = 2.5
-      let totalGst = 5
+      // Resolve SGST & CGST (0 if unspecified in import row)
+      let sgst = 0
+      let cgst = 0
+      let totalGst = 0
 
       const parsedSgst = sgstIdx !== -1 ? parseNum(row[sgstIdx]) : (isPositional && row[10] ? parseNum(row[10]) : NaN)
       const parsedCgst = cgstIdx !== -1 ? parseNum(row[cgstIdx]) : (isPositional && row[11] ? parseNum(row[11]) : NaN)

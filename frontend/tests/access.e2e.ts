@@ -48,7 +48,7 @@ const EXPECT: Record<string, { yes: string[]; no: string[] }> = {
   ROLE_NURSE: { yes: ["nursing", "clinical", "inpatient", "icu", "op_nurse"], no: ["emergency", "billing", "accounts", "hrms", "pharmacy", "laboratory", "doctor_portal", "admin"] },
   ROLE_NURSING_SUPERVISOR: { yes: ["nursing", "clinical", "inpatient", "icu", "emergency"], no: ["billing", "accounts", "hrms", "pharmacy", "doctor_portal", "admin"] },
   ROLE_PHYSIOTHERAPIST: { yes: ["clinical", "chart"], no: ["emergency", "triage", "billing", "pharmacy", "inpatient", "doctor_portal", "admin"] },
-  ROLE_LAB_TECHNICIAN: { yes: ["laboratory", "lab_workbench", "lab_billing"], no: ["billing_op", "billing", "pharmacy", "emergency", "doctor_portal", "accounts", "hrms", "admin"] },
+  ROLE_LAB_TECHNICIAN: { yes: ["laboratory", "lab_workbench"], no: ["lab_billing", "billing_op", "billing", "pharmacy", "emergency", "doctor_portal", "accounts", "hrms", "admin"] },
   ROLE_PATHOLOGIST: { yes: ["laboratory", "lab_reports"], no: ["billing", "pharmacy", "emergency", "admin"] },
   ROLE_RADIOLOGY_TECHNICIAN: { yes: ["radiology", "radiology_worklist"], no: ["laboratory", "billing", "emergency", "admin"] },
   ROLE_RADIOLOGIST: { yes: ["radiology", "radiology_reporting"], no: ["laboratory", "billing", "emergency", "admin"] },
@@ -88,7 +88,7 @@ check("the Reception Registry opens with the patient grants, and not without the
 check("patients.registration opens Registration but not the doctor workspace / chart", canOpenScreen("register", "X", ["patients.registration"]) && !canOpenScreen("doctor_portal", "X", ["patients.registration"]) && !canOpenScreen("chart", "X", ["patients.registration"]), "")
 check("billing.invoices opens invoices but not insurance claims", canOpenScreen("billing_op", "X", ["billing.invoices"]) && !canOpenScreen("insurance_claims", "X", ["billing.invoices"]), "")
 check("billing.claims opens insurance but not the cash counters", canOpenScreen("insurance_claims", "X", ["billing.claims"]) && !canOpenScreen("billing_op", "X", ["billing.claims"]), "")
-check("laboratory does not open billing (only the lab's own billing desk)", canOpenScreen("lab_billing", "X", ["laboratory"]) && !canOpenScreen("billing_op", "X", ["laboratory"]) && !canOpenScreen("billing", "X", ["laboratory"]), "")
+check("laboratory opens no billing; investigation billing belongs to the billing counters", !canOpenScreen("lab_billing", "X", ["laboratory"]) && !canOpenScreen("billing_op", "X", ["laboratory"]) && !canOpenScreen("billing", "X", ["laboratory"]) && canOpenScreen("lab_billing", "X", ["billing.invoices"]), "")
 
 // screens an administrator ticked for the account are the whole answer (no role defaults on top)
 check("explicit screens replace the role's defaults", canOpenScreen("lab_workbench", "ROLE_LAB_TECHNICIAN", ["dashboard", "lab_workbench"]) && !canOpenScreen("lab_reports", "ROLE_LAB_TECHNICIAN", ["dashboard", "lab_workbench"]) && !canOpenScreen("laboratory", "ROLE_LAB_TECHNICIAN", ["dashboard", "lab_workbench"]), "")

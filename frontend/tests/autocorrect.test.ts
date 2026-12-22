@@ -127,11 +127,21 @@ setTimeout(() => {
   el.closest = () => null
   check("an Rx sheet fixes prose first, then drugs", el.value === "patient complaining of headache. Paracetamol 650 ", el.value)
   el.value = ""; el.setSelectionRange(0, 0)
-  type("Paracitamol ")
-  check("the same word in a notes box is left alone", el.value === "Paracitamol ", el.value)
+  type("Give Paracitamol ")
+  check("a capitalised drug typo mid-sentence in a notes box is left alone", el.value === "Give Paracitamol ", el.value)
   el.value = ""; el.setSelectionRange(0, 0)
   type("mail me at paitent@x.com ")
   check("inside an email nothing changes", el.value === "mail me at paitent@x.com ", el.value)
   console.log(failed ? `\n${failed} FAILED` : "\nall passed")
   process.exit(failed ? 1 : 0)
 }, 20)
+
+// --- discharge summary / Rx sheet: words at the start of a sentence or line, and doubled letters
+for (const [t, w] of [["Pateint","Patient"],["Admited","Admitted"],["Hypertensoin","Hypertension"],["Azithromycn","Azithromycin"]])
+  check(`sentence start fixes ${t}`, correctWord(t, lex, { sentenceStart: true }) === w || correctDrugWord(t, lex) === w, `got ${correctWord(t, lex, { sentenceStart: true })}`)
+check("a capitalised word mid-sentence is a name: untouched", correctWord("Pateint", lex) === null)
+check("a real capitalised word at sentence start is untouched", correctWord("Patient", lex, { sentenceStart: true }) === null)
+check("an abbreviation at sentence start is untouched", correctWord("NABH", lex, { sentenceStart: true }) === null)
+for (const [t, w] of [["feverr","fever"],["creatnine","creatinine"]])
+  check(`also fixes ${t}`, correctWord(t, lex) === w, `got ${correctWord(t, lex)}`)
+for (const w of ["creatinine","hemodynamically","laparoscopic","cholecystectomy","sutures","uneventful"]) check(`clinical word ${w} is known`, correctWord(w, lex) === null, `got ${correctWord(w, lex)}`)

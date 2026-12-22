@@ -57,6 +57,8 @@ interface SmartRxClinicalReportProps {
   onSendPlan: (decision: PlanDecision, justification: string) => void
   sending?: boolean
   alreadySent?: boolean
+  /** The AI review, shown inside this report so the engine's findings and the AI's read sit in one place. */
+  aiReview?: React.ReactNode
 }
 
 const OUTCOME_STYLE: Record<
@@ -64,7 +66,7 @@ const OUTCOME_STYLE: Record<
   { label: string; bg: string; text: string; border: string }
 > = {
   appropriate: {
-    label: "Appropriate",
+    label: "Appropriate (recommended by approved option)",
     bg: "bg-[#E1F2E6]",
     text: "text-[#17572F]",
     border: "border-[#17572F]/25",
@@ -88,7 +90,7 @@ const OUTCOME_STYLE: Record<
     border: "border-[#8C1F1B]/25",
   },
   insufficient: {
-    label: "Insufficient data",
+    label: "Assessment incomplete",
     bg: "bg-[#E8ECF0]",
     text: "text-[#3A4452]",
     border: "border-[#3A4452]/25",
@@ -139,6 +141,7 @@ export default function SmartRxClinicalReport({
   onSendPlan,
   sending = false,
   alreadySent = false,
+  aiReview,
 }: SmartRxClinicalReportProps) {
   const [decision, setDecision] = useState<PlanDecision>("none")
   const [justification, setJustification] = useState("")
@@ -197,6 +200,9 @@ export default function SmartRxClinicalReport({
   const [medDraft, setMedDraft] = useState<ReportMedicationItem | null>(null)
 
   const allergyConfirmed = allergies.length > 0 || noKnownAllergy
+  useEffect(() => {
+    if (details.weightKg !== undefined) setWeightInput(String(details.weightKg))
+  }, [details.weightKg])
   const hasWeight = details.weightKg !== undefined && details.weightKg > 0
   const hasCreatinine = details.creatinineMgDl !== undefined && details.creatinineMgDl > 0
   const hasLft = details.liverDisease !== undefined
@@ -306,6 +312,14 @@ export default function SmartRxClinicalReport({
     details.liverDisease,
   ])
 
+  // Engine verdicts per entered medicine; "recommended" is the only verdict backed by an approved treatment option.
+  const liveItems = useMemo(() => {
+    if (smartRxState.outcome?.kind === "ok") {
+      return smartRxState.outcome.result.items || []
+    }
+    return []
+  }, [smartRxState])
+
   const liveAlerts: SmartRxAlert[] = useMemo(() => {
     if (smartRxState.outcome?.kind === "ok") {
       return smartRxState.outcome.result.alerts || []
@@ -315,7 +329,7 @@ export default function SmartRxClinicalReport({
 
   const isLoading = smartRxState.status === "loading"
   const engineUnavailable =
-    smartRxState.outcome?.kind === "unavailable" || smartRxState.outcome?.kind === "error"
+    smartRxState.outcome?.kind === "unavailable" || (smartRxState.outcome as { kind?: string } | undefined)?.kind === "error"
 
   const validMeds = medications.filter((m) => m.name.trim())
   const hasAntibiotic = validMeds.some((m) => isAntibioticName(m.name))
@@ -339,7 +353,18 @@ export default function SmartRxClinicalReport({
       const isAbx = isAntibioticName(med.name)
       const isParacetamol = medLow.includes("paracetamol") || medLow.includes("acetaminophen")
 
-      let outcome: ClinicalOutcomeKey = "appropriate"
+      const liveItem = liveItems.find(
+        (it) => (it.input || "").trim().toLowerCase() === medLow,
+      )
+      const medVerdict = liveItem?.assessment?.verdict
+      // Nothing backs a positive verdict unless an approved treatment option recommends it.
+      // "No alert fired" is not the same as "appropriate".
+      let outcome: ClinicalOutcomeKey = "insufficient"
+      if (medVerdict === "recommended" && medAlerts.length === 0 && missingItems.length === 0) {
+        outcome = "appropriate"
+      } else if (medVerdict === "okay" && medAlerts.length === 0 && liveItem?.statuses?.clinical_assessment_status === "CONDITIONALLY_SUPPORTED") {
+        outcome = "conditional"
+      }
       if (hasCritical) {
         outcome = "inappropriate"
       } else if (hasHighOrWarning || (isAbx && !allergyConfirmed)) {
@@ -362,15 +387,16 @@ export default function SmartRxClinicalReport({
       return {
         idx,
         med,
+        liveItem,
         outcome,
         safetyAlertTag,
-        doseSummary: doseSummary || "Standard dosing",
+        doseSummary: doseSummary || "Dose not entered",
         isAbx,
         isParacetamol,
         medAlerts,
       }
     })
-  }, [validMeds, liveAlerts, allergyConfirmed, missingItems.length])
+  }, [validMeds, liveAlerts, liveItems, allergyConfirmed, missingItems.length])
 
   const overallNeedsReview =
     medicineCards.some((c) => c.outcome === "inappropriate" || c.outcome === "review_alternative") ||
@@ -444,10 +470,17 @@ export default function SmartRxClinicalReport({
           </div>
         </section>
 
-        {/* Per-Medicine 10-Row Reasoning Cards */}
-        {medicineCards.map(({ idx, med, outcome, safetyAlertTag, doseSummary, isAbx, isParacetamol, medAlerts }) => {
+        {/* The AI review leads: one summary of this prescription, then a short card per medicine. */}
+        {aiReview}
+
+        {/* Per-Medicine cards: the headline first, every check folded underneath */}
+        {medicineCards.map(({ idx, med, liveItem, outcome, safetyAlertTag, doseSummary, isAbx, isParacetamol, medAlerts }) => {
           const pill = OUTCOME_STYLE[outcome]
           const isEditing = editingMedIdx === idx && medDraft
+          const genericLabel = liveItem?.generic || (liveItem?.ingredients?.length ? liveItem.ingredients.join(" + ") : null)
+          const guidelineRole = liveItem?.guideline_role
+          const statuses = liveItem?.statuses
+          const doseChecked = Boolean(liveItem?.rule_coverage?.checked?.includes("dose_limit"))
           return (
             <article
               key={`${med.name}-${idx}`}
@@ -455,8 +488,25 @@ export default function SmartRxClinicalReport({
             >
               <div className="bg-[#F6F8FB] px-5 py-3.5 border-b border-[#E2E6ED] flex flex-wrap items-center justify-between gap-2.5">
                 <div>
-                  <strong className="text-[17px] font-bold text-[#0F172A]">{med.name}</strong>
-                  <div className="font-mono text-[12.5px] text-[#475569] mt-0.5">{doseSummary}</div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <strong className="text-[17px] font-bold text-[#0F172A]">{med.name}</strong>
+                    {genericLabel && genericLabel.toLowerCase() !== med.name.toLowerCase() && (
+                      <span className="text-[13px] font-medium text-[#475569]">({genericLabel})</span>
+                    )}
+                    {statuses?.medicine_identity_status && (
+                      <span className="rounded bg-white border border-[#CBD5E1] px-2 py-0.5 text-[10.5px] font-semibold text-[#334155]">
+                        {statuses.medicine_identity_status === "IDENTIFIED"
+                          ? "Identity verified"
+                          : statuses.medicine_identity_status === "AMBIGUOUS"
+                            ? "Ambiguous identity"
+                            : "Identity unmapped"}
+                      </span>
+                    )}
+                  </div>
+                  <div className="font-mono text-[12.5px] text-[#475569] mt-0.5">
+                    {doseSummary}
+                    {med.route || liveItem?.route_hint ? ` · ${med.route || liveItem?.route_hint}` : ""}
+                  </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <span
@@ -521,6 +571,28 @@ export default function SmartRxClinicalReport({
                 </div>
               )}
 
+              <div className="px-5 py-3 text-[13px] text-[#0F172A] space-y-1">
+                <p>
+                  <b>Finding:</b>{" "}
+                  {medAlerts[0]
+                    ? (medAlerts[0].title || medAlerts[0].message)
+                    : statuses?.status_explanation ||
+                      liveItem?.assessment?.message ||
+                      "Evaluation complete; see per-domain details below."}
+                </p>
+                <p>
+                  <b>Action:</b>{" "}
+                  {medAlerts[0]?.recommendation ||
+                    liveItem?.assessment?.suggestion ||
+                    (isParacetamol && !hasWeight
+                      ? "Record weight and liver function so the daily dose can be checked."
+                      : !allergyConfirmed
+                        ? "Confirm the allergy status."
+                        : "None needed from SmartRx.")}
+                </p>
+              </div>
+              <details className="border-t border-[#E2E6ED]">
+              <summary className="px-5 py-2 text-[12px] font-semibold text-[#475569] cursor-pointer">All checks for this medicine</summary>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-3.5 px-5 py-4">
                 <div>
                   <div className="text-[11px] font-bold uppercase tracking-wider text-[#475569]">
@@ -536,9 +608,13 @@ export default function SmartRxClinicalReport({
                     Diagnosis match
                   </div>
                   <p className="text-[13.5px] text-[#0F172A] mt-0.5">
-                    {isAbx
-                      ? "Antibiotics are normally reserved for a likely bacterial cause; verify clinical justification."
-                      : "Consistent with symptomatic/supportive management for the recorded diagnosis."}
+                    {guidelineRole && guidelineRole !== "no_guideline"
+                      ? `Guideline position: ${guidelineRole.replace(/_/g, " ")} for ${diagnosis || "this diagnosis"}.`
+                      : isAbx
+                        ? "Antibiotics are normally reserved for a likely bacterial cause; verify clinical justification."
+                        : liveItem?.matched
+                          ? `Medicine identity verified (${genericLabel || med.name}); no diagnosis-specific approved treatment rule matched.`
+                          : "Medicine identity not mapped; diagnosis match requires manual verification."}
                   </p>
                 </div>
 
@@ -563,9 +639,11 @@ export default function SmartRxClinicalReport({
                   </div>
                   <p className="text-[13.5px] text-[#0F172A] mt-0.5">
                     {medAlerts[0]?.message ||
-                      (isAbx
-                        ? "Review first-line vs. alternative pathway position in clinical guidelines."
-                        : "Standard supportive/primary option alongside non-pharmacologic advice.")}
+                      (guidelineRole && guidelineRole !== "no_guideline"
+                        ? `Listed as ${guidelineRole.replace(/_/g, " ")} in approved national guidelines.`
+                        : isAbx
+                          ? "Review first-line vs. alternative pathway position in clinical guidelines."
+                          : "No approved national guideline treatment option on file for this medicine-diagnosis pair.")}
                   </p>
                 </div>
 
@@ -576,7 +654,7 @@ export default function SmartRxClinicalReport({
                     </span>
                     {(!hasWeight || !hasLft || (isParacetamol && !hasCurrentMeds)) && (
                       <span className="rounded bg-[#E8ECF0] px-2 py-0.5 text-[10.5px] font-bold text-[#3A4452]">
-                        Insufficient data
+                        Patient data required
                       </span>
                     )}
                   </div>
@@ -584,7 +662,11 @@ export default function SmartRxClinicalReport({
                     Entered: {doseSummary || "Not specified"}.{" "}
                     {isParacetamol && !hasWeight
                       ? "Total daily dose check needs weight, liver function, and any other paracetamol-containing medicines."
-                      : "Checked against configured adult dosing rules."}
+                      : medAlerts.some((a) => a.check === "dose" || a.check === "dose_limit")
+                        ? "See the alert above for the dose rule that fired."
+                        : doseChecked
+                          ? "Checked against approved dose-limit rules; within maximum daily/single dose limits."
+                          : "No approved executable dose-limit rule on file for this formulation; verify dose manually."}
                   </p>
                 </div>
 
@@ -593,9 +675,11 @@ export default function SmartRxClinicalReport({
                     Benefit assessment
                   </div>
                   <p className="text-[13.5px] text-[#0F172A] mt-0.5">
-                    {isAbx
-                      ? "Expected purpose: treat suspected bacterial infection."
-                      : "Expected purpose: relieve symptoms and support recovery."}
+                    {guidelineRole && guidelineRole !== "no_guideline" && guidelineRole !== "avoid"
+                      ? `Supported by approved guideline option (${guidelineRole.replace(/_/g, " ")}) for ${diagnosis || "recorded diagnosis"}.`
+                      : isAbx
+                        ? "Antibiotic: treats bacterial infection only; indication is the doctor's to confirm."
+                        : "Benefit depends on clinical indication; no approved treatment-option rule scored this pair."}
                   </p>
                 </div>
 
@@ -608,7 +692,7 @@ export default function SmartRxClinicalReport({
                       medAlerts[0]?.message ||
                       (!hasLft || !hasCreatinine
                         ? "Renal and liver risk cannot be fully assessed until creatinine/LFT are documented."
-                        : "No organ-function contraindication flagged with current values.")}
+                        : "No organ-function rule fired with the values entered. This is not a clearance.")}
                   </p>
                 </div>
 
@@ -634,10 +718,13 @@ export default function SmartRxClinicalReport({
 
                 <div>
                   <div className="text-[11px] font-bold uppercase tracking-wider text-[#475569]">
-                    Evidence
+                    Evidence &amp; Rule Coverage
                   </div>
                   <p className="text-[13.5px] text-[#0F172A] mt-0.5">
-                    {medAlerts[0]?.source || "Configured hospital clinical rules & standard treatment guidelines."}
+                    {medAlerts[0]?.source ||
+                      (liveItem?.rule_coverage?.checked?.length
+                        ? `SmartRx approved rules checked: ${liveItem.rule_coverage.checked.join(", ")}.`
+                        : "No approved executable safety rule matched this medicine; see AI review & guideline passages.")}
                   </p>
                 </div>
               </div>
@@ -681,6 +768,7 @@ export default function SmartRxClinicalReport({
                   </div>
                 )
               })()}
+              </details>
             </article>
           )
         })}
@@ -1180,7 +1268,7 @@ export default function SmartRxClinicalReport({
               void apiFetch("/api/smartrx/decisions", {
                 method: "POST",
                 body: JSON.stringify({
-                  review_id: explainedReport?.report?.review_id || explainedReport?.review_id,
+                  review_id: explainedReport?.report?.review_id || (explainedReport as { review_id?: string } | null)?.review_id,
                   patient_id: patientId || "unknown",
                   encounter_id: encounterId || null,
                   decision,

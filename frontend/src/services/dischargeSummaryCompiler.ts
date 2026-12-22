@@ -1204,23 +1204,15 @@ export function recordBasedNarrative(d: DischargeSummaryData): DischargeNarrativ
     .join("\n\n")
 
   const explicitFollowUp = d.advice.find((a) => /follow[- ]?up/i.test(a.text))?.text.replace(/^follow[- ]?up:\s*/i, "")
-  const followUp =
-    explicitFollowUp ||
-    "Review in General Surgery OPD after 7 days for surgical wound evaluation and suture inspection. Seek immediate emergency care if fever or acute pain develops."
+  const followUp = explicitFollowUp || ""
 
-  const warningSigns = [
-    "High fever (> 100.4°F) or severe shaking chills (critical post-splenectomy infection risk)",
-    "Acute or worsening abdominal pain, distension, or persistent vomiting",
-    "Redness, swelling, bleeding, or foul-smelling discharge from the midline surgical wound",
-    "Shortness of breath, chest pain, or sudden lightheadedness/syncope",
-    "Inability to tolerate oral fluids or prescribed oral medications",
-  ]
+  const warningSigns: string[] = []
 
   return {
     diagnoses: [],
     dischargeMedications: [],
     hospitalCourse: course || "No clinical events were recorded for this stay.",
-    conditionAtDischarge: ep?.condition || ep?.dischargeReason || "Stable and improved",
+    conditionAtDischarge: ep?.condition || ep?.dischargeReason || "",
     followUp,
     advice: d.advice.map((a) => a.text),
     warningSigns,

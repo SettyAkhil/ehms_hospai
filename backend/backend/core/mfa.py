@@ -51,9 +51,16 @@ def ensure_mfa_tables() -> None:
         conn.commit()
 
 
+_EPHEMERAL_MFA_PEPPER = os.urandom(32)
+
+
 def _token_secret() -> bytes:
-    pepper = os.getenv("SESSION_PEPPER") or "dev-mfa-challenge-pepper"
-    return pepper.encode("utf-8")
+    pepper = os.getenv("SESSION_PEPPER")
+    if pepper:
+        return pepper.encode("utf-8")
+    if os.getenv("APP_ENV", "").strip().lower() == "production":
+        raise RuntimeError("SESSION_PEPPER must be set in production for MFA tokens")
+    return _EPHEMERAL_MFA_PEPPER
 
 
 def create_mfa_token(user: dict, purpose: str = "challenge") -> str:

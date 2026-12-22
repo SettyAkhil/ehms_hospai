@@ -16,17 +16,17 @@ export const StatEmergencyModal: React.FC<StatEmergencyModalProps> = ({
   onClose,
   onSuccess,
 }) => {
-  const [targetSuite, setTargetSuite] = useState("OR 4");
-  const [patientName, setPatientName] = useState("Trauma / Acute STAT Patient");
-  const [age, setAge] = useState("35");
+  const [targetSuite, setTargetSuite] = useState("");
+  const [patientName, setPatientName] = useState("");
+  const [age, setAge] = useState("");
   const [gender, setGender] = useState<"Male" | "Female" | "Other">("Male");
-  const [procedureName, setProcedureName] = useState("Emergency Exploratory Laparotomy / Hemostasis");
+  const [procedureName, setProcedureName] = useState("");
   const [specialty, setSpecialty] = useState("General Surgery");
   const [primarySurgeon, setPrimarySurgeon] = useState("");
   const [anesthesiologist, setAnesthesiologist] = useState("");
-  const [urgencyReason, setUrgencyReason] = useState("Massive intra-abdominal hemorrhage / Polytrauma Code Red");
-  const [bloodRequired, setBloodRequired] = useState("4 Units O-Neg PRBC requested STAT");
-  const [bypassPac, setBypassPac] = useState(true);
+  const [urgencyReason, setUrgencyReason] = useState("");
+  const [bloodRequired, setBloodRequired] = useState("");
+  const [bypassPac, setBypassPac] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   if (!isOpen) return null;
@@ -41,39 +41,23 @@ export const StatEmergencyModal: React.FC<StatEmergencyModalProps> = ({
         patientName: patientName.trim() || "Emergency Patient",
         mrn: `UMR-STAT-${randomNum}`,
         ipNo: `IP-STAT-${randomNum}`,
-        age: parseInt(age) || 35,
+        age: parseInt(age) || 0,
         gender: gender as any,
         surgeon: primarySurgeon,
         anesthesiologist: anesthesiologist,
-        scrubNurse: "Scrub Nurse (STAT)",
-        circulatingNurse: "Circulating Nurse (Emergency)",
-        cptCode: "49000",
-        icd10Code: "S36.9XXA",
-        procedureName: procedureName.trim() || "Emergency Exploratory Laparotomy",
+        scrubNurse: "",
+        circulatingNurse: "",
+        cptCode: "",
+        icd10Code: "",
+        procedureName: procedureName.trim() || "Emergency STAT Procedure",
         specialty: specialty,
         orRoom: targetSuite,
         scheduledTime: "IMMEDIATE STAT",
-        durationEst: "180 mins",
+        durationEst: "",
         urgency: "Emergency STAT",
-        insuranceProvider: "Emergency Trauma Pool",
+        insuranceProvider: "",
         totalAmount: 0,
         status: bypassPac ? "Pre-Op Holding" : "PAC Pending",
-        currentTelemetry: {
-          id: `tel-${Date.now()}`,
-          timestamp: new Date().toISOString(),
-          hr: 118,
-          bpSys: 90,
-          bpDia: 55,
-          map: 67,
-          spo2: 94,
-          etco2: 32,
-          temp: 36.1,
-          respRate: 26,
-          anestheticAgent: "Sevoflurane",
-          agentConcentration: "1.8%",
-          peep: 5,
-          tidalVolume: 480,
-        },
       });
 
       toast.success(`Emergency STAT OT reserved for ${patientName} in ${targetSuite}!`);

@@ -426,10 +426,10 @@ export default function PatientRecordPage({ code = "", cardToken = null, embedde
       prescription: r.prescriptions.flatMap((pr) =>
         pr.items.map((it) => ({
           medicine: it.medicineName,
-          dosage: it.dosage || "1 Tab",
-          frequency: it.frequency || "Once Daily",
-          duration: "5 Days",
-          instructions: "After meals",
+          dosage: it.dosage || "",
+          frequency: it.frequency || "",
+          duration: it.duration || "",
+          instructions: it.instructions || "",
         }))
       ),
       investigations: r.labOrders.flatMap((o) => o.tests.map((t) => t.name)),

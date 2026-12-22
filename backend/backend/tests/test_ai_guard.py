@@ -167,10 +167,10 @@ def test_the_model_call_really_receives_the_timeout(monkeypatch):
     monkeypatch.setattr(vllm_provider, "_model", lambda refresh=False, timeout=None: seen.setdefault("model_timeout", timeout) or "m")
     monkeypatch.setattr(vllm_provider.requests, "post", lambda *a, **k: seen.setdefault("post_timeout", k.get("timeout")) and Reply())
     vllm_provider._chat_completion([{"role": "user", "content": "x"}], timeout=2.5)
-    assert seen["post_timeout"] == 2.5 and seen["model_timeout"] == 2.5
+    assert seen["post_timeout"] == (2.5, 2.5) and seen["model_timeout"] == 2.5       # (connect, read)
     seen.clear()
     vllm_provider._chat_completion([{"role": "user", "content": "x"}])
-    assert seen["post_timeout"] == vllm_provider.VLLM_TIMEOUT_SECONDS      # batch callers keep the long default
+    assert seen["post_timeout"] == (5, vllm_provider.VLLM_TIMEOUT_SECONDS)   # batch callers keep the long read default
 
 
 # ---------------------------------------------------------------- the routes --------------------------------------
