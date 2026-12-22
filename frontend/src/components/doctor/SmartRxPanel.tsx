@@ -587,12 +587,17 @@ export default function SmartRxPanel({
                   {avoidAlerts[0].recommendation || avoidAlerts[0].message}
                 </p>
               )}
-              {okayNames.length > 0 && (
+              {recNames.length > 0 && (
                 <p className="text-[#166534]">
-                  <span className="font-bold">Well-chosen{recNames.length ? " (guideline-concordant)" : ""}: </span>
-                  <b>{okayNames.join(", ")}</b>{" "}
-                  {okayNames.length > 1 ? "fit" : "fits"} this patient&apos;s recorded profile with no allergy, duplicate, interaction, or dosing alerts, supporting safe recovery
+                  <span className="font-bold">Recommended by an approved treatment option: </span>
+                  <b>{recNames.join(", ")}</b>
                   {diagText?.trim() ? ` for ${diagText.trim()}` : ""}.
+                </p>
+              )}
+              {okayNames.length > recNames.length && (
+                <p className="text-[#334155]">
+                  <span className="font-bold">No rule flagged: </span>
+                  <b>{okayNames.filter((n) => !recNames.includes(n)).join(", ")}</b>. This is not a clearance; no approved treatment option backs it.
                 </p>
               )}
               {state.aiReview?.overall_summary && (

@@ -8,6 +8,7 @@ automatic patient assignment, and administrator notifications across all HMS mod
 from __future__ import annotations
 
 import json
+import re
 import logging
 from datetime import datetime, date, time, timedelta
 from typing import Any, Dict, List, Optional, Tuple
@@ -35,10 +36,13 @@ DEFAULT_MAX_WORKLOAD = 15
 EXTRA_SLOTS_KEY = "_extra_slots"
 
 
-def log_audit_event(action, module_name, entity_id, actor="system", details=None):
+def log_audit_event(action, module_name, entity_id, actor="system", details=None, hospital_id=None, ip_address=None):
     """Record an administrative or assignment event in the audit trail."""
     try:
         import json
+        from flask import has_request_context, request
+        resolved_hid = hospital_id if hospital_id is not None else resolve_hospital_id()
+        resolved_ip = ip_address or (request.remote_addr if has_request_context() else None)
         payload_str = json.dumps(details) if isinstance(details, dict) else str(details) if details else None
         add_audit_log({
             "actor_username": str(actor or "system"),
@@ -46,11 +50,22 @@ def log_audit_event(action, module_name, entity_id, actor="system", details=None
             "module_name": module_name,
             "entity_key": str(entity_id),
             "payload": payload_str,
-            "ip_address": "127.0.0.1",
-            "hospital_id": 1,
+            "ip_address": resolved_ip,
+            "hospital_id": resolved_hid,
         })
     except Exception as e:
         logger.warning(f"Failed to record audit log: {e}")
+
+
+def _norm_name_sql(expr: str) -> str:
+    """SQL that compares doctor names the way people write them: "Dr Suresh", "Dr. Suresh" and "suresh" are the same doctor."""
+    return f"regexp_replace(regexp_replace(LOWER(TRIM({expr})), '^(dr[. ]+)+', ''), '[[:space:]]+', ' ', 'g')"
+
+
+def _norm_name(value: Any) -> str:
+    """The same normalisation in Python, for the value being looked up."""
+    text = re.sub(r"^(dr[. ]+)+", "", str(value or "").strip().lower())
+    return re.sub(r"\s+", " ", text).strip()
 
 
 # ── Timezone & Datetime Utilities ─────────────────────────────────────────────
@@ -131,7 +146,7 @@ def get_doctor_record(
             cursor.execute(
                 _to_sql_params("""
                     SELECT * FROM doctors
-                    WHERE (staff_id = ? OR username = ? OR LOWER(doctor_name) = LOWER(?))
+                    WHERE (staff_id = ? OR username = ? OR regexp_replace(regexp_replace(LOWER(TRIM(doctor_name)), '^(dr[. ]+)+', ''), '[[:space:]]+', ' ', 'g') = regexp_replace(regexp_replace(LOWER(TRIM(?)), '^(dr[. ]+)+', ''), '[[:space:]]+', ' ', 'g'))
                       AND (hospital_id = ? OR hospital_id IS NULL)
                     ORDER BY id ASC LIMIT 1
                 """),
@@ -151,7 +166,7 @@ def get_doctor_record(
             cursor.execute(
                 _to_sql_params("""
                     SELECT * FROM users
-                    WHERE (employee_id = ? OR username = ? OR LOWER(full_name) = LOWER(?))
+                    WHERE (employee_id = ? OR username = ? OR regexp_replace(regexp_replace(LOWER(TRIM(full_name)), '^(dr[. ]+)+', ''), '[[:space:]]+', ' ', 'g') = regexp_replace(regexp_replace(LOWER(TRIM(?)), '^(dr[. ]+)+', ''), '[[:space:]]+', ' ', 'g'))
                       AND (hospital_id = ? OR hospital_id IS NULL)
                     ORDER BY id ASC LIMIT 1
                 """),
@@ -163,7 +178,7 @@ def get_doctor_record(
             cursor.execute(
                 _to_sql_params("""
                     SELECT * FROM users
-                    WHERE (employee_id = ? OR username = ? OR LOWER(full_name) = LOWER(?))
+                    WHERE (employee_id = ? OR username = ? OR regexp_replace(regexp_replace(LOWER(TRIM(full_name)), '^(dr[. ]+)+', ''), '[[:space:]]+', ' ', 'g') = regexp_replace(regexp_replace(LOWER(TRIM(?)), '^(dr[. ]+)+', ''), '[[:space:]]+', ' ', 'g'))
                       AND job_role ILIKE ?
                       AND (hospital_id = ? OR hospital_id IS NULL)
                     ORDER BY id ASC LIMIT 1
@@ -250,7 +265,7 @@ def get_doctor_record(
             "specialty": doc_dict.get("specialty") or department,
             "staff_id": staff_id,
             "username": username,
-            "room": doc_dict.get("room") or "OPD-101",
+            "room": doc_dict.get("room") or "",
             "gender": doc_dict.get("gender") or "Male",
             "consultation_fee": float(doc_dict.get("consultation_fee") or 0),
             "review_fee": float(doc_dict.get("review_fee") or 0),
@@ -287,7 +302,7 @@ def check_doctor_session(
             cursor.execute(
                 _to_sql_params("""
                     SELECT id FROM users
-                    WHERE (employee_id = ? OR username = ? OR LOWER(full_name) = LOWER(?))
+                    WHERE (employee_id = ? OR username = ? OR regexp_replace(regexp_replace(LOWER(TRIM(full_name)), '^(dr[. ]+)+', ''), '[[:space:]]+', ' ', 'g') = regexp_replace(regexp_replace(LOWER(TRIM(?)), '^(dr[. ]+)+', ''), '[[:space:]]+', ' ', 'g'))
                       AND (hospital_id = ? OR hospital_id IS NULL)
                     LIMIT 1
                 """),
@@ -419,7 +434,7 @@ def check_doctor_duty_schedule(
         cursor.execute(
             _to_sql_params("""
                 SELECT * FROM doctor_schedules
-                WHERE (doctor_id = ? OR LOWER(doctor_name) = LOWER(?))
+                WHERE (doctor_id = ? OR regexp_replace(regexp_replace(LOWER(TRIM(doctor_name)), '^(dr[. ]+)+', ''), '[[:space:]]+', ' ', 'g') = regexp_replace(regexp_replace(LOWER(TRIM(?)), '^(dr[. ]+)+', ''), '[[:space:]]+', ' ', 'g'))
                   AND DATE(schedule_date) = DATE(?)
                   AND (hospital_id = ? OR hospital_id IS NULL)
                   AND (deleted_at IS NULL)
@@ -469,7 +484,7 @@ def check_doctor_duty_schedule(
         cursor.execute(
             _to_sql_params("""
                 SELECT * FROM doctor_schedules
-                WHERE (doctor_id = ? OR LOWER(doctor_name) = LOWER(?))
+                WHERE (doctor_id = ? OR regexp_replace(regexp_replace(LOWER(TRIM(doctor_name)), '^(dr[. ]+)+', ''), '[[:space:]]+', ' ', 'g') = regexp_replace(regexp_replace(LOWER(TRIM(?)), '^(dr[. ]+)+', ''), '[[:space:]]+', ' ', 'g'))
                   AND DATE(schedule_date) = DATE(?)
                   AND (is_overnight = TRUE OR start_time > end_time)
                   AND LOWER(status) = 'available'

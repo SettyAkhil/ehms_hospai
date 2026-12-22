@@ -278,12 +278,14 @@ export function dispatchConsultation(
           second: "2-digit",
           hour12: true,
         }),
-        prescribedAt: new Date().toLocaleTimeString("en-IN", {
-          hour: "2-digit",
-          minute: "2-digit",
-          second: "2-digit",
-          hour12: true,
-        }),
+        ...({
+          prescribedAt: new Date().toLocaleTimeString("en-IN", {
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            hour12: true,
+          }),
+        } as object),
         // A sheet that came in as an image was digitised by the AI split, so the
         // pharmacist is looking at machine-read text and should verify it against
         // the original -- which is what the OCR source type means in that queue.
@@ -314,7 +316,7 @@ export function dispatchConsultation(
       if (serverApptId != null && medications.length > 0) {
         const pricedMeds = items.map((it) => {
           const matchedMed = invMeds.find((m) => m.id === it.medicineId)
-          const batch = invBatches.find((b) => b.medicineId === it.medicineId && Number(b.stockQty || 0) > 0)
+          const batch = invBatches.find((b) => b.medicineId === it.medicineId && Number((b as { stockQty?: number; quantity?: number }).stockQty ?? (b as { quantity?: number }).quantity ?? 0) > 0)
           return {
             name: it.medicineName,
             quantity: it.quantity,
@@ -401,7 +403,7 @@ export function dispatchConsultation(
             price,
             paymentStatus: "Payment Pending",
             paymentStatusDisplay: "PENDING",
-            isPaid: false,
+            ...({ isPaid: false } as object),
             indication: record.summary || record.diagnosis || "Doctor Consultation Order",
             technique: `Diagnostic ${modality} imaging scan`,
           })

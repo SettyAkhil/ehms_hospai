@@ -60,25 +60,36 @@ app.use((req, res, next) => {
 
 app.get("/healthz", (_req, res) => res.json({ status: "ok" }))
 
-// ── public URL for QR codes ──────────────────────────────────────────────────
+// ── Runtime config & multi-service reverse proxy ─────────────────────────────
 app.get("/app-config.json", (_req, res) => {
   res.setHeader("Cache-Control", "no-store")
-  res.json({ publicUrl: (process.env.PUBLIC_APP_URL || "").trim() })
+  res.json({
+    publicUrl: (process.env.PUBLIC_APP_URL || "").trim(),
+    hmsApiBase: "/hms-api",
+    hrApiBase: "/hms-api/api/v1",
+    ocrApiBase: "/api/v1",
+    syncApiBase: "/sync-api",
+    ocrWebBase: "/keppler-ocr/",
+  })
 })
 
 // ── shared live data ─────────────────────────────────────────────────────────
 const sync = createKvSync({ file: path.join(DATA_DIR, "sync-kv.json") })
 app.use((req, res, next) => (req.url.startsWith("/sync-api/") ? sync(req, res, next) : next()))
 
-// ── API reverse proxy ────────────────────────────────────────────────────────
-app.use("/hms-api", (req, res) => {
-  const headers = { ...req.headers, host: BACKEND.host }
+// ── Runtime config & multi-service reverse proxy ─────────────────────────────
+const HR_API_UPSTREAM = process.env.HR_API_URL ? new URL(process.env.HR_API_URL) : null
+const OCR_API_UPSTREAM = process.env.OCR_API_URL ? new URL(process.env.OCR_API_URL) : null
+
+function proxyTo(targetUrl, stripPrefix, req, res, unavailableMsg) {
+  const headers = { ...req.headers, host: targetUrl.host }
   const ip = req.socket.remoteAddress || ""
   headers["x-real-ip"] = req.headers["cf-connecting-ip"] || req.headers["x-real-ip"] || ip
   headers["x-forwarded-for"] = [req.headers["x-forwarded-for"], ip].filter(Boolean).join(", ")
   headers["x-forwarded-proto"] = req.headers["x-forwarded-proto"] || (req.socket.encrypted ? "https" : "http")
+  const forwardPath = stripPrefix ? (req.originalUrl || req.url).replace(stripPrefix, "") || "/" : req.url
   const upstream = http.request(
-    { hostname: BACKEND.hostname, port: BACKEND.port || 80, method: req.method, path: req.url, headers },
+    { hostname: targetUrl.hostname, port: targetUrl.port || 80, method: req.method, path: forwardPath, headers },
     (up) => {
       res.writeHead(up.statusCode || 502, up.headers)
       up.pipe(res)
@@ -86,10 +97,27 @@ app.use("/hms-api", (req, res) => {
   )
   upstream.setTimeout(300000, () => upstream.destroy(new Error("upstream timeout")))
   upstream.on("error", () => {
-    if (!res.headersSent) res.status(502).json({ error: "The hospital backend is not reachable." })
+    if (!res.headersSent) res.status(502).json({ error: unavailableMsg })
     else res.end()
   })
   req.pipe(upstream)
+}
+
+
+if (HR_API_UPSTREAM) {
+  app.use("/hms-api/api/v1", (req, res) => {
+    proxyTo(HR_API_UPSTREAM, /^\/hms-api/, req, res, "The HR service is not reachable.")
+  })
+}
+
+if (OCR_API_UPSTREAM) {
+  app.use("/api/v1", (req, res) => {
+    proxyTo(OCR_API_UPSTREAM, null, req, res, "The OCR backend is not reachable.")
+  })
+}
+
+app.use("/hms-api", (req, res) => {
+  proxyTo(BACKEND, null, req, res, "The hospital backend is not reachable.")
 })
 
 // ── AI model server (vLLM) ───────────────────────────────────────────────────
@@ -183,7 +211,7 @@ const MIME_TYPES = {
 }
 app.use((req, res, next) => {
   if (req.method !== "GET" && req.method !== "HEAD") return next()
-  if (req.url.startsWith("/hms-api") || req.url.startsWith("/sync-api") || req.url.startsWith("/vllm-api") || req.url.startsWith("/keppler-ocr")) return next()
+  if (req.url.startsWith("/hms-api") || req.url.startsWith("/api/v1") || req.url.startsWith("/sync-api") || req.url.startsWith("/vllm-api") || req.url.startsWith("/keppler-ocr") || req.url === "/app-config.json") return next()
   const acceptEnc = String(req.headers["accept-encoding"] || "")
   if (!acceptEnc.includes("gzip")) return next()
 

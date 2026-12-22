@@ -252,7 +252,7 @@ def _validate_account_update(payload):
             if role:
                 payload["allowedModules"] = normalize_module_access(role.get("allowedModules", []), user_type="normal")
         else:
-            payload["role_key"] = "ROLE_ADMIN"
+            raise ValueError("System Administrator role cannot be assigned through staff account update.")
 
     if "allowedModules" in payload or "module_access" in payload:
         modules = payload.get("allowedModules", payload.get("module_access", []))

@@ -736,27 +736,15 @@ class SurgeryDbService {
   }
 
   public async updateCaseStatus(id: string, status: SurgeryStatus): Promise<SurgicalCase> {
-    try {
-      const row = await handleGateResponse(
-        apiFetch<any>(`/api/ot/cases/${id}/status`, {
-          method: "PATCH",
-          body: JSON.stringify({ status }),
-        }),
-      )
-      const updated = toSurgicalCase(row)
-      await this.refresh()
-      return updated
-    } catch {
-      const existing = this.getCaseById(id)
-      if (existing) {
-        existing.status = status
-        existing.updatedAt = new Date().toISOString()
-        this.saveToCache()
-        this.notifyListeners()
-        return existing
-      }
-      throw new Error(`Case ${id} not found`)
-    }
+    const row = await handleGateResponse(
+      apiFetch<any>(`/api/ot/cases/${id}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({ status }),
+      }),
+    )
+    const updated = toSurgicalCase(row)
+    await this.refresh()
+    return updated
   }
 
   public async saveFullBooklet(id: string, bookletData: Partial<SurgicalCase>): Promise<SurgicalCase> {
@@ -776,73 +764,42 @@ class SurgeryDbService {
   }
 
   public async savePacAssessment(id: string, pac: PreAnaestheticAssessment): Promise<SurgicalCase> {
-    try {
-      const row = await apiFetch<any>(`/api/ot/cases/${id}/pac`, {
+    const row = await handleGateResponse(
+      apiFetch<any>(`/api/ot/cases/${id}/pac`, {
         method: "POST",
         body: JSON.stringify(pac),
-      })
-      const updated = toSurgicalCase(row)
-      await this.refresh()
-      return updated
-    } catch {
-      const existing = this.getCaseById(id)
-      if (existing) {
-        existing.pac = pac
-        existing.status = "PAC Cleared"
-        existing.updatedAt = new Date().toISOString()
-        this.saveToCache()
-        this.notifyListeners()
-        return existing
-      }
-      throw new Error(`Case ${id} not found`)
-    }
+      }),
+    )
+    const updated = toSurgicalCase(row)
+    await this.refresh()
+    return updated
   }
 
   public async saveWhoChecklist(id: string, who: WhoSafetyChecklist): Promise<SurgicalCase> {
-    try {
-      const row = await apiFetch<any>(`/api/ot/cases/${id}/who-checklist`, {
+    const row = await handleGateResponse(
+      apiFetch<any>(`/api/ot/cases/${id}/who-checklist`, {
         method: "POST",
         body: JSON.stringify(who),
-      })
-      const updated = toSurgicalCase(row)
-      await this.refresh()
-      return updated
-    } catch {
-      const existing = this.getCaseById(id)
-      if (existing) {
-        existing.whoChecklist = who
-        existing.updatedAt = new Date().toISOString()
-        this.saveToCache()
-        this.notifyListeners()
-        return existing
-      }
-      throw new Error(`Case ${id} not found`)
-    }
+      }),
+    )
+    const updated = toSurgicalCase(row)
+    await this.refresh()
+    return updated
   }
 
   /** Saving the PACU/Aldrete section also triggers billing server-side once
    * dischargeStatus leaves "In PACU" -- see modules/ot/routes.py's
    * ot_save_pacu, which stamps billed_at exactly once per case. */
   public async savePacuRecord(id: string, pacu: RecoveryAldreteDetail): Promise<SurgicalCase> {
-    try {
-      const row = await apiFetch<any>(`/api/ot/cases/${id}/pacu`, {
+    const row = await handleGateResponse(
+      apiFetch<any>(`/api/ot/cases/${id}/pacu`, {
         method: "POST",
         body: JSON.stringify(pacu),
-      })
-      const updated = toSurgicalCase(row)
-      await this.refresh()
-      return updated
-    } catch {
-      const existing = this.getCaseById(id)
-      if (existing) {
-        existing.recoveryAldrete = pacu
-        existing.updatedAt = new Date().toISOString()
-        this.saveToCache()
-        this.notifyListeners()
-        return existing
-      }
-      throw new Error(`Case ${id} not found`)
-    }
+      }),
+    )
+    const updated = toSurgicalCase(row)
+    await this.refresh()
+    return updated
   }
   public async saveCaseDirect(c: SurgicalCase): Promise<SurgicalCase> {
     const idx = this.cases.findIndex((item) => item.id === c.id)

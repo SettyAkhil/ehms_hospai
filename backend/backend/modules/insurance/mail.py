@@ -152,8 +152,17 @@ def ensure_mail_tables(owner=False):
     _ready = True
 
 
+_EPHEMERAL_INSURANCE_PEPPER = os.urandom(32)
+
+
 def _fernet():
-    pepper = (os.getenv("SESSION_PEPPER") or "dev-only-pepper").encode()
+    pepper_str = os.getenv("SESSION_PEPPER")
+    if pepper_str:
+        pepper = pepper_str.encode()
+    elif os.getenv("APP_ENV", "").strip().lower() == "production":
+        raise RuntimeError("SESSION_PEPPER must be set in production for insurance mail encryption")
+    else:
+        pepper = _EPHEMERAL_INSURANCE_PEPPER
     key = base64.urlsafe_b64encode(hashlib.sha256(b"insurance-mail|" + pepper).digest())
     return Fernet(key)
 

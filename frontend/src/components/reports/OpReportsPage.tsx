@@ -1764,7 +1764,7 @@ function OpVisitDetailModal({
               </span>
               <p className="text-sm font-bold text-slate-900">{visit.dept}</p>
               <p className="text-[11px] text-slate-500">
-                Room: {visit.room || "Room 102"}
+                Room: {visit.room || "Not recorded"}
               </p>
             </div>
 

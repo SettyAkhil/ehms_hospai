@@ -54,6 +54,13 @@ BEGIN
   END IF;
 END $$;
 
+\echo '== schema and extension that need a superuser or must exist before the grants below'
+-- SmartRx migration 025 uses pgvector. "vector" is not a trusted extension, so ehms_owner cannot create it: do it here.
+-- The server must ship pgvector (image pgvector/pgvector:pg16, or the postgresql-16-pgvector package).
+CREATE EXTENSION IF NOT EXISTS vector;
+-- A new database has no smartrx schema yet; the ownership and privilege statements below name it.
+CREATE SCHEMA IF NOT EXISTS smartrx;
+
 \echo '== ownership (tables, sequences, functions, schemas)'
 SELECT format('GRANT CONNECT ON DATABASE %I TO ehms_owner, ehms_app_user', current_database()) \gexec
 -- Migrations may add schemas, and PostgreSQL checks this privilege even for "CREATE SCHEMA IF NOT EXISTS". Owner only.

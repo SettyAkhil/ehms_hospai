@@ -162,10 +162,10 @@ export default function HospitalReceiptModal({
   // Hospital Information Defaults
 
   const hospital = {
-    name: hospitalDetails?.name || "IMPERIAL HOSPITALS",
+    name: hospitalDetails?.name || "Hospital",
 
     unitOf:
-      hospitalDetails?.unitOf || "A UNIT OF MUKUNDA HEALTHCARE PRIVATE LIMITED",
+      hospitalDetails?.unitOf || "",
 
     addressLine1:
       hospitalDetails?.addressLine1 ||
@@ -178,7 +178,7 @@ export default function HospitalReceiptModal({
     addressLine3:
       hospitalDetails?.addressLine3 || `W.G. DIST.(A.P) ${helplineText()}`,
 
-    gstNo: hospitalDetails?.gstNo || "GST No - 37AALCM2238A1ZQ",
+    gstNo: hospitalDetails?.gstNo || "",
   }
 
   // Determine Title based on Department / Care Pathway
@@ -245,7 +245,7 @@ export default function HospitalReceiptModal({
   const patientDisplayName = `${prefix} ${claim.patientName.toUpperCase()}`
 
   const consultantName = (
-    claim.attendingDoctor || "DR. M.RAMA KRISHNA M.S. ENT"
+    claim.attendingDoctor || "—"
   ).toUpperCase()
 
   const departmentName = (claim.department || "ENT").toUpperCase()
@@ -573,7 +573,7 @@ export default function HospitalReceiptModal({
                   className="w-[400px] max-w-full object-contain filter brightness-110 contrast-105"
                 />
                 <div className="text-[34px] font-extrabold tracking-wider text-slate-700 uppercase -mt-4 font-sans tracking-tight opacity-95">
-                  Imperial Hospitals
+                  {hospital.name}
                 </div>
               </div>
 

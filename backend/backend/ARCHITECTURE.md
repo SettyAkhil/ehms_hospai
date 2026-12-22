@@ -21,12 +21,18 @@
   strings routes check via `@require_permissions(...)`.
 - Cross-cutting concerns:
   - RBAC via `require_permissions` / `require_session` (`backend/app.py`).
-  - Multi-tenancy: `current_hospital_id()` resolves the requesting hospital from the session;
-    every query on a table that has a `hospital_id` column must filter by it explicitly --
-    there is no automatic tenant scoping. A handful of child tables (documents, admissions,
-    clinical_notes, patient_vitals, diagnosis_records, certificates, etc.) have no
-    `hospital_id` column of their own; routes touching them scope safety through the parent
-    `patient_id`, verified against the requesting hospital first.
+  - Multi-tenancy (Defense in Depth — App Layer + PostgreSQL RLS):
+    `current_hospital_id()` resolves the requesting hospital from the session and calls
+    `set_current_tenant(hospital_id)` so the runtime database connection sets
+    `app.current_hospital_id`. On deployments with `deploy/db/02_row_level_security.sql`
+    enabled, PostgreSQL Row-Level Security (RLS) automatically enforces tenant isolation
+    at the database layer for `hospital_id` tables under the runtime role (verified by
+    `tests/test_row_level_security.py`). Even with RLS active, every application query on
+    a `hospital_id` table must still filter by `hospital_id` explicitly so development
+    single-role databases and audit queries remain tenant-safe. Child tables without their
+    own `hospital_id` column (documents, admissions, clinical_notes, patient_vitals,
+    diagnosis_records, certificates, etc.) must verify the parent `patient_id` belongs to
+    `current_hospital_id()` before reading or writing.
   - Audit logging via `log_audit_event` + the `audit_logs` table.
   - Input validation via `validate_required_fields`.
   - CSRF: enforced on every non-GET request that carries a session cookie

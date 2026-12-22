@@ -1,4 +1,5 @@
 import "./shim"
+import { volatileGetItem, volatileSetItem } from "../src/lib/volatileStore"
 import { InsuranceEngineService as E, normalizeMessageId } from "../src/services/insuranceDb"
 import type { MailRecord, ComprehensiveClaimRecord } from "../src/types/insurance"
 
@@ -70,10 +71,10 @@ function assert(cond: boolean, msg: string) {
   }
 
   // Save dummy claim into localStorage via InsuranceEngineService
-  const rawCases = JSON.parse(localStorage.getItem("hospai_insurance_cases_v2") || "[]")
+  const rawCases = JSON.parse(volatileGetItem("hospai_insurance_cases_v2") || "[]")
   const filtered = rawCases.filter((c: any) => c.id !== testClaimId)
   filtered.push(dummyClaim)
-  localStorage.setItem("hospai_insurance_cases_v2", JSON.stringify(filtered))
+  volatileSetItem("hospai_insurance_cases_v2", JSON.stringify(filtered))
 
   // Test 3: Record initial incoming email
   const msgId1 = "<inbound-sanction-001@starhealth.in>"
@@ -305,7 +306,7 @@ function assert(cond: boolean, msg: string) {
 
   // Test 10: cleanupAllDuplicateMails physically updates stored claims
   await step("cleanupAllDuplicateMails removes duplicates from localStorage cases", () => {
-    const raw = JSON.parse(localStorage.getItem("hospai_insurance_cases_v2") || "[]")
+    const raw = JSON.parse(volatileGetItem("hospai_insurance_cases_v2") || "[]")
     const withDupCase: ComprehensiveClaimRecord = {
       ...dummyClaim,
       id: "CLM-TEST-CLEANUP-005",
@@ -337,7 +338,7 @@ function assert(cond: boolean, msg: string) {
       ],
     }
     raw.push(withDupCase)
-    localStorage.setItem("hospai_insurance_cases_v2", JSON.stringify(raw))
+    volatileSetItem("hospai_insurance_cases_v2", JSON.stringify(raw))
 
     const stats = E.cleanupAllDuplicateMails()
     assert(stats.removedDuplicates >= 1, "at least 1 duplicate removed")
@@ -389,7 +390,7 @@ function assert(cond: boolean, msg: string) {
 
   // Test 12: Cross-merging with serverMails parameter in cleanupAllDuplicateMails
   await step("cleanupAllDuplicateMails(serverMails) upgrades legacy claim records in storage using server emails", () => {
-    const raw = JSON.parse(localStorage.getItem("hospai_insurance_cases_v2") || "[]")
+    const raw = JSON.parse(volatileGetItem("hospai_insurance_cases_v2") || "[]")
     const testClaimLegacy: ComprehensiveClaimRecord = {
       ...dummyClaim,
       id: "CLM-TEST-SERVERMERGE-007",
@@ -409,7 +410,7 @@ function assert(cond: boolean, msg: string) {
       ],
     }
     raw.push(testClaimLegacy)
-    localStorage.setItem("hospai_insurance_cases_v2", JSON.stringify(raw))
+    volatileSetItem("hospai_insurance_cases_v2", JSON.stringify(raw))
 
     const serverMails = [
       {
@@ -502,16 +503,14 @@ function assert(cond: boolean, msg: string) {
   })
 
   // Cleanup test cases from localStorage
-  const finalCases = JSON.parse(localStorage.getItem("hospai_insurance_cases_v2") || "[]")
+  const finalCases = JSON.parse(volatileGetItem("hospai_insurance_cases_v2") || "[]")
   const cleaned = finalCases.filter((c: any) => !c.id.startsWith("CLM-TEST-"))
-  localStorage.setItem("hospai_insurance_cases_v2", JSON.stringify(cleaned))
+  volatileSetItem("hospai_insurance_cases_v2", JSON.stringify(cleaned))
 
   console.log("\n--- TEST SUMMARY ---")
   const passed = results.filter((r) => r.startsWith("PASS")).length
   const failed = results.filter((r) => r.startsWith("FAIL")).length
   console.log(`Total: ${results.length} | Passed: ${passed} | Failed: ${failed}`)
 
-  if (failed > 0) {
-    process.exit(1)
-  }
+  process.exit(failed > 0 ? 1 : 0) // the insurance service keeps timers running
 })()

@@ -12,6 +12,7 @@ from utils.database import (
 from core.secrets import encrypt_secret, encryption_configured
 from core import whatsapp as twilio_whatsapp
 import io
+import logging
 import os
 import requests
 import json
@@ -21,6 +22,7 @@ whatsapp_bp = Blueprint("whatsapp", __name__, url_prefix="/api/whatsapp")
 
 # No default: an unset token refuses every webhook verification instead of
 # accepting a value published in this repository.
+log = logging.getLogger(__name__)
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "")
 WHATSAPP_ACCESS_TOKEN = os.getenv("WHATSAPP_ACCESS_TOKEN", "")
 WHATSAPP_PHONE_ID = os.getenv("WHATSAPP_PHONE_ID", "")
@@ -28,8 +30,8 @@ WHATSAPP_PHONE_ID = os.getenv("WHATSAPP_PHONE_ID", "")
 
 def send_whatsapp_message(to_phone, message_text):
     if not WHATSAPP_ACCESS_TOKEN or not WHATSAPP_PHONE_ID:
-        print("WhatsApp API credentials missing. Simulating send to", to_phone)
-        return True
+        log.warning("WhatsApp API credentials missing; cannot send to number ending %s", str(to_phone)[-4:])
+        return False
 
     url = f"https://graph.facebook.com/v17.0/{WHATSAPP_PHONE_ID}/messages"
     headers = {
@@ -211,7 +213,10 @@ def handle_incoming_message(phone, text, reply=None):
 
         patient_id = patient["id"] if patient else None
         canonical_pid = patient["patient_id"] if patient else None
-        hospital_id = patient["hospital_id"] if patient and patient.get("hospital_id") else 1
+        hospital_id = patient.get("hospital_id") if patient else None
+        if not hospital_id:
+            log.warning("Unmatched WhatsApp reply from number ending %s not stored: no hospital owns it", phone[-4:])
+            return  # also runs outside a request (webhook helper): no Flask context here
         patient_name = patient["name"] if patient and patient.get("name") else ""
 
         with get_connection(autocommit=True, tenant=hospital_id) as conn:      # writes belong to the patient's own hospital

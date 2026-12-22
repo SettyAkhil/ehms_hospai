@@ -261,7 +261,7 @@ export default function OPDProcedures({
                           👨‍⚕️ {enc.assignedDoctor || "Attending Consultant"}
                         </div>
                         <span className="font-mono text-[11px] text-gray-500">
-                          📍 {enc.room || "Room 101"}
+                          📍 {enc.room || ""}
                         </span>
                       </td>
 

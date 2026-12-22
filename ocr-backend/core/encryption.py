@@ -9,16 +9,20 @@ keep working without a migration step.
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 import os
 
-from core.config import DEV_UPLOAD_ENCRYPTION_KEY, settings
+from core.config import settings
+
+_EPHEMERAL_DEV_KEY = Fernet.generate_key().decode()
 
 
 def _keys() -> list[str]:
-    """Current key first (the only one used to encrypt), then every key that may
-    have written files already: configured previous keys and the dev default
-    every deployment used before it had its own key."""
-    keys = [settings.UPLOAD_ENCRYPTION_KEY]
+    """Current key first (the only one used to encrypt), then configured previous keys."""
+    primary = (settings.UPLOAD_ENCRYPTION_KEY or "").strip()
+    if not primary:
+        if os.getenv("APP_ENV", "").strip().lower() == "production":
+            raise RuntimeError("UPLOAD_ENCRYPTION_KEY must be set in production")
+        primary = _EPHEMERAL_DEV_KEY
+    keys = [primary]
     keys += [k.strip() for k in settings.UPLOAD_ENCRYPTION_PREVIOUS_KEYS.split(",") if k.strip()]
-    keys.append(DEV_UPLOAD_ENCRYPTION_KEY)
     return list(dict.fromkeys(keys))
 
 
@@ -47,5 +51,6 @@ def read_encrypted_upload(file_path: str) -> bytes:
     try:
         return _fernet.decrypt(raw)
     except InvalidToken:
-        # Pre-Phase-6 plaintext upload — not a Fernet token, return as-is.
-        return raw
+        if os.getenv("ALLOW_PLAINTEXT_UPLOAD_FALLBACK", "").strip().lower() == "true":
+            return raw
+        raise

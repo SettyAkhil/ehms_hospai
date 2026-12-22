@@ -32,6 +32,7 @@ async function step(name: string, fn: () => unknown) {
     patientId: "UMR-TEST-501",
     patientName: "Vikram Malhotra",
     mrn: "MRN-501",
+    encounterId: "ENC-IP-501",
     encounterType: "IP" as const,
     department: "Surgery" as const,
     admissionDate: "2026-11-28",
@@ -123,6 +124,8 @@ async function step(name: string, fn: () => unknown) {
     // Add central billing claim with clinical items
     const billingClaim: ClaimRecord = {
       id: "BILL-IP-501",
+      invoiceNo: "INV-IP-501",
+      encounterId: "ENC-IP-501",
       patientId: testPatient.patientId,
       patientName: testPatient.patientName,
       mrn: testPatient.mrn,
@@ -151,7 +154,7 @@ async function step(name: string, fn: () => unknown) {
           id: "SRV-SURG-1",
           description: "Chief Surgeon Fee - Laparoscopic Cholecystectomy",
           category: "Surgeon Fees",
-          quantity: 1,00,
+          quantity: 1,
           patientPayable: 0,
           unitPrice: 40000,
           total: 40000,
@@ -185,9 +188,7 @@ async function step(name: string, fn: () => unknown) {
     BillingDatabase.createClaim(billingClaim)
 
     // Add an un-invoiced department charge from Laboratory using official storage key
-    const deptCharges = BillingDatabase.getDepartmentCharges()
-    deptCharges.push({
-      id: "DCHG-LAB-501",
+    BillingDatabase.createDepartmentCharge({
       patientId: testPatient.patientId,
       mrn: testPatient.mrn,
       patientName: testPatient.patientName,
@@ -227,7 +228,6 @@ async function step(name: string, fn: () => unknown) {
       totalAmount: 4000,
       status: "Accumulating Charges",
     })
-    localStorage.setItem("hosp_billing_dept_charges_v11", JSON.stringify(deptCharges))
 
     // Verify hospital items appear in ledger without duplication
     const c = E.getClaimById(caseId)!
@@ -282,6 +282,22 @@ async function step(name: string, fn: () => unknown) {
 
   await step("7. Dispense medicines in Pharmacy and verify ledger updates automatically", () => {
     // Pharmacy bills representing actually dispensed medicines
+    PharmacyDatabase.savePrescriptions([
+      ...PharmacyDatabase.getPrescriptions(),
+      {
+        id: "RX-DISP-501",
+        patientId: testPatient.patientId,
+        patientName: testPatient.patientName,
+        uhid: testPatient.patientId,
+        visitId: "IP-501",
+        doctorName: "Dr. Arvind Rao",
+        date: "2026-11-29",
+        status: "Dispensed",
+        dispensingStatus: "Dispensed",
+        items: [],
+        createdAt: "2026-11-29T13:00:00Z",
+      } as unknown as AppPrescription,
+    ])
     const bills = PharmacyDatabase.getBills()
     const dispensedBill: AppPharmacyBill = {
       id: "PHARM-BILL-501",
@@ -374,16 +390,15 @@ async function step(name: string, fn: () => unknown) {
 
   await step("8. Exceed approved limit and trigger enhancement request", () => {
     // Add additional surgical ICU and high-end antibiotics
-    const deptCharges = BillingDatabase.getDepartmentCharges()
-    deptCharges.push({
-      id: "DCHG-ICU-501",
+    const packet = BillingDatabase.getDepartmentCharges().find((d) => d.encounterId === "ENC-IP-501")!
+    BillingDatabase.createDepartmentCharge({
       patientId: testPatient.patientId,
       mrn: testPatient.mrn,
       patientName: testPatient.patientName,
       age: 45,
       gender: "Male",
       phone: "9876543210",
-      encounterId: "ENC-IP-501-ICU",
+      encounterId: "ENC-IP-501",
       department: "ICU" as any,
       dateOfService: "2026-11-30",
       insuranceProvider: policy.insurerName,
@@ -391,6 +406,7 @@ async function step(name: string, fn: () => unknown) {
       attendingDoctor: "Dr. Arvind Rao",
       diagnosisCodes: ["K80.20"],
       items: [
+        ...packet.items,
         {
           id: "ICU-CARE-1",
           description: "Post-Operative Surgical ICU Day Care & Monitoring",
@@ -406,7 +422,6 @@ async function step(name: string, fn: () => unknown) {
       totalAmount: 36000,
       status: "Accumulating Charges",
     })
-    localStorage.setItem("hosp_billing_dept_charges_v11", JSON.stringify(deptCharges))
 
     // Re-evaluate ledger: 120600 + 36000 = 156600 (exceeds 150000 by 6600)
     const c = E.getClaimById(caseId)!
@@ -479,18 +494,26 @@ async function step(name: string, fn: () => unknown) {
     if (cWithBill.totalHospitalBill !== 156600) {
       throw new Error(`Expected totalHospitalBill 156600, got ${cWithBill.totalHospitalBill}`)
     }
-    const billDoc = cWithBill.documents.find((d) => d.documentType === "Final Itemised Bill")
-    if (!billDoc || billDoc.status !== "Verified") {
-      throw new Error("Final Itemised Bill document was not verified")
+    // generated documents wait for a person to verify them; the case must not move on by itself
+    const billTypes = ["Final Bill", "Final Itemised Bill"]
+    for (const type of billTypes) {
+      const doc = cWithBill.documents.find((d) => d.documentType === type)
+      if (!doc || doc.status !== "Uploaded") throw new Error(`${type} should await verification, got ${doc?.status}`)
     }
 
     // Compile and attach discharge summary
     E.compileAndAttachDischargeSummary(caseId, "Patient discharged in stable hemodynamic condition. Oral diet tolerated.")
-    const cFinal = E.getClaimById(caseId)!
-    const disDoc = cFinal.documents.find((d) => d.documentType === "Discharge Summary")
-    if (!disDoc || disDoc.status !== "Verified") {
-      throw new Error("Discharge summary document was not verified")
+    const awaiting = E.getClaimById(caseId)!
+    if (awaiting.status !== "DISCHARGE_INITIATED") {
+      throw new Error(`Unverified documents must not make the bill ready, got ${awaiting.status}`)
     }
+
+    for (const type of ["Discharge Summary", ...billTypes]) {
+      const doc = awaiting.documents.find((d) => d.documentType === type)
+      if (!doc) throw new Error(`${type} is missing`)
+      E.verifyDocument(caseId, doc.id, true)
+    }
+    const cFinal = E.getClaimById(caseId)!
     if (cFinal.status !== "FINAL_BILL_READY") {
       throw new Error(`Expected FINAL_BILL_READY, got ${cFinal.status}`)
     }
@@ -534,7 +557,7 @@ async function step(name: string, fn: () => unknown) {
     }
   })
 
-  console.log("\n=======================================================")
-  console.log(`Summary: All ${results.length} treatment & surgery workflow tests passed!`)
-  console.log("=======================================================\n")
+  const failed = results.filter((r) => r.startsWith("FAIL")).length
+  console.log(`Summary: ${results.length - failed} of ${results.length} treatment & surgery workflow checks passed`)
+  process.exit(failed ? 1 : 0) // the billing services keep timers running
 })()

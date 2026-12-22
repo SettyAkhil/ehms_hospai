@@ -964,7 +964,7 @@ export function resolveDoctorReportData(
       doctor: "Dr. Attending Physician",
       department: "General Medicine",
       qualification: "MD, MBBS",
-      room: "Room 101",
+      room: "",
       staffId: "STF-DOC-01",
       status: "Active",
       dateRangeLabel,
@@ -981,7 +981,7 @@ export function resolveDoctorReportData(
   const department =
     raw.department || raw.specialty || raw.dept || "General Medicine"
   const qualification = raw.qualification || "MD, MBBS"
-  const room = raw.room || "Room 101"
+  const room = raw.room || ""
   const staffId = raw.staffId || raw.id || "STF-DOC-01"
   const status = raw.status || "Active"
   const opVisits = Number(raw.opVisits ?? raw.opCount ?? 0)
@@ -1230,7 +1230,7 @@ export function generateDoctorReportHtml(data: DoctorReportData): string {
           </div>
           <div>
             <div class="info-label">Staff ID / Room</div>
-            <div class="info-val">${data.staffId || data.id} • ${data.room || "Room 101"}</div>
+            <div class="info-val">${data.staffId || data.id} • ${data.room || ""}</div>
           </div>
         </div>
 

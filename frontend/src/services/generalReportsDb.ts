@@ -2892,7 +2892,7 @@ export class GeneralReportsService {
           doctor: doc.name,
           department: doc.specialty || "General Medicine",
           qualification: doc.qualification || "MBBS, MD",
-          room: doc.room || "Room 101",
+          room: doc.room || "",
           staffId: doc.staffId || doc.id || `STF-${idx + 1}`,
           opVisits: opCount,
           erCases: erCount,

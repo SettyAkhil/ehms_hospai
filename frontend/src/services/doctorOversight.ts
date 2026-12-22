@@ -223,7 +223,7 @@ export function getDoctorOversight(): DoctorOversight {
           username: (d.username || d.id.toLowerCase().replace(/[^a-z0-9]/g, "")).toLowerCase(),
           name: d.name,
           specialty: d.specialty || "General Medicine",
-          room: d.room || "Room 101",
+          room: d.room || "",
           staffId: d.staffId || d.id,
           qualification: d.qualification || "Consultant Physician",
         }

@@ -151,16 +151,16 @@ async function run() {
   assert.equal(timeline[1].event_type, "Consultation Completed")
   console.log("PASS  unified timeline loads server events")
 
-  // 6. One-time migration moves local consultation to server and retires old key
+  // 6. Browser-only consultations are never uploaded: the server is the only record, so the migration is a deliberate no-op
   store.set("hospai_doctor_consultations_v1", JSON.stringify([record]))
+  const before = calls.length
   const mig = await DoctorPortalDatabase.migrateLocalConsultationsToServer()
-  assert.equal(mig.migrated, 1)
+  assert.equal(mig.migrated, 0)
   assert.equal(mig.retired, true)
-  assert.equal(store.get("hospai_doctor_consultations_v1"), undefined)
-  assert.equal(store.get("hospai_doctor_consultations_migrated_v1"), "1")
-  console.log("PASS  one-time consultation migration uploads and retires legacy key")
+  assert.equal(calls.length, before, "nothing is sent to the server")
+  console.log("PASS  legacy browser consultations are not uploaded")
 
-  assert.ok(db.getEncounters().length === 1)
+  assert.equal(db.getEncounters().length, 0, "no demo encounters are seeded; the test only exercises the server calls")
 }
 
 run().catch((err) => {

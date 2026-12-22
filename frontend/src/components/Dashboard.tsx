@@ -67,7 +67,7 @@ function Spark({ data, stroke, dot, slots, caption, label }: { data: number[]; s
         </svg>
         {!flat && last >= 0 && <span className={`absolute w-2 h-2 rounded-full ring-2 ring-white ${dot}`} style={{ left: `${x(last)}%`, top: `${(y(data[last]) / 24) * 100}%`, transform: "translate(-50%, -50%)" }} />}
       </div>
-      <div className="flex justify-between text-[9.5px] text-slate-400 leading-none mt-0.5">
+      <div className="flex justify-between text-[9.5px] text-slate-600 leading-none mt-0.5">
         <span>{caption[0]}</span>
         <span>{caption[1]}</span>
       </div>
@@ -104,18 +104,18 @@ function KpiCard({
     <div title={title} className="min-w-[80%] sm:min-w-[46%] snap-start shrink-0 md:min-w-0 md:shrink bg-white border border-slate-200/80 rounded-3xl md:rounded-2xl p-4 shadow-[0_2px_10px_rgba(15,22,36,0.06)] md:shadow-xs flex flex-col justify-between hover:shadow-sm transition-shadow">
       <div>
         <div className="flex items-center justify-between mb-2">
-          <span className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider">{label}</span>
+          <span className="text-[10.5px] font-bold text-slate-600 uppercase tracking-wider">{label}</span>
           <div className={`w-9 h-9 md:w-7 md:h-7 rounded-xl md:rounded-lg flex items-center justify-center ${tint}`}>{icon}</div>
         </div>
         <div className="flex items-baseline gap-2 flex-wrap">
           <span className="text-4xl md:text-2xl font-extrabold text-slate-900 leading-none tabular-nums">{value}</span>
           <span className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full ${badge.tone}`}>{badge.text}</span>
         </div>
-        <p className="text-[11px] text-slate-500 mt-1 leading-snug">{sub}</p>
+        <p className="text-[11px] text-slate-600 mt-1 leading-snug">{sub}</p>
         {trend && <Spark data={trend} stroke={stroke} dot={dot} slots={slots} caption={caption} label={mode === "day" ? "Today by hour (running total)" : "Last 7 days"} />}
         {weekTrend && (
           // Today is still going, so it is only compared with yesterday's full-day total once it has passed it.
-          <div className={`text-[10.5px] mt-1 ${diff > 0 ? "font-semibold text-emerald-700" : "text-slate-400"}`} title={`Yesterday (whole day) ${yday}; today so far ${today}`}>
+          <div className={`text-[10.5px] mt-1 ${diff > 0 ? "font-semibold text-emerald-700" : "text-slate-600"}`} title={`Yesterday (whole day) ${yday}; today so far ${today}`}>
             {diff > 0 ? `▲ already ${diff} above yesterday's ${yday}` : `Yesterday (whole day): ${yday} · today so far: ${today}`}
           </div>
         )}
@@ -280,7 +280,7 @@ export default function Dashboard({
     }, 600)
   }
 
-  const hospitalCode = useMemo(() => getHospitalCode() || "hospo-default", [])
+  const hospitalCode = useMemo(() => getHospitalCode() || "hosp-default", [])
 
   // Is the hospital server answering right now? (a real check every 15 s, not a fixed label)
   const [server, setServer] = useState<"checking" | "up" | "down">("checking")
@@ -534,7 +534,7 @@ export default function Dashboard({
         { text: "text-purple-700", icon: "text-purple-600", bar: "bg-purple-500" },
         { text: "text-rose-700", icon: "text-rose-600", bar: "bg-rose-500" },
         { text: "text-amber-700", icon: "text-amber-600", bar: "bg-amber-500" },
-        { text: "text-emerald-700", icon: "text-emerald-600", bar: "bg-emerald-500" },
+        { text: "text-emerald-700", icon: "text-emerald-800", bar: "bg-emerald-500" },
       ]
       return Array.from(wardMap.entries()).map(([ward, wardBeds], idx) => {
         const occupied = wardBeds.filter((b) => b.status === "Occupied").length
@@ -575,9 +575,9 @@ export default function Dashboard({
     <div className="flex-1 bg-[#F4F6FA] text-slate-800 p-4 md:p-6 overflow-y-auto space-y-4">
       {/* ── 1. DASHBOARD HEADER & COMMAND BAR ───────────────────────────── */}
       <div className="md:hidden pt-1">
-        <p className="text-[13px] text-slate-500 font-medium">{greeting},</p>
+        <p className="text-[13px] text-slate-600 font-medium">{greeting},</p>
         <h1 className="text-[26px] leading-tight font-bold text-slate-900">{activeStaff?.name || "System Administrator"}</h1>
-        <p className="text-[12.5px] text-slate-500 mt-0.5">{roleLabel} • {currentDateStr}</p>
+        <p className="text-[12.5px] text-slate-600 mt-0.5">{roleLabel} • {currentDateStr}</p>
       </div>
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="hidden md:flex items-center gap-3">
@@ -589,11 +589,11 @@ export default function Dashboard({
               <h1 className="text-base md:text-lg font-bold text-slate-900 leading-tight">
                 Hospital Operations &amp; Census Command
               </h1>
-              <span className="bg-[#10B981] text-white text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider">
+              <span className="bg-[#047857] text-white text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider">
                 {roleLabel}
               </span>
             </div>
-            <p className="text-xs text-slate-500 font-medium">
+            <p className="text-xs text-slate-600 font-medium">
               Welcome back, {activeStaff?.name || "System Administrator"} (
               {activeStaff?.title || "Hospital Administrator"}) • Hospital Operations • {currentDateStr} • {hospitalCode}
             </p>
@@ -632,7 +632,7 @@ export default function Dashboard({
           >
             <RefreshCw
               size={13}
-              className={`text-slate-500 ${isRefreshing ? "animate-spin" : ""}`}
+              className={`text-slate-600 ${isRefreshing ? "animate-spin" : ""}`}
             />
             <span>Refresh</span>
           </button>
@@ -642,8 +642,8 @@ export default function Dashboard({
       {/* ── Phone: quick actions first, as big tappable tiles ─────────── */}
       <div className="md:hidden">
         <div className="flex items-center justify-between mb-2">
-          <span className="text-[12px] font-bold text-slate-500 uppercase tracking-wider">Quick actions</span>
-          <button type="button" onClick={() => setIsCustomizeOpen(true)} className="text-[12px] font-semibold text-slate-500 cursor-pointer">
+          <span className="text-[12px] font-bold text-slate-600 uppercase tracking-wider">Quick actions</span>
+          <button type="button" onClick={() => setIsCustomizeOpen(true)} className="text-[12px] font-semibold text-slate-600 cursor-pointer">
             Customize
           </button>
         </div>
@@ -741,7 +741,7 @@ export default function Dashboard({
       {/* ── 3. KEY METRICS KPI CARDS ROW (6 CARDS) ──────────────────────── */}
       <div>
         <div className="flex items-center justify-between mb-2">
-          <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Key metrics</span>
+          <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">Key metrics</span>
           <div className="flex border border-slate-200 rounded-lg overflow-hidden bg-white" role="group" aria-label="Graph period">
             {([["day", "Today by hour"], ["week", "Last 7 days"]] as const).map(([m, l]) => (
               <button key={m} type="button" onClick={() => chooseMode(m)} className={`px-3 h-7 text-[11px] font-semibold cursor-pointer ${mode === m ? "bg-blue-600 text-white" : "text-slate-600 hover:bg-slate-50"}`}>
@@ -757,7 +757,7 @@ export default function Dashboard({
             tint="bg-blue-50 text-blue-600"
             stroke="stroke-blue-500"
             value={kpis.patients.total}
-            badge={kpis.patients.newRegistrations > 0 ? { text: `${kpis.patients.newRegistrations} newly registered`, tone: "bg-blue-50 text-blue-700" } : { text: "each patient once", tone: "bg-slate-50 text-slate-400" }}
+            badge={kpis.patients.newRegistrations > 0 ? { text: `${kpis.patients.newRegistrations} newly registered`, tone: "bg-blue-50 text-blue-700" } : { text: "each patient once", tone: "bg-slate-50 text-slate-600" }}
             sub={`OP ${kpis.patients.op} · ER ${kpis.patients.er} · In beds ${kpis.patients.ip}`}
             {...graph(kpis.patients.trend, kpis.hourly.patients, "bg-blue-500")}
             action="View All"
@@ -771,7 +771,7 @@ export default function Dashboard({
             tint="bg-purple-50 text-purple-600"
             stroke="stroke-purple-500"
             value={kpis.appointments.total}
-            badge={kpis.appointments.total > 0 ? { text: `${kpis.appointments.completed} completed`, tone: "bg-purple-50 text-purple-700" } : { text: "none today", tone: "bg-slate-50 text-slate-400" }}
+            badge={kpis.appointments.total > 0 ? { text: `${kpis.appointments.completed} completed`, tone: "bg-purple-50 text-purple-700" } : { text: "none today", tone: "bg-slate-50 text-slate-600" }}
             sub={`${kpis.appointments.waiting} waiting · ${kpis.appointments.inConsultation} in consultation`}
             {...graph(kpis.appointments.trend, kpis.hourly.appointments, "bg-purple-500")}
             action="Schedule"
@@ -785,7 +785,7 @@ export default function Dashboard({
             tint="bg-rose-50 text-rose-600"
             stroke="stroke-rose-400"
             value={kpis.admissions.today}
-            badge={kpis.admissions.totalBeds > 0 ? { text: `${kpis.admissions.occupancyPct}% occupied`, tone: kpis.admissions.occupancyPct > 75 ? "bg-rose-50 text-rose-700" : "bg-blue-50 text-blue-700" } : { text: "0 beds configured", tone: "bg-slate-50 text-slate-400" }}
+            badge={kpis.admissions.totalBeds > 0 ? { text: `${kpis.admissions.occupancyPct}% occupied`, tone: kpis.admissions.occupancyPct > 75 ? "bg-rose-50 text-rose-700" : "bg-blue-50 text-blue-700" } : { text: "0 beds configured", tone: "bg-slate-50 text-slate-600" }}
             sub={`In beds now ${kpis.admissions.inBeds} · Free ${kpis.admissions.free}`}
             {...graph(kpis.admissions.trend, kpis.hourly.admissions, "bg-rose-500")}
             action="Bed Board"
@@ -796,14 +796,14 @@ export default function Dashboard({
           <KpiCard
             label="Discharged Today"
             icon={<LogOut size={14} />}
-            tint="bg-emerald-50 text-emerald-600"
+            tint="bg-emerald-50 text-emerald-800"
             stroke="stroke-emerald-500"
             value={kpis.discharges.today}
-            badge={kpis.discharges.planned > 0 ? { text: `${kpis.discharges.planned} due today`, tone: "bg-amber-50 text-amber-700" } : { text: "none pending", tone: "bg-emerald-50 text-emerald-600" }}
+            badge={kpis.discharges.planned > 0 ? { text: `${kpis.discharges.planned} due today`, tone: "bg-amber-50 text-amber-700" } : { text: "none pending", tone: "bg-emerald-50 text-emerald-800" }}
             sub={kpis.discharges.planned > 0 ? "Beds whose expected discharge is today or earlier" : "No expected discharge is overdue"}
             {...graph(kpis.discharges.trend, kpis.hourly.discharges, "bg-emerald-500")}
             action="View Queue"
-            actionTone="text-emerald-600 hover:text-emerald-700"
+            actionTone="text-emerald-800 hover:text-emerald-700"
             onAction={() => navigate("inpatient")}
             title="Patients discharged today. 'Due today' = occupied beds whose expected discharge date is today or earlier."
           />
@@ -813,11 +813,11 @@ export default function Dashboard({
             tint="bg-amber-50 text-amber-600"
             stroke="stroke-amber-500"
             value={kpis.ed.active}
-            badge={kpis.ed.waiting > 0 ? { text: `${kpis.ed.waiting} waiting`, tone: "bg-amber-100 text-amber-800" } : kpis.ed.active > 0 ? { text: "none waiting", tone: "bg-emerald-50 text-emerald-600" } : { text: "ED clear", tone: "bg-emerald-50 text-emerald-600" }}
+            badge={kpis.ed.waiting > 0 ? { text: `${kpis.ed.waiting} waiting`, tone: "bg-amber-100 text-amber-800" } : kpis.ed.active > 0 ? { text: "none waiting", tone: "bg-emerald-50 text-emerald-800" } : { text: "ED clear", tone: "bg-emerald-50 text-emerald-800" }}
             sub={`${kpis.ed.underTreatment} in treatment · ${kpis.ed.bedRequested} awaiting bed · ${kpis.ed.critical} ESI-1/2`}
             {...graph(kpis.ed.trend, kpis.hourly.ed, "bg-amber-500")}
             action="View ED"
-            actionTone="text-amber-600 hover:text-amber-700"
+            actionTone="text-amber-800 hover:text-amber-900"
             onAction={() => navigate("emergency")}
             title="Open ER visits now. Waiting = not yet seen (pending or doctor assigned). The trend is ER arrivals per day."
           />
@@ -827,7 +827,7 @@ export default function Dashboard({
             tint="bg-rose-50 text-rose-600"
             stroke="stroke-rose-500"
             value={kpis.alerts.total}
-            badge={kpis.alerts.total > 0 ? { text: "Action required", tone: "bg-rose-50 text-rose-700 animate-pulse" } : { text: "All normal", tone: "bg-emerald-50 text-emerald-600" }}
+            badge={kpis.alerts.total > 0 ? { text: "Action required", tone: "bg-rose-50 text-rose-700 animate-pulse" } : { text: "All normal", tone: "bg-emerald-50 text-emerald-800" }}
             sub={`ER ESI-1/2 ${kpis.alerts.er} · Critical labs ${kpis.alerts.criticalLabs} · STAT open ${kpis.alerts.statPending}`}
             {...graph(kpis.alerts.trend, kpis.hourly.alerts, "bg-rose-600")}
             action="Review"
@@ -836,7 +836,7 @@ export default function Dashboard({
             title="Open ER patients triaged ESI-1 or ESI-2, plus lab results flagged Critical in the last 24 hours. STAT orders still open are shown separately; they are urgent but not critical results."
           />
         </div>
-        <div className="hidden sm:block mt-1.5 text-[10.5px] text-slate-400 text-right">
+        <div className="hidden sm:block mt-1.5 text-[10.5px] text-slate-600 text-right">
           Live from the hospital records · updated {new Date(updatedAt).toLocaleTimeString("en-IN")} · re-checked every 15 s · {mode === "day" ? "lines are running totals for today, rising as patients and data arrive" : "lines show the last 7 days"}
         </div>
       </div>
@@ -855,7 +855,7 @@ export default function Dashboard({
                   <h3 className="text-[15px] md:text-sm font-bold text-slate-900">
                     Department Census &amp; Capacity
                   </h3>
-                  <p className="text-[11px] text-slate-400">
+                  <p className="text-[11px] text-slate-600">
                     Real-time patient distribution across care units
                   </p>
                 </div>
@@ -873,7 +873,7 @@ export default function Dashboard({
             <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="text-[10px] font-bold text-slate-400 uppercase tracking-wider border-b border-slate-100">
+                  <tr className="text-[10px] font-bold text-slate-600 uppercase tracking-wider border-b border-slate-100">
                     <th className="pb-2.5">Department</th>
                     <th className="pb-2.5 text-center">In Care</th>
                     <th className="pb-2.5 text-center">Waiting</th>
@@ -887,7 +887,7 @@ export default function Dashboard({
                 <tbody className="divide-y divide-slate-100 font-medium">
                   {departmentCensus.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-6 text-center text-xs text-slate-400">
+                      <td colSpan={8} className="py-6 text-center text-xs text-slate-600">
                         No active clinical care departments or units configured.
                       </td>
                     </tr>
@@ -903,7 +903,7 @@ export default function Dashboard({
                                   : row.icon === "stethoscope"
                                   ? "bg-purple-50 text-purple-600"
                                   : row.icon === "heart"
-                                  ? "bg-emerald-50 text-emerald-600"
+                                  ? "bg-emerald-50 text-emerald-800"
                                   : "bg-blue-50 text-blue-600"
                               }`}
                             >
@@ -919,12 +919,12 @@ export default function Dashboard({
                             </div>
                             <div>
                               <div className="font-bold text-slate-900 text-xs">{row.name}</div>
-                              <div className="text-[10px] text-slate-400 font-normal">{row.sub}</div>
+                              <div className="text-[10px] text-slate-600 font-normal">{row.sub}</div>
                             </div>
                           </div>
                         </td>
                         <td className="py-3 text-center font-bold text-slate-800">{row.inCare}</td>
-                        <td className="py-3 text-center text-slate-400">{row.waiting}</td>
+                        <td className="py-3 text-center text-slate-600">{row.waiting}</td>
                         <td className="py-3 text-center">
                           {row.critical !== "—" ? (
                             <span className="bg-rose-100 text-rose-700 font-bold px-2 py-0.5 rounded-full text-[10px]">
@@ -942,20 +942,20 @@ export default function Dashboard({
                               className={`font-bold px-2 py-0.5 rounded-full text-[10px] ${
                                 row.available > 0
                                   ? "bg-emerald-50 text-emerald-700"
-                                  : "bg-slate-100 text-slate-500"
+                                  : "bg-slate-100 text-slate-600"
                               }`}
                             >
                               {row.available} beds
                             </span>
                           )}
                         </td>
-                        <td className="py-3 text-center text-slate-500 font-mono text-[11px]">
+                        <td className="py-3 text-center text-slate-600 font-mono text-[11px]">
                           {row.capacityStr}
                         </td>
                         <td className="py-3 w-28">
                           <div className="flex items-center gap-2">
                             {row.occupancyPct === null ? (
-                              <span className="text-[11px] text-slate-400">—</span>
+                              <span className="text-[11px] text-slate-600">—</span>
                             ) : (
                               <>
                                 <div className="w-16 h-1.5 rounded-full bg-slate-100 overflow-hidden">
@@ -984,14 +984,14 @@ export default function Dashboard({
             {/* Phone: one card per care unit */}
             <ul className="md:hidden space-y-2.5">
               {departmentCensus.length === 0 ? (
-                <li className="py-6 text-center text-xs text-slate-400">No active clinical care departments or units configured.</li>
+                <li className="py-6 text-center text-xs text-slate-600">No active clinical care departments or units configured.</li>
               ) : (
                 departmentCensus.map((row) => (
                   <li key={row.id} className="rounded-2xl bg-slate-50 p-3.5">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="text-[15px] font-bold text-slate-900 truncate">{row.name}</div>
-                        <div className="text-[12px] text-slate-500 truncate">{row.sub}</div>
+                        <div className="text-[12px] text-slate-600 truncate">{row.sub}</div>
                       </div>
                       {row.critical !== "—" && (
                         <span className="shrink-0 bg-rose-100 text-rose-700 font-bold px-2.5 py-1 rounded-full text-[11px]">{row.critical} critical</span>
@@ -1000,20 +1000,20 @@ export default function Dashboard({
                     <div className="mt-3 grid grid-cols-3 gap-2 text-center">
                       <div className="rounded-xl bg-white py-2">
                         <div className="text-[18px] font-extrabold text-slate-900 leading-none">{row.inCare}</div>
-                        <div className="text-[10.5px] text-slate-500 mt-1">In care</div>
+                        <div className="text-[10.5px] text-slate-600 mt-1">In care</div>
                       </div>
                       <div className="rounded-xl bg-white py-2">
                         <div className="text-[18px] font-extrabold text-slate-900 leading-none">{row.waiting}</div>
-                        <div className="text-[10.5px] text-slate-500 mt-1">Waiting</div>
+                        <div className="text-[10.5px] text-slate-600 mt-1">Waiting</div>
                       </div>
                       <div className="rounded-xl bg-white py-2">
                         <div className="text-[18px] font-extrabold text-slate-900 leading-none">{row.capacityStr === "—" ? "—" : row.available}</div>
-                        <div className="text-[10.5px] text-slate-500 mt-1">Beds free</div>
+                        <div className="text-[10.5px] text-slate-600 mt-1">Beds free</div>
                       </div>
                     </div>
                     <div className="mt-3 flex items-center gap-3">
                       {row.occupancyPct === null ? (
-                        <span className="flex-1 text-[12px] text-slate-400">No bed capacity</span>
+                        <span className="flex-1 text-[12px] text-slate-600">No bed capacity</span>
                       ) : (
                         <div className="flex-1 flex items-center gap-2">
                           <div className="flex-1 h-2 rounded-full bg-slate-200 overflow-hidden">
@@ -1061,7 +1061,7 @@ export default function Dashboard({
             {/* Appointment List Items */}
             <div className="space-y-3">
               {recentAppointments.length === 0 ? (
-                <div className="p-6 text-center text-xs text-slate-400">
+                <div className="p-6 text-center text-xs text-slate-600">
                   No appointments registered today.
                 </div>
               ) : (
@@ -1114,12 +1114,12 @@ export default function Dashboard({
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <span className="text-[11px] font-mono text-slate-400">{timeStr}</span>
+                            <span className="text-[11px] font-mono text-slate-600">{timeStr}</span>
                             <span className="text-xs font-bold text-slate-900 truncate group-hover:text-blue-600 transition-colors">
                               {enc.patientName}
                             </span>
                           </div>
-                          <p className="text-[10.5px] text-slate-500 truncate">
+                          <p className="text-[10.5px] text-slate-600 truncate">
                             {docStr} • {deptStr}
                           </p>
                         </div>
@@ -1160,7 +1160,7 @@ export default function Dashboard({
                   <h3 className="text-[15px] md:text-sm font-bold text-slate-900">
                     Pending Diagnostic Labs
                   </h3>
-                  <p className="text-[11px] text-slate-400">
+                  <p className="text-[11px] text-slate-600">
                     Active orders in processing or critical review
                   </p>
                 </div>
@@ -1178,7 +1178,7 @@ export default function Dashboard({
             <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="text-[10px] font-bold text-slate-400 uppercase tracking-wider border-b border-slate-100">
+                  <tr className="text-[10px] font-bold text-slate-600 uppercase tracking-wider border-b border-slate-100">
                     <th className="pb-2.5">Patient</th>
                     <th className="pb-2.5">MRN</th>
                     <th className="pb-2.5">Test Name</th>
@@ -1191,7 +1191,7 @@ export default function Dashboard({
                 <tbody className="divide-y divide-slate-100 font-medium">
                   {recentLabs.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-6 text-center text-xs text-slate-400">
+                      <td colSpan={7} className="py-6 text-center text-xs text-slate-600">
                         No pending diagnostic lab orders.
                       </td>
                     </tr>
@@ -1230,7 +1230,7 @@ export default function Dashboard({
                           <td className="py-3 text-slate-600">
                             {lab.tests?.[0]?.category || "Pathology"}
                           </td>
-                          <td className="py-3 text-slate-500 font-mono text-[11px]">
+                          <td className="py-3 text-slate-600 font-mono text-[11px]">
                             {orderedTime}
                           </td>
                           <td className="py-3">
@@ -1271,7 +1271,7 @@ export default function Dashboard({
             {/* Phone: one card per lab order */}
             <ul className="md:hidden space-y-2.5">
               {recentLabs.length === 0 ? (
-                <li className="py-6 text-center text-xs text-slate-400">No pending diagnostic lab orders.</li>
+                <li className="py-6 text-center text-xs text-slate-600">No pending diagnostic lab orders.</li>
               ) : (
                 recentLabs.map((lab) => {
                   const testSummary = lab.tests?.map((t) => t.name).join(", ") || "Diagnostic Test Panel"
@@ -1282,7 +1282,7 @@ export default function Dashboard({
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <div className="text-[15px] font-bold text-slate-900 truncate">{lab.patientName}</div>
-                          <div className="text-[11.5px] font-mono text-slate-500">#{lab.umr || lab.opNumber || "PAT-001"}</div>
+                          <div className="text-[11.5px] font-mono text-slate-600">#{lab.umr || lab.opNumber || "PAT-001"}</div>
                         </div>
                         <span
                           className={`shrink-0 font-bold px-2.5 py-1 rounded-full text-[11px] ${
@@ -1293,7 +1293,7 @@ export default function Dashboard({
                         </span>
                       </div>
                       <p className="mt-2 text-[13px] text-slate-700 line-clamp-2">{testSummary}</p>
-                      <div className="mt-1 text-[11.5px] text-slate-500">
+                      <div className="mt-1 text-[11.5px] text-slate-600">
                         {lab.tests?.[0]?.category || "Pathology"}
                         {lab.createdAt ? ` • ${new Date(lab.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}
                       </div>
@@ -1327,7 +1327,7 @@ export default function Dashboard({
               <button
                 type="button"
                 onClick={() => setIsCustomizeOpen(true)}
-                className="text-xs font-semibold text-slate-500 hover:text-blue-600 flex items-center gap-1 cursor-pointer transition-colors"
+                className="text-xs font-semibold text-slate-600 hover:text-blue-600 flex items-center gap-1 cursor-pointer transition-colors"
                 title="Customize quick action shortcuts"
               >
                 <SlidersHorizontal size={11} />
@@ -1368,7 +1368,7 @@ export default function Dashboard({
                   className="flex flex-col items-center justify-center p-2.5 bg-slate-50 hover:bg-blue-50/50 border border-dashed border-slate-300 hover:border-blue-400 rounded-xl transition-all group cursor-pointer text-center"
                   title="Add more quick actions"
                 >
-                  <div className="w-8 h-8 rounded-lg bg-slate-200/80 group-hover:bg-blue-500 text-slate-500 group-hover:text-white flex items-center justify-center mb-1.5 transition-colors shadow-2xs">
+                  <div className="w-8 h-8 rounded-lg bg-slate-200/80 group-hover:bg-blue-500 text-slate-600 group-hover:text-white flex items-center justify-center mb-1.5 transition-colors shadow-2xs">
                     <Plus size={16} />
                   </div>
                   <span className="text-[10px] font-bold text-slate-600 group-hover:text-blue-700 leading-tight">
@@ -1392,7 +1392,7 @@ export default function Dashboard({
               <h3 className="text-[15px] md:text-sm font-bold text-slate-900">
                 Hospital Unit Occupancy &amp; Capacity Overview
               </h3>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-slate-600">
                 Live bed utilization metrics across inpatient wards
               </p>
             </div>
@@ -1411,7 +1411,7 @@ export default function Dashboard({
           <div className="py-8 px-4 text-center border border-dashed border-slate-200 rounded-xl bg-slate-50/50">
             <BedDouble className="mx-auto text-slate-300 mb-2" size={28} />
             <p className="text-xs font-semibold text-slate-700">No Inpatient Wards Configured</p>
-            <p className="text-[11px] text-slate-400 mt-0.5">
+            <p className="text-[11px] text-slate-600 mt-0.5">
               Live ward utilization and bed occupancy will automatically appear here once inpatient wards and beds are configured.
             </p>
           </div>

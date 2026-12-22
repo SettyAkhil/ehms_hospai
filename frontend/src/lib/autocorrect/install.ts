@@ -102,11 +102,14 @@ export function installAutoCorrect(env: Env = { document, getLexicon: loadLexico
     const medicine = fieldKind(field) === "medicine"
     // A single-line medicine box holds only drug names: drug match first. A multi-line sheet mixes prose ("patint complaning") with drugs,
     // so ordinary words are fixed first and a drug match is only the fallback; otherwise "patint" would become some obscure brand.
+    const sentenceStart = /(^|[\n.!?:;]\s*|^\s*[-*•\d.)]+\s*)$/.test(before.slice(0, start)) || before.slice(0, start).trim() === ""
+    const afterTitle = /\b(dr|mr|mrs|ms|miss|prof|smt|shri|sri|master|baby|capt|col|maj)\.?\s*$/i.test(before.slice(0, start))   // "Dr. Ramesh": a name, never a typo
+    const opts = { sentenceStart: sentenceStart && !afterTitle }
     const replacement = !medicine
-      ? correctWord(match[0], lexicon)
+      ? correctWord(match[0], lexicon, opts)
       : field.tagName === "TEXTAREA"
-        ? correctWord(match[0], lexicon) ?? correctDrugWord(match[0], lexicon)
-        : correctDrugWord(match[0], lexicon) ?? correctWord(match[0], lexicon)
+        ? correctWord(match[0], lexicon, opts) ?? correctDrugWord(match[0], lexicon)
+        : correctDrugWord(match[0], lexicon) ?? correctWord(match[0], lexicon, opts)
     if (!replacement) return
 
     busy = true

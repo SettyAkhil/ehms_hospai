@@ -17,6 +17,7 @@ fallback. Settings (environment, read at call time):
     AI_BREAKER_COOLDOWN_SECONDS    how long it stays open before one trial call          (default 30)
     AI_MAX_CONCURRENT              concurrent calls per service per worker               (default 2; AI_<SERVICE>_MAX_CONCURRENT overrides)
     AI_REVIEW_TIMEOUT_SECONDS      timeout for the SmartRx AI review model call          (default 2.5)
+    AI_CASE_REVIEW_TIMEOUT_SECONDS timeout for the doctor-requested whole-case review    (default 40)
 """
 import logging
 import os
@@ -51,6 +52,11 @@ def _env_float(name: str, default: float) -> float:
 
 def review_timeout() -> float:
     return _env_float("AI_REVIEW_TIMEOUT_SECONDS", 2.5)
+
+
+def case_review_timeout() -> float:
+    """The whole-case review is asked for by the doctor and reads far more than the per-medicine review: it may take longer."""
+    return _env_float("AI_CASE_REVIEW_TIMEOUT_SECONDS", 40.0)
 
 
 _redis_client = False        # False: not tried yet; None: unavailable
@@ -144,6 +150,7 @@ class _Breaker:
 
 _breakers: dict = {}
 _bulkheads: dict = {}
+_queued_counts: dict[str, int] = {}
 _registry_lock = threading.Lock()
 
 
@@ -177,6 +184,40 @@ def guarded(service: str, fn, *args, **kwargs):
     bulkhead = _bulkhead(service)
     if not bulkhead.acquire(blocking=False):
         raise AiUnavailable("busy", f"{service} is already handling its maximum number of requests")
+    try:
+        result = fn(*args, **kwargs)
+    except ImportError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        breaker.failure()
+        raise AiUnavailable("timeout" if _is_timeout(exc) else "error", str(exc)) from exc
+    else:
+        breaker.success()
+        return result
+    finally:
+        bulkhead.release()
+
+
+def guarded_queued(service: str, fn, *args, wait_seconds: float = 25.0, max_queued: int = 16, **kwargs):
+    """Bounded waiting queue over the service bulkhead so excess advisory reviews wait for an inference slot."""
+    breaker = _breaker(service)
+    if not breaker.allow():
+        raise AiUnavailable("circuit_open", f"{service} was failing; not trying again yet")
+    bulkhead = _bulkhead(service)
+    acquired = bulkhead.acquire(blocking=False)
+    if not acquired:
+        with _registry_lock:
+            q = _queued_counts.get(service, 0)
+            if q >= max_queued:
+                raise AiUnavailable("busy", f"{service} review queue is full ({q}/{max_queued})")
+            _queued_counts[service] = q + 1
+        try:
+            acquired = bulkhead.acquire(timeout=max(0.0, float(wait_seconds)))
+        finally:
+            with _registry_lock:
+                _queued_counts[service] = max(0, _queued_counts.get(service, 1) - 1)
+    if not acquired:
+        raise AiUnavailable("busy", f"{service} queue wait timed out after {wait_seconds}s")
     try:
         result = fn(*args, **kwargs)
     except ImportError:

@@ -965,7 +965,7 @@ export default function PatientChart({
       aiDoctor: row.appointment_doctor || "Duty Doctor",
       doctorGenderPref: "Any",
       assignedDoctor: row.appointment_doctor || "Duty Doctor",
-      room: "Room 101",
+      room: "",
       status: "Registered",
       fee: getDoctorConsultationFee(row.appointment_doctor || ""),
       isPaid: true,

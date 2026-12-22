@@ -146,7 +146,7 @@ export function DoctorReportPdfModal({
                     Staff ID &amp; Room
                   </div>
                   <div className="font-bold text-slate-900 mt-0.5">
-                    {data.staffId || data.id} • {data.room || "Room 101"}
+                    {data.staffId || data.id} • {data.room || "Not recorded"}
                   </div>
                 </div>
               </div>
@@ -445,7 +445,7 @@ export function DoctorReportModal({
                     Clinic Room
                   </span>
                   <div className="font-bold text-slate-900 text-sm mt-0.5">
-                    {data.room || "Room 101"}
+                    {data.room || "Not recorded"}
                   </div>
                 </div>
               </div>
@@ -629,7 +629,7 @@ export function DoctorReportModal({
                   <div className="text-xs text-slate-700 space-y-1 pt-1">
                     <div>
                       <strong>Assigned Chamber:</strong>{" "}
-                      {data.room || "Room 101, OPD Floor"}
+                      {data.room || ""}
                     </div>
                     <div>
                       <strong>Specialty Focus:</strong> {data.department}

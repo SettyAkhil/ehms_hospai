@@ -651,7 +651,7 @@ export default function InvoicePrintModal({
                         D.L.No.
                       </td>
                       <td className="py-0.5 font-mono text-black whitespace-nowrap">
-                        : AP/05/02/2017-13965
+                        : {localStorage.getItem("hospai_pharmacy_dl_no") || "—"}
                       </td>
                     </tr>
                     <tr>

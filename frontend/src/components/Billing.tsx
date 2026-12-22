@@ -233,7 +233,8 @@ export const isClaimFullySettled = (c: ClaimRecord): boolean => {
 
 export const isClaimPendingDue = (c: ClaimRecord): boolean => {
   if (isClaimFullySettled(c)) return false
-  return (c.balanceDue || 0) > 0 || c.status === "Pending" || c.status === "Partially Paid" || c.status === "Draft"
+  const st = String(c.status || "")
+  return (c.balanceDue || 0) > 0 || st === "Pending" || st === "Partially Paid" || st === "Draft"
 }
 
 export default function Billing({
@@ -457,15 +458,16 @@ export default function Billing({
     if (claims.length > 0) {
       const preselected = BillingDatabase.getPreselectedClaimForBilling()
       if (preselected) {
-        const found = claims.find(
-          (c) =>
-            c.id === preselected ||
-            c.invoiceNo === preselected ||
-            c.encounterId === preselected ||
-            c.patientId === preselected ||
-            (c.patientName && c.patientName.toLowerCase() === preselected.toLowerCase())
-        )
-        if (found) {
+        const matchesPreselected = (c: (typeof claims)[number]) =>
+          c.id === preselected ||
+          c.invoiceNo === preselected ||
+          c.encounterId === preselected ||
+          c.patientId === preselected ||
+          (c.patientName && c.patientName.toLowerCase() === preselected.toLowerCase())
+        const found =
+          claims.find((c) => matchesPreselected(c) && isClaimPendingDue(c)) ||
+          claims.find(matchesPreselected)
+        if (found && (isClaimPendingDue(found) || found.id === preselected || found.invoiceNo === preselected)) {
           BillingDatabase.clearPreselectedClaimForBilling()
           setSelectedClaimId(found.id)
           const bal = Math.round(found.balanceDue || 0)
@@ -739,9 +741,10 @@ export default function Billing({
     e.preventDefault()
     if (!selectedClaim) return
 
+    const st = String(selectedClaim.status || "")
     const isZeroPending =
       (selectedClaim.balanceDue || 0) === 0 &&
-      (selectedClaim.status === "Pending" || selectedClaim.status === "Partially Paid")
+      (st === "Pending" || st === "Partially Paid")
     if (payAmount < 0 || (payAmount === 0 && !isZeroPending)) {
       showToast("Please enter a valid payment amount greater than ₹0", "error")
       return

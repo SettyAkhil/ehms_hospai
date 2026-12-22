@@ -492,30 +492,7 @@ export class BedDatabase {
     )
 
     if (fromIndex === -1) {
-      const fallbackFrom: BedRecord = {
-        id: Number(fromBedId),
-        ward: "Source Ward",
-        room_no: "101",
-        bed_no: `B-${fromBedId}`,
-        bed_type: "General",
-        status: "Occupied",
-        daily_rate: 0, // no built-in rate: 0 = not set until the bed is loaded from the server
-        allocation_id: 1000 + Number(fromBedId),
-        admission_id: 5000 + Number(fromBedId),
-        allocated_at: new Date().toISOString(),
-        admission_date: new Date().toISOString(),
-        expected_discharge_date: null,
-        patient_id: "P-TRANSFER",
-        patient_name: "Transfer Patient",
-        patient_last_name: "",
-        patient_phone: null,
-        patient_age: null,
-        patient_gender: null,
-        admission_notes: null,
-        room_charges_so_far: null,
-      }
-      beds.push(fallbackFrom)
-      fromIndex = beds.length - 1
+      throw new Error(`Source bed ${fromBedId} not found`)
     }
 
     if (toIndex === -1) {
@@ -707,7 +684,7 @@ export class BedDatabase {
           bed.room_charges_so_far ||
           bed.daily_rate * diffDays,
 
-        attendingDoctor: "Dr. M. Anderson",
+        attendingDoctor: (bed as any).attending_doctor || (bed as any).attendingDoctor || "",
       }
 
       const dischargedList = this.getDischargedPatients()

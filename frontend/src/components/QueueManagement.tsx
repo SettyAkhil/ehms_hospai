@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react"
+import toast from "react-hot-toast"
 import DictationInput from "./voice/DictationInput"
 import { opRegistrationFee, opConsultationFee } from "../services/opFees"
 import { PriceMaster } from "../services/priceMaster"
@@ -6,7 +7,7 @@ import { TransferNotices } from "../services/transferNotices"
 import { ACTIVE_DOCTORS } from "../services/doctorMaster"
 import { Icon } from "./icons"
 import PhoneInput from "./ui/PhoneInput"
-import { db, DBOPEncounter, DBPatient, DBCallEvent } from "../services/db"
+import { db, DBOPEncounter, DBPatient, DBCallEvent, isHeldForPayment } from "../services/db"
 import {
   notifyAppointmentBooked,
   notifyPatientCalledToNurse,
@@ -351,6 +352,10 @@ export default function QueueManagement({
 
   // Actions
   const handleCallToNurse = (enc: DBOPEncounter) => {
+    if (isHeldForPayment(enc)) {
+      toast.error("Consultation fee not paid yet. Collect it at Billing before calling this patient.")
+      return
+    }
     playChime()
     const token = enc.queueToken || enc.opNumber
     const nurseStation = "Nurse Station (Triage & Vitals)"
@@ -480,7 +485,7 @@ export default function QueueManagement({
     const docObj = (DOCTOR_MAP[transferDept] || []).find(
       (d) => d.name === transferDoctor,
     )
-    const room = docObj?.room || "Room 101"
+    const room = docObj?.room || ""
 
     const fromDept = transferTargetEncounter.dept
     db.updateEncounter(transferTargetEncounter.id, {
@@ -604,7 +609,7 @@ ${
     const docObj = (DOCTOR_MAP[tokenDept] || []).find(
       (d) => d.name === tokenDoctor,
     )
-    const room = docObj?.room || "Room 101"
+    const room = docObj?.room || ""
     const deptPrefix = tokenDept.charAt(0).toUpperCase()
     const tokenStr = `${deptPrefix}-${targetEncounter.opNumber}`
 
@@ -1090,7 +1095,7 @@ ${
                                   |
                                 </span>
                                 <span className="font-mono text-slate-800 text-[11.5px] font-bold">
-                                  {enc.room || "Room 101"}
+                                  {enc.room || ""}
                                 </span>
                               </span>
                             </div>
@@ -1236,7 +1241,7 @@ ${
 
                         <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                           <span className={`px-2.5 py-1 text-[11px] font-bold uppercase border ${getSpecialtyBadgeStyle(enc.dept)} rounded-full`}>
-                            {enc.dept || "General Medicine"} | {enc.room || "Room 101"}
+                            {enc.dept || "General Medicine"} | {enc.room || ""}
                           </span>
                         </div>
                         <div className="mt-1.5 flex items-center justify-between text-[12px]">
@@ -1886,7 +1891,7 @@ ${
                         </div>
                       </div>
                       <span className="font-mono font-bold text-emerald-400 text-[11px] bg-slate-900 px-2 py-0.5 rounded whitespace-nowrap flex-shrink-0">
-                        {enc.room || "Room 101"}
+                        {enc.room || ""}
                       </span>
                     </div>
                   ))}

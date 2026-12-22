@@ -78,7 +78,7 @@ export default class PageErrorBoundary extends React.Component<
             It received data it did not expect -- often because a backend
             service is not running. Other pages are unaffected.
           </p>
-          <pre className="bg-[#F8FAFC] border border-[#E2E8F0] p-2.5 text-[11.5px] whitespace-pre-wrap break-words text-[#475569] mb-3 max-h-56 overflow-auto font-mono">
+          <pre tabIndex={0} className="bg-[#F8FAFC] border border-[#E2E8F0] p-2.5 text-[11.5px] whitespace-pre-wrap break-words text-[#475569] mb-3 max-h-56 overflow-auto font-mono">
             {this.state.error.message}
             {this.state.error.stack && (
               <div className="mt-2 pt-2 border-t border-slate-200 text-[10.5px] text-slate-500">

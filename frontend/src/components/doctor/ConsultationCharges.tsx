@@ -168,6 +168,8 @@ export default function ConsultationCharges({
 
       BillingDatabase.createDepartmentCharge({
         ...common,
+        // "Self-Pay" above is the OP invoice rule; the patient's payer is not known here.
+        insuranceProvider: undefined,
         subtotal: total,
         totalAmount: total,
         status: "Invoiced in Central Billing",

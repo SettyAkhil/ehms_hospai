@@ -1,6 +1,7 @@
 import React, { useState } from "react"
 import { getMe } from "../../services/smartrxAdmin"
 import ApprovalsTab from "./ApprovalsTab"
+import CoverageGapsTab from "./CoverageGapsTab"
 import FindTab, { type CitationDraft } from "./FindTab"
 import KnowledgeTab from "./KnowledgeTab"
 import OverviewTab from "./OverviewTab"
@@ -10,9 +11,10 @@ import PreviewTab from "./PreviewTab"
 import SubmitTab from "./SubmitTab"
 import { Badge, Notice, useCall } from "./ui"
 
-type Tab = "overview" | "find" | "submit" | "approvals" | "knowledge" | "policy" | "preview" | "pilot"
+type Tab = "overview" | "coverage" | "find" | "submit" | "approvals" | "knowledge" | "policy" | "preview" | "pilot"
 const TABS: { key: Tab; label: string }[] = [
   { key: "overview", label: "Monitoring" },
+  { key: "coverage", label: "Coverage & Gaps" },
   { key: "find", label: "Find in guidelines" },
   { key: "submit", label: "Submit a rule" },
   { key: "approvals", label: "Approvals" },
@@ -58,6 +60,7 @@ export default function SmartRxAdmin() {
       <main className="flex-1 overflow-auto p-6">
         <div className="mx-auto max-w-5xl">
           {tab === "overview" && <OverviewTab refreshKey={refresh} />}
+          {tab === "coverage" && <CoverageGapsTab refreshKey={refresh} />}
           {tab === "find" && <FindTab onUse={(d) => { setDraft(d); setTab("submit") }} />}
           {tab === "submit" && <SubmitTab draft={draft} onSubmitted={bump} />}
           {tab === "approvals" && <ApprovalsTab me={me.data} refreshKey={refresh} onChanged={bump} />}

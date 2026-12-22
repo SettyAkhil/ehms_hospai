@@ -1,4 +1,5 @@
 import "./shim"
+import { saveDoctorMaster } from "../src/services/doctorMaster"
 import { BedDatabase, type BedRecord } from "../src/services/bedDb"
 import { IpCare, vitalsTimeline, dayOfStay, attentionFlags, isSameDoctor } from "../src/services/ipCare"
 import { getAllDoctorAccounts } from "../src/services/doctorPortalDb"
@@ -47,12 +48,11 @@ const bed = (id: number, patient: string | null, over: Partial<BedRecord> = {}):
   }) as BedRecord
 
 // doctors come from the doctor master
-localStorage.setItem(
-  "hospai_doctor_master_v3",
-  JSON.stringify([
+saveDoctorMaster(
+  [
     { id: "D-1", name: "Rao", qualification: "MD", specialty: "General Medicine", section: "Main", verified: true, room: "R1", staffId: "STF-1" },
     { id: "D-2", name: "Mehta", qualification: "DM", specialty: "Cardiology", section: "Main", verified: true, room: "R2", staffId: "STF-2" },
-  ]),
+  ] as any,
 )
 const [rao, mehta] = getAllDoctorAccounts()
 

@@ -54,3 +54,10 @@ frontend/public/dictionaries/en-*.dic
 
 # internal audit task docs (do not push)
 docs/audit-tasks/
+
+# Playwright test artifacts
+frontend/test-results/
+frontend/playwright-report/
+
+# Production bind-mount data volumes
+volumes/

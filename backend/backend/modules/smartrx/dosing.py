@@ -130,3 +130,151 @@ def ingredient_strengths_mg(generic_name, ingredient_labels):
         unit = mass.group(2).lower()
         out[named[0]] = float(mass.group(1)) * {"mg": 1.0, "g": 1000.0, "gm": 1000.0, "mcg": 0.001, "microgram": 0.001, "micrograms": 0.001, "ug": 0.001, "µg": 0.001}[unit]
     return out if len(out) == len(labels) else None
+
+
+# ----------------------------------------------------------------------------------------------------------- supply planning
+
+_DURATION = re.compile(r"(\d+(?:\.\d+)?)\s*(days?|d|weeks?|wks?|w|months?|mo|mos)\b", re.I)
+_UNIT_WORD = re.compile(r"(\d+(?:\.\d+)?|\d+\s*/\s*\d+|one|two|three|four|half|½)\s*(?:tab|tabs|tablet|tablets|cap|caps|capsule|capsules|puff|puffs|pill|pills)\b", re.I)
+_BARE_NUMBER = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*$")
+_LIQUID_OR_MASS = re.compile(r"\b(ml|mg|mcg|g|gm|drops?|tsp|iu|units?)\b", re.I)
+
+
+def parse_duration_days(text):
+    """Whole days named in the text ("5 days", "2 weeks", "1 month"), or None when it is not stated. Never defaults."""
+    m = _DURATION.search(str(text or ""))
+    if not m:
+        return None
+    n = float(m.group(1))
+    unit = m.group(2).lower()
+    if unit.startswith("w"):
+        n *= 7
+    elif unit.startswith("m"):
+        n *= 30
+    return int(round(n)) if n > 0 else None
+
+
+def _units_per_dose(dosage):
+    t = str(dosage or "")
+    m = _UNIT_WORD.search(t)
+    if m:
+        tok = m.group(1).replace(" ", "")
+        if "/" in tok:
+            a, b = tok.split("/")
+            return float(a) / float(b)
+        return _num(tok)
+    b = _BARE_NUMBER.match(t)
+    if b:
+        return float(b.group(1))
+    return None
+
+
+def plan_supply(frequency, dosage, duration):
+    """Scheduled administrations versus units to dispense for one prescription line. Deterministic; nothing is silently assumed.
+
+    status: ok | as_needed | needs_frequency | needs_duration
+    administrations_*: how many times the medicine is given. dispensing_units: tablets/capsules to hand over.
+    """
+    per_day, per_week, as_needed, pattern = parse_frequency(frequency)
+    if per_day is None and not as_needed and pattern is None:
+        per_day, per_week, as_needed, pattern = parse_frequency(dosage)
+    days = parse_duration_days(duration)
+    out = {"status": "ok", "administrations_per_day": per_day, "units_per_dose": None, "units_per_day": None, "duration_days": days,
+           "total_administrations": None, "dispensing_units": None, "assumptions": []}
+    if as_needed:
+        out["status"] = "as_needed"
+        out["assumptions"].append("as needed: the quantity is the prescriber's to set")
+        return out
+    if per_day is None:
+        out["status"] = "needs_frequency"
+        return out
+    if pattern:   # "1-0-1": the units given at each slot add up
+        units_day = float(sum(pattern))
+        out["units_per_day"] = units_day
+        out["units_per_dose"] = units_day / per_day if per_day else None
+    else:
+        upd = _units_per_dose(dosage)
+        if upd is None:
+            upd = 1.0
+            out["assumptions"].append(
+                "one unit per dose assumed" if not _LIQUID_OR_MASS.search(str(dosage or "")) else "dose given as a strength or volume: one unit per dose assumed, check the pack size")
+        out["units_per_dose"] = upd
+        out["units_per_day"] = upd * per_day
+    if days is None:
+        out["status"] = "needs_duration"
+        return out
+    import math
+    out["total_administrations"] = int(math.ceil(per_day * days - 1e-9))
+    out["dispensing_units"] = int(math.ceil(out["units_per_day"] * days - 1e-9))
+    return out
+
+
+def validate_supply_authoritative(
+    *,
+    frequency: str | None,
+    dosage: str | None,
+    duration: str | None,
+    strength: str | None = None,
+    dosage_form: str | None = None,
+    pack_size: int | None = None,
+    requested_quantity: int | None = None,
+) -> dict:
+    """Authoritative backend prescription quantity validation before order transmission.
+
+    Never equates scheduled administrations with dispensing units unless the mapped product
+    provides exactly 1 unit per prescribed dose (e.g. 1000 mg dose with 500 mg tablet = 2 units/dose).
+    Never invents missing duration or frequency; returns `authoritative: False` if
+    backend validation cannot confirm the dispensing quantity.
+    """
+    import math
+
+    plan = plan_supply(frequency, dosage, duration)
+    est = estimate(strength, dosage, frequency)
+
+    # Strength-aware unit recalculation when dosage is given in mass (e.g. 1000 mg) and product strength is known (e.g. 500 mg)
+    dose_mg = mg_per_unit(dosage)
+    unit_strength_mg = mg_per_unit(strength)
+    if (
+        plan["status"] == "ok"
+        and dose_mg is not None
+        and unit_strength_mg is not None
+        and unit_strength_mg > 0
+        and plan["administrations_per_day"] is not None
+        and plan["duration_days"] is not None
+    ):
+        computed_upd = dose_mg / unit_strength_mg
+        plan["units_per_dose"] = round(computed_upd, 4)
+        plan["units_per_day"] = round(computed_upd * plan["administrations_per_day"], 4)
+        plan["dispensing_units"] = int(math.ceil(plan["units_per_day"] * plan["duration_days"] - 1e-9))
+        plan["assumptions"] = [
+            a for a in plan["assumptions"] if "one unit per dose assumed" not in a
+        ]
+        if abs(computed_upd - 1.0) > 1e-6:
+            plan["assumptions"].append(
+                f"computed {computed_upd:g} unit(s) per administration ({dose_mg:g} mg / {unit_strength_mg:g} mg)"
+            )
+
+    packs_needed = None
+    if plan["dispensing_units"] is not None and pack_size and pack_size > 0:
+        packs_needed = int(math.ceil(plan["dispensing_units"] / pack_size))
+
+    authoritative = plan["status"] == "ok" or (
+        plan["status"] == "as_needed" and requested_quantity is not None and requested_quantity > 0
+    )
+    mismatch = (
+        requested_quantity is not None
+        and plan["dispensing_units"] is not None
+        and int(requested_quantity) != int(plan["dispensing_units"])
+    )
+    return {
+        **plan,
+        "authoritative": authoritative,
+        "strength": strength,
+        "dosage_form": dosage_form,
+        "dose_per_administration_mg": est.single_mg,
+        "unit_strength_mg": unit_strength_mg,
+        "packs_needed": packs_needed,
+        "pack_size": pack_size,
+        "requested_quantity": requested_quantity,
+        "quantity_mismatch": mismatch,
+    }

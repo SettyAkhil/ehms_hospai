@@ -6470,33 +6470,32 @@ function AddTimelineEventModal({
 
   // Auto-captured metadata
 
-  const loggedBy = "Staff Nurse Jessica Carter, RN"
+  const loggedBy = ""
 
   const currentTimestamp = new Date().toISOString()
 
-  const currentBed = detail.triage_bed_label || "ER Red Zone (Bay 01)"
+  const currentBed = detail.triage_bed_label || ""
 
   // 0. Patient Arrived form state
 
   const [arrivalForm, setArrivalForm] = useState({
-    arrivalMode: detail.arrival_mode || "108_ambulance",
+    arrivalMode: detail.arrival_mode || "",
 
-    condition: detail.condition_at_arrival || "Acute Presentation",
+    condition: detail.condition_at_arrival || "",
 
-    accompanying: "Family / Relative",
+    accompanying: "",
 
-    notes: "Patient arrived at ER, emergency triage initiated.",
+    notes: "",
   })
 
   // 00. ER Bed Assigned form state
 
   const [bedAssignedForm, setBedAssignedForm] = useState({
-    zone: "Red Zone (Resuscitation)",
+    zone: "",
 
-    bedLabel: detail.triage_bed_label || "ER-Bay-01",
+    bedLabel: detail.triage_bed_label || "",
 
-    notes:
-      "Allocated to emergency bay for continuous monitoring and intervention.",
+    notes: "",
   })
 
   // 1. Vitals form state
@@ -6521,9 +6520,9 @@ function AddTimelineEventModal({
 
     glucose: latestV?.blood_glucose ? String(latestV.blood_glucose) : "",
 
-    pain: latestV?.pain_score != null ? String(latestV.pain_score) : "0",
+    pain: latestV?.pain_score != null ? String(latestV.pain_score) : "",
 
-    gcs: latestV?.gcs ? String(latestV.gcs) : "15",
+    gcs: latestV?.gcs ? String(latestV.gcs) : "",
 
     notes: "",
   })
@@ -6531,36 +6530,35 @@ function AddTimelineEventModal({
   // 2. Medication form state
 
   const [medForm, setMedForm] = useState({
-    drugName: "Aspirin (Dispersible)",
+    drugName: "",
 
-    dosage: "300 mg",
+    dosage: "",
 
-    route: "Oral (PO)",
+    route: "",
 
-    response: "Tolerated well, no acute distress",
+    response: "",
 
-    notes: "STAT loading dose per emergency chest pain protocol",
+    notes: "",
   })
 
   // 2b. Diagnostic Investigation form state
 
   const [investigationForm, setInvestigationForm] = useState({
-    testName: "12-Lead ECG",
+    testName: "",
 
-    priority: "STAT",
+    priority: "Routine",
 
-    notes: "STAT emergency diagnostic workup",
+    notes: "",
   })
 
   // 3. Intervention form state
 
   const [interventionForm, setInterventionForm] = useState({
-    type: "18G IV Cannulation (Left Forearm)",
+    type: "",
 
-    details:
-      "18-gauge cannula inserted under aseptic precautions, flushed with 5mL normal saline. Flow patent.",
+    details: "",
 
-    response: "Procedure tolerated well without extravasation",
+    response: "",
 
     notes: "",
   })
@@ -6568,10 +6566,9 @@ function AddTimelineEventModal({
   // 4. Stabilization form state
 
   const [stabilizationForm, setStabilizationForm] = useState({
-    status: "Hemodynamically Stable",
+    status: "",
 
-    notes:
-      "BP and heart rate stabilized post-analgesia and oxygen therapy. Patient resting comfortably.",
+    notes: "",
   })
 
   // 5. Doctor Assigned form state
@@ -6586,9 +6583,9 @@ function AddTimelineEventModal({
     specialty: detail.assigned_specialty || suggestedSpec,
 
     method:
-      "AI Recommended & Nurse Confirmed" as "Manual by Nurse" | "AI Recommended & Nurse Confirmed",
+      "Manual by Nurse" as "Manual by Nurse" | "AI Recommended & Nurse Confirmed",
 
-    notes: "Assigned per acute triage symptom match.",
+    notes: "",
   })
 
   // 6. Doctor Arrived form state
@@ -6596,9 +6593,9 @@ function AddTimelineEventModal({
   const [doctorArrivedForm, setDoctorArrivedForm] = useState({
     doctorName: detail.assigned_doctor_name || suggestedDoc,
 
-    acuteCondition: "Conscious, diaphoretic, acute substernal pain 7/10",
+    acuteCondition: "",
 
-    notes: "Attending doctor arrived at bedside for physical examination.",
+    notes: "",
   })
 
   // 7. Doctor Assessment form state
@@ -6606,23 +6603,22 @@ function AddTimelineEventModal({
   const [doctorAssessmentForm, setDoctorAssessmentForm] = useState({
     doctorName: detail.assigned_doctor_name || suggestedDoc,
 
-    impression: "Acute Anterior Wall STEMI / Coronary Syndrome",
+    impression: "",
 
-    plan: "Initiate dual antiplatelets, STAT coronary angiography & Cath Lab activation",
+    plan: "",
   })
 
   // 8. Destination Assigned form state
 
   const [destinationForm, setDestinationForm] = useState({
     destination:
-      "ICU" as "Ward" | "ICU" | "HDU" | "Specialty Ward" | "Observation" | "Operating Theatre" | "Discharge",
+      "Observation" as "Ward" | "ICU" | "HDU" | "Specialty Ward" | "Observation" | "Operating Theatre" | "Discharge",
 
-    reason:
-      "Requires continuous 24/7 telemetry monitoring and post-angioplasty care",
+    reason: "",
 
     doctorName: detail.assigned_doctor_name || suggestedDoc,
 
-    aiNotes: "AI Recommendation: Intensive Care Unit (CCU / Cardiac ICU)",
+    aiNotes: "",
   })
 
   // Synchronize doctor forms when detail changes
@@ -6650,11 +6646,11 @@ function AddTimelineEventModal({
   // 9. Destination Bed Assigned form state
 
   const [destinationBedForm, setDestinationBedForm] = useState({
-    department: "Medical ICU (Floor 2)",
+    department: "",
 
-    bedId: "ICU-BED-04",
+    bedId: "",
 
-    allocatedBy: "Bed Management & Triage Coordinator",
+    allocatedBy: "",
   })
 
   // 10. Patient Transferred form state
@@ -6662,16 +6658,15 @@ function AddTimelineEventModal({
   const [transferForm, setTransferForm] = useState({
     sourceLocation: currentBed,
 
-    targetDestination: "Medical Intensive Care Unit (ICU)",
+    targetDestination: "",
 
-    targetBed: "ICU-BED-04",
+    targetBed: "",
 
-    transferStatus: "Transfer Completed" as "Transfer Completed" | "In Transit",
+    transferStatus: "In Transit" as "Transfer Completed" | "In Transit",
 
     escortingStaff: loggedBy,
 
-    notes:
-      "Handover completed with receiving ICU Staff Nurse. Monitors and IV lines transferred successfully.",
+    notes: "",
   })
 
   // 11. Generic Notes form state
@@ -13461,150 +13456,6 @@ export function VisitDetailPanel({
               </button>
             </div>
           </div>
-        </div>
-      )}
-
-      {/* Bed & Charges Tab */}
-      {activeTab === "charges" && (
-        <div className="bg-white border border-[#E2E8F0] rounded-xl p-6 shadow-2xs space-y-6">
-          <div className="flex items-center justify-between border-b border-[#F1F5F9] pb-3">
-            <h3 className="font-bold text-gray-900 text-base flex items-center gap-2">
-              <span>💳</span> ER Bed &amp; Clinical Charges
-            </h3>
-            {!erClearance.isCleared && (
-              <span className="px-3 py-1 bg-amber-100 text-amber-900 border border-amber-300 rounded-full text-xs font-bold flex items-center gap-1.5">
-                <span>🔒</span> Central Billing: Due ₹
-                {erClearance.balanceDue.toLocaleString("en-IN")}
-              </span>
-            )}
-          </div>
-
-          {/* Hospital Policy: Pre-Discharge / Pre-Transfer Financial Settlement Gate */}
-          <div
-            className={`p-4 rounded-xl border ${
-              erClearance.isCleared
-                ? "bg-emerald-50/70 border-emerald-200 text-emerald-950"
-                : "bg-amber-50/80 border-amber-200 text-amber-950"
-            }`}
-          >
-            <div className="flex items-start justify-between gap-4">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 font-bold text-sm">
-                  <span>{erClearance.isCleared ? "✅" : "⚠️"}</span>
-                  <span>
-                    Hospital Protocol: Central Billing Financial Clearance Gate
-                  </span>
-                </div>
-                <p className="text-xs opacity-90 leading-relaxed">
-                  {erClearance.isCleared
-                    ? `Patient ER account has zero balance due. Payment receipt ${erClearance.receiptNo || "verified"}. Transfer to Inpatient Ward / ICU or Discharge Home is authorized.`
-                    : `Patient has an unsettled ER bill of ₹${erClearance.balanceDue.toLocaleString("en-IN")}. Patient or attendant must visit the Central Billing Cashier desk to clear dues prior to physical handover, bed transfer, or discharge.`}
-                </p>
-              </div>
-              <div className="text-right shrink-0">
-                <span className="text-[11.5px] uppercase font-bold block opacity-75">
-                  Settlement Gate
-                </span>
-                <span
-                  className={`text-sm font-black ${
-                    erClearance.isCleared
-                      ? "text-emerald-700"
-                      : "text-amber-700"
-                  }`}
-                >
-                  {erClearance.isCleared
-                    ? "CLEARED"
-                    : `PENDING (₹${erClearance.balanceDue.toLocaleString("en-IN")})`}
-                </span>
-              </div>
-            </div>
-          </div>
-          {detail.disposition ? (
-            <div className="p-5 bg-blue-50/80 border border-blue-200 rounded-xl space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="font-bold text-[#1B4FD8] text-base">
-                  {formatOutcomeLabel(detail.disposition.outcome)}
-                </span>
-                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-100 text-blue-800">
-                  {detail.disposition.priority || "High"} Priority
-                </span>
-              </div>
-              <p className="text-gray-800 font-medium text-[13px]">
-                {detail.disposition.clinical_reason}
-              </p>
-              <div className="flex flex-wrap gap-4 text-xs text-[#64748B] pt-2 border-t border-blue-200/60">
-                <span>
-                  Specialty:{" "}
-                  {detail.disposition.required_specialty || doctorSpecialty}
-                </span>
-                <span>
-                  Decided By: {detail.disposition.decided_by || doctorName}
-                </span>
-                <span>
-                  Decided At: {formatDateTimeIST(detail.disposition.decided_at)}
-                </span>
-              </div>
-            </div>
-          ) : (
-            <DispositionForm
-              visitId={detail.id}
-              patientId={detail.patient_id || detail.patient?.patient_id || null}
-              patientName={displayName}
-              visitNo={detail.visit_no}
-              decidedBy={detail.assigned_doctor_name}
-              bedNeed={
-                aiPrefills?.bedRecommendation
-                  ? {
-                      levelOfCare: aiPrefills.bedRecommendation.levelOfCare,
-                      specialty: detail.assigned_specialty || null,
-                      reason: aiPrefills.bedRecommendation.reason,
-                    }
-                  : suggestBedNeed(
-                      detail.triage_category,
-                      detail.assigned_specialty,
-                      categories,
-                    )
-              }
-              setNotice={setNotice}
-              onSaved={onRefresh}
-            />
-          )}
-
-          {/* Bed Requests Status */}
-          {detail.bed_requests && detail.bed_requests.length > 0 && (
-            <div className="space-y-3 pt-2">
-              <h4 className="font-bold text-gray-900 text-sm">
-                Bed Requests & Transfer Track
-              </h4>
-              {detail.bed_requests.map((b) => (
-                <div
-                  key={b.id}
-                  className="p-4 bg-slate-50 border border-slate-200 rounded-none flex items-center justify-between"
-                >
-                  <div>
-                    <strong className="text-gray-900 block text-[13px]">
-                      {b.requested_level_of_care}
-                    </strong>
-                    <span className="text-xs text-[#64748B]">
-                      Specialty: {b.requested_specialty} • Requested at{" "}
-                      {formatDateTimeIST(b.requested_at)}
-                    </span>
-                  </div>
-                  <span
-                    className={`px-2.5 py-1 rounded-full text-xs font-bold ${
-                      b.status === "allocated"
-                        ? "bg-green-100 text-green-800"
-                        : "bg-purple-100 text-purple-800"
-                    }`}
-                  >
-                    {b.status === "allocated"
-                      ? `Bed #${b.allocated_bed_id} Allocated`
-                      : "Bed Allocation Pending"}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
         </div>
       )}
 

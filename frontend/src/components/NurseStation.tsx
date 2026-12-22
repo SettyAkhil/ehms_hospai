@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react"
+import toast from "react-hot-toast"
 import DictationTextarea from "./voice/DictationTextarea"
 import { isHeldForPayment, db, DBOPEncounter } from "../services/db"
 import { useStickyState } from "../hooks/useStickyState"
@@ -160,21 +161,21 @@ function calcNEWS2(
       color: "bg-emerald-100 text-emerald-800 border-emerald-300",
     }
 
-  const pulse = parseInt(v.pulse || "72")
+  const pulse = parseInt(v.pulse || "")
   if (!isNaN(pulse)) {
     if (pulse <= 40 || pulse >= 131) score += 3
     else if (pulse >= 111) score += 2
     else if (pulse <= 50 || pulse >= 91) score += 1
   }
 
-  const tempF = parseFloat(v.temp || "98.6")
+  const tempF = parseFloat(v.temp || "")
   if (!isNaN(tempF)) {
     if (tempF < 95.0) score += 3
     else if (tempF >= 102.2) score += 2
     else if (tempF <= 96.8 || tempF >= 100.4) score += 1
   }
 
-  const spo2 = parseInt(v.spo2 || "98")
+  const spo2 = parseInt(v.spo2 || "")
   if (!isNaN(spo2)) {
     if (spo2 <= 91) score += 3
     else if (spo2 <= 93) score += 2
@@ -273,7 +274,10 @@ export default function NurseStation({
 
   const handleCallPatient = (enc: DBOPEncounter, e?: React.MouseEvent) => {
     if (e) e.stopPropagation()
-    db.callToNurseStation(enc.id, nurseName)
+    if (isHeldForPayment(db.callToNurseStation(enc.id, nurseName))) {
+      toast.error("Consultation fee not paid yet. Collect it at Billing before calling this patient.")
+      return
+    }
     const token = enc.queueToken ? `#${enc.queueToken}` : enc.opNumber || "OP"
     setCallAlert({
       message: `Token ${token} - ${enc.patientName} called to Nurse Station. Patient message being sent (status in Patient Messages).`,
@@ -478,7 +482,7 @@ export default function NurseStation({
           await db.reassignDoctor(selected.id, docObj?.name || chosenDoctor, {
             doctorId: docObj?.id,
             department: docObj?.specialty || selected.dept || "General Medicine",
-            room: docObj?.room || selected.room || "Room 101",
+            room: docObj?.room || selected.room || "",
             status: "In Queue",
           })
         } catch (error) {
@@ -496,7 +500,7 @@ export default function NurseStation({
           assignedDoctorId: docObj?.id,
           doctorId: docObj?.id,
           dept: docObj?.specialty || selected.dept || "General Medicine",
-          room: docObj?.room || selected.room || "Room 101",
+          room: docObj?.room || selected.room || "",
           status: "In Queue",
         } as any)
       }
@@ -965,7 +969,7 @@ export default function NurseStation({
                           <div className="text-[11px] text-slate-600 font-medium">
                             UMR: {e.umr} · Doctor:{" "}
                             <strong>{e.assignedDoctor}</strong> · Room:{" "}
-                            {e.room || "101"}
+                            {e.room || ""}
                           </div>
                         </div>
                         <div className="text-right">
@@ -1123,22 +1127,6 @@ export default function NurseStation({
                     <span className="text-slate-500 font-normal">Fast fill measurements</span>
                   </span>
                   <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setVitals({
-                          bp: "120/80",
-                          pulse: "72",
-                          temp: "98.6",
-                          spo2: "98",
-                          weight: "70",
-                          notes: "",
-                        })
-                      }
-                      className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold rounded-none cursor-pointer transition-colors shadow-2xs flex items-center gap-1"
-                    >
-                      <span>⚡</span> Fill Normal Adult Preset
-                    </button>
                     <button
                       type="button"
                       onClick={clearVitalsDraft}

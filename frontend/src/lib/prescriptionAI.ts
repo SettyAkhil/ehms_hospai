@@ -72,7 +72,7 @@ function normalizeServerSplit(
         quantity:
           Number(m.quantity) > 0
             ? Number(m.quantity)
-            : estimateQuantity(m.frequency, m.duration),
+            : estimateQuantity(m.frequency, m.duration, m.dosage),
       }))
       .filter((m) => m.name),
     labTests: (payload.lab_tests || [])
@@ -421,7 +421,9 @@ function describe(err: unknown): string {
 
 const LAB_KEYWORDS = [
   "cbc",
+  "cbp",
   "complete blood count",
+  "complete blood picture",
   "hemogram",
   "haemogram",
   "esr",
@@ -539,7 +541,7 @@ export const MED_SHORT_FORMS: Record<string, string> = {
   pcm: "Paracetamol",
   para: "Paracetamol",
   parac: "Paracetamol",
-  dolo: "Dolo 650",
+  dolo: "Dolo",
   calp: "Calpol",
   amox: "Amoxicillin",
   amx: "Amoxicillin",
@@ -549,7 +551,6 @@ export const MED_SHORT_FORMS: Record<string, string> = {
   pan: "Pantoprazole",
   panto: "Pantoprazole",
   metf: "Metformin",
-  met: "Metformin",
   metfo: "Metformin",
   ator: "Atorvastatin",
   atorv: "Atorvastatin",
@@ -563,13 +564,9 @@ export const MED_SHORT_FORMS: Record<string, string> = {
   azit: "Azithromycin",
   azith: "Azithromycin",
   azi: "Azithromycin",
-  az: "Azithromycin",
   cipr: "Ciprofloxacin",
   cipro: "Ciprofloxacin",
-  cip: "Ciprofloxacin",
-  levo: "Levofloxacin",
   levof: "Levofloxacin",
-  lev: "Levofloxacin",
   ofl: "Ofloxacin",
   oflox: "Ofloxacin",
   gati: "Gatifloxacin",
@@ -659,24 +656,17 @@ export const DIAGNOSIS_SHORT_FORMS: Record<string, string> = {
   cld: "Chronic Liver Disease",
   aki: "Acute Kidney Injury",
   afi: "Acute Febrile Illness",
-  age: "Acute Gastroenteritis",
   cva: "Cerebrovascular Accident (Stroke)",
   tia: "Transient Ischemic Attack",
   dvt: "Deep Vein Thrombosis",
-  pe: "Pulmonary Embolism",
   af: "Atrial Fibrillation",
   afib: "Atrial Fibrillation",
-  oa: "Osteoarthritis",
   ra: "Rheumatoid Arthritis",
   tb: "Tuberculosis",
   ptb: "Pulmonary Tuberculosis",
-  mi: "Myocardial Infarction",
   ami: "Acute Myocardial Infarction",
   acs: "Acute Coronary Syndrome",
   ards: "Acute Respiratory Distress Syndrome",
-  fever: "Acute Febrile Illness (Fever)",
-  cough: "Acute Bronchitis / Cough",
-  headache: "Headache / Cephalea",
   dengue: "Dengue Fever",
   typhoid: "Enteric / Typhoid Fever",
   malaria: "Malaria",
@@ -694,7 +684,7 @@ const FORM_PREFIX_RE =
 const STRENGTH_RE = /\b(\d+(?:\.\d+)?\s*(?:mg|mcg|µg|g|gm|ml|iu|units|%))\b/i
 const BARE_STRENGTH_RE = /\b(\d+(?:\.\d+)?)\s*(?:$|[x×*]|[-–—]|for\b)/i
 const FREQUENCY_RE =
-  /\b(OD|BD|TDS|TID|QID|QDS|HS|SOS|PRN|STAT|QOD|BT|1-0-1|1-1-1|0-0-1|1-0-0|0-1-0|1-1-0|0-1-1|1-0-1-0|1-1-1-1|1\/2-0-1\/2|½-0-½|once\s+daily|twice\s+daily|thrice\s+daily|three\s+times\s+a\s+day|four\s+times\s+a\s+day|once\s+a\s+day|twice\s+a\s+day|at\s+bedtime|bedtime|at\s+night|night|morning|in\s+the\s+morning|evening)\b/i
+  /\b(OD|BD|TDS|TID|QID|QDS|HS|SOS|PRN|STAT|QOD|BT|1-0-1|1-1-1|0-0-1|1-0-0|0-1-0|1-1-0|0-1-1|1-0-1-0|1-1-1-1|1\/2-0-1\/2|½-0-½|every\s+\d{1,2}\s*(?:hours?|hrs?|h)|q\d{1,2}\s*h|\d{1,2}\s*hourly|once\s+daily|twice\s+daily|thrice\s+daily|three\s+times\s+a\s+day|four\s+times\s+a\s+day|once\s+a\s+day|twice\s+a\s+day|at\s+bedtime|bedtime|at\s+night|night|morning|in\s+the\s+morning|evening)\b/i
 const DURATION_RE =
   /\b(?:(?:for|x|-|\*)\s*)?(\d+)\s*(days?|weeks?|months?|d|w|wk|wks|m|mo|mos)\b/i
 const SHORTHAND_RE = /\b(\d+)\s*\/\s*(7|52|12)\b/
@@ -771,14 +761,30 @@ const DOSES_PER_DAY: Record<string, number> = {
  * returns no quantity, so the review table agrees with what the sheet reader and the
  * pharmacy work out from the same line (it used to show 1 while 15 was dispatched).
  */
-function estimateQuantity(frequency?: string, duration?: string): number {
+/** Doses in a day for a frequency, or 0 when it is not understood (never silently treated as once a day). */
+export function dosesPerDay(frequency?: string): number {
   const freq = String(frequency || "").trim().toUpperCase()
-  const perDay = DOSES_PER_DAY[freq] || 0
+  if (DOSES_PER_DAY[freq]) return DOSES_PER_DAY[freq]
+  const h = /^(?:EVERY\s+)?(\d{1,2})\s*(?:HOURS?|HRS?|H|HOURLY)$|^Q(\d{1,2})\s*H$/.exec(freq)
+  const n = h ? parseInt(h[1] || h[2], 10) : 0
+  return n >= 1 && n <= 24 ? Math.floor(24 / n) : 0
+}
+
+/** Units taken at each dose ("2 tab" -> 2, "1/2 tab" -> 0.5, nothing stated -> 1). */
+export function unitsPerDose(dosage?: string): number {
+  const m = /^\s*(\d+)\s*\/\s*(\d+)|^\s*(\d+(?:\.\d+)?)/.exec(String(dosage || ""))
+  if (!m) return 1
+  const v = m[1] ? parseInt(m[1], 10) / parseInt(m[2], 10) : parseFloat(m[3])
+  return v > 0 ? v : 1
+}
+
+function estimateQuantity(frequency?: string, duration?: string, dosage?: string): number {
+  const perDay = dosesPerDay(frequency)
   const m = /(\d+)\s*(day|d|week|wk|w|month|mo|m)/i.exec(String(duration || ""))
   if (!perDay || !m) return 1
   const unit = m[2].toLowerCase()
   const mult = unit.startsWith("w") ? 7 : unit.startsWith("m") ? 30 : 1
-  return Math.max(1, perDay * parseInt(m[1], 10) * mult)
+  return Math.max(1, Math.ceil(perDay * unitsPerDose(dosage) * parseInt(m[1], 10) * mult))
 }
 
 const INSTRUCTION_PATTERNS = [
@@ -948,7 +954,10 @@ function parseMedicationLine(line: string): ParsedMedication {
     else if (/thrice\s+daily|three\s+times/i.test(rawFreq)) freq = "TDS"
     else if (/four\s+times/i.test(rawFreq)) freq = "QID"
     else if (/bedtime|at\s+night/i.test(rawFreq)) freq = "HS"
-    else freq = rawFreq
+    else if (/^(?:EVERY\s+)?(\d{1,2})\s*(?:HOURS?|HRS?|H|HOURLY)$|^Q(\d{1,2})\s*H$/i.test(rawFreq)) {
+      const n = parseInt(/(\d{1,2})/.exec(rawFreq)![1], 10)
+      freq = n >= 1 && n <= 24 ? `Every ${n} hours` : ""
+    } else freq = rawFreq
     cleaned = cleaned.replace(freqMatch[0], " ")
   }
 
@@ -999,19 +1008,10 @@ function parseMedicationLine(line: string): ParsedMedication {
   // Expand short forms and typed prefixes (any case) to a real drug name.
   name = expandMedicineName(name)
 
-  const perDay =
-    DOSES_PER_DAY[freq] ||
-    (freq === "OD" || freq === "HS"
-      ? 1
-      : freq === "BD"
-      ? 2
-      : freq === "TDS"
-      ? 3
-      : freq === "QID"
-      ? 4
-      : 1)
+  // An unrecognised frequency is not assumed to be once a day: the quantity is left at 1 and the line carries no frequency for the doctor to fill in.
+  const perDay = dosesPerDay(freq)
   const quantity =
-    perDay && durationDays ? Math.max(1, perDay * durationDays) : 1
+    perDay && durationDays ? Math.max(1, Math.ceil(perDay * unitsPerDose(dosage) * durationDays)) : 1
 
   return {
     name: name || line.trim(),
@@ -1058,6 +1058,103 @@ function buildLabTest(line: string): ParsedLabTest {
     category: radiology ? "Radiology" : cardiology ? "Cardiology" : "Pathology",
     urgency: /\b(stat|urgent)\b/i.test(lowered) ? "STAT" : "Routine",
   }
+}
+
+const NEGATED_OR_HISTORICAL_INV_RE =
+  /\b(no\s+need|not\s+required|avoid|defer|cancel|stopped|history\s+of|previous|prior|already\s+done|done\s+on|brought\s+report)\b/i
+
+export type InvestigationMatchStatus =
+  | "MATCHED"
+  | "AMBIGUOUS"
+  | "NOT_IN_CATALOGUE"
+  | "TARIFF_UNAVAILABLE"
+  | "REQUIRES_CONFIRMATION"
+
+export interface InvestigationCatalogueItem {
+  id?: string
+  code?: string
+  name: string
+  category?: string
+  department?: string
+  aliases?: string[]
+  price?: number | null
+}
+
+export interface InvestigationMatchResult {
+  enteredName: string
+  status: InvestigationMatchStatus
+  matched?: InvestigationCatalogueItem
+  candidates: InvestigationCatalogueItem[]
+  tariffAvailable: boolean
+}
+
+const INVESTIGATION_ABBREV: Record<string, string> = {
+  cbc: "complete blood count",
+  cbp: "complete blood picture",
+  lft: "liver function test",
+  rft: "renal function test",
+  kft: "kidney function test",
+  fbs: "fasting blood sugar",
+  ppbs: "post prandial blood sugar",
+  ecg: "electrocardiogram",
+  cxr: "chest x-ray",
+}
+
+/** Deterministic 5-stage investigation catalogue matcher; never invents IDs or tariffs. */
+export function matchInvestigationCandidate(
+  enteredName: string,
+  catalogue: InvestigationCatalogueItem[],
+): InvestigationMatchResult {
+  const raw = (enteredName || "").trim()
+  const norm = raw.toLowerCase().replace(/\s+/g, " ")
+  if (!norm) return { enteredName: raw, status: "NOT_IN_CATALOGUE", candidates: [], tariffAvailable: false }
+
+  const pick = (matches: InvestigationCatalogueItem[]): InvestigationMatchResult => {
+    if (matches.length === 1) {
+      const m = matches[0]
+      const hasTariff = typeof m.price === "number" && m.price > 0
+      return {
+        enteredName: raw,
+        status: hasTariff ? "MATCHED" : "TARIFF_UNAVAILABLE",
+        matched: m,
+        candidates: matches,
+        tariffAvailable: hasTariff,
+      }
+    }
+    return { enteredName: raw, status: "AMBIGUOUS", candidates: matches.slice(0, 5), tariffAvailable: false }
+  }
+
+  // 1. Exact hospital catalogue id/code
+  const byCode = catalogue.filter((c) => (c.id && c.id.toLowerCase() === norm) || (c.code && c.code.toLowerCase() === norm))
+  if (byCode.length) return pick(byCode)
+
+  // 2. Exact normalised name
+  const byName = catalogue.filter((c) => c.name.toLowerCase().replace(/\s+/g, " ") === norm)
+  if (byName.length) return pick(byName)
+
+  // 3. Verified alias
+  const byAlias = catalogue.filter((c) => (c.aliases || []).some((a) => a.toLowerCase().trim() === norm))
+  if (byAlias.length) return pick(byAlias)
+
+  // 4. Approved abbreviation expansion
+  const expanded = INVESTIGATION_ABBREV[norm]
+  if (expanded) {
+    const byAbbrev = catalogue.filter((c) => c.name.toLowerCase().includes(expanded))
+    if (byAbbrev.length) return pick(byAbbrev)
+  }
+
+  // 5. Controlled token-overlap candidate matching (requires confirmation)
+  const toks = norm.split(/\W+/).filter((t) => t.length >= 3)
+  const fuzzy = toks.length
+    ? catalogue.filter((c) => {
+        const cn = c.name.toLowerCase()
+        return toks.every((t) => cn.includes(t))
+      })
+    : []
+  if (fuzzy.length) {
+    return { enteredName: raw, status: "REQUIRES_CONFIRMATION", candidates: fuzzy.slice(0, 5), tariffAvailable: false }
+  }
+  return { enteredName: raw, status: "NOT_IN_CATALOGUE", candidates: [], tariffAvailable: false }
 }
 
 /** Keyword split done entirely in the browser. Exported for the offline path and tests. */
@@ -1127,6 +1224,10 @@ export function localSplit(text: string): PrescriptionSplit {
       // Medication line (even if section was diagnosis or lab)
       medications.push(parseMedicationLine(line))
     } else if (isLab) {
+      if (NEGATED_OR_HISTORICAL_INV_RE.test(line)) {
+        unclassified.push(line)
+        continue
+      }
       const pieces = line
         .split(/[,;]/)
         .map((p) => p.trim())
@@ -1162,4 +1263,34 @@ export function localSplit(text: string): PrescriptionSplit {
     engine: "browser",
     ocrText: text,
   }
+}
+
+/**
+ * Merges asynchronous AI-refined investigations with deterministic localSplit results
+ * without restoring negated, historical, duplicate, or clinician-removed items.
+ */
+export function mergeRefinedLabTests(
+  refinedLabs: ParsedLabTest[],
+  instantLabs: ParsedLabTest[],
+  sheetText: string,
+  removedNames: ReadonlySet<string> = new Set(),
+): ParsedLabTest[] {
+  const lines = (sheetText || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+  const isOnlyNegatedOrHistorical = (name: string): boolean => {
+    const key = name.trim().toLowerCase()
+    if (!key) return true
+    const matchingLines = lines.filter((l) => l.toLowerCase().includes(key))
+    return matchingLines.length > 0 && matchingLines.every((l) => NEGATED_OR_HISTORICAL_INV_RE.test(l))
+  }
+
+  const out: ParsedLabTest[] = []
+  const seen = new Set<string>()
+  for (const item of [...refinedLabs, ...instantLabs]) {
+    const key = (item.name || "").trim().toLowerCase()
+    if (!key || seen.has(key) || removedNames.has(key)) continue
+    if (isOnlyNegatedOrHistorical(item.name)) continue
+    seen.add(key)
+    out.push(item)
+  }
+  return out
 }

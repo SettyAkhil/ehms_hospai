@@ -573,7 +573,7 @@ function LabOrderModal({
       umr: patient.mrn,
       patientName: patient.name || "Patient",
       age: patient.age ?? 0,
-      sex: patient.sex === "F" ? "Female" : "Male",
+      sex: patient.sex === "F" ? "Female" : patient.sex === "M" ? "Male" : "Unknown",
       phone: "",
       opNumber: `ICU/${patient.bed}`,
       doctorId: patient.provider,

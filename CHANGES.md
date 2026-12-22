@@ -1,0 +1,7 @@
+# Latest Changes
+
+- **Architecture Preservation:** Aligned [README.md](README.md), [DEVELOPER_RUNBOOK.md](DEVELOPER_RUNBOOK.md), and [CODING_RULES.md](CODING_RULES.md) with the multi-service Universal HMS (UHMS) architecture (`hms-backend`, `hr-api`, `ocr-backend`, `ocr-frontend`, `frontend/server` sync-server, `deploy/`, and `universal-deploy/`) without deleting any existing code.
+- **Dev 1 (Backend Security):** Removed fallback encryption key, added `rotate_settings_key.py`, added per-account login lockout and fail-open Redis limiter policy, added `paginate_collection` (max 200), added TOTP MFA + recovery codes (`/api/auth/mfa/*`, `docs/mfa-api.md`), and verified `pip-audit` clean.
+- **Dev 2 (Backend Platform):** Added structured JSON logging with `X-Correlation-ID`, Sentry PHI scrubber, Dependabot + CI security scans (`pip-audit`, `npm audit`, `gitleaks`), Alembic baseline (`0001_baseline`), SQLAlchemy-free `count_queries`, Locust load test, and admin-only `/api/openapi.json`.
+- **Dev 3 (Frontend Quality & MFA UI):** Built `MfaModal.tsx` + Login/Admin MFA reset integration, reconciled `ARCHITECTURE.md` + `docs/ONBOARDING.md`, added enforceable `typecheck:baseline` (and burned down `App.tsx` errors), and added Playwright E2E + `axe` accessibility suite.
+- **Part B Device Ingestion & Insurance Intake:** Added `backend/backend/modules/devices/` + `ConnectedDevicesPanel.tsx` and fixed patient name search/fetch in `InsuranceIntakeView.tsx`.

@@ -32,7 +32,7 @@ x-runtime-env: &runtime-env
   SESSION_COOKIE_SAMESITE: Lax
   SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-12}
   PUBLIC_BASE_URL: ${PUBLIC_APP_URL:-}
-  VLLM_BASE_URL: http://vllm:8700/v1
+  VLLM_BASE_URL: ${VLLM_BASE_URL:-http://vllm:8700/v1}
   AI_REVIEW_TIMEOUT_SECONDS: ${AI_REVIEW_TIMEOUT_SECONDS:-2.5}
   AI_MAX_CONCURRENT: ${AI_MAX_CONCURRENT:-2}
   AI_BREAKER_FAILURES: ${AI_BREAKER_FAILURES:-3}
@@ -50,7 +50,7 @@ services:
   # ------------------------------------------------------------------ database: primary + streaming standby --------------------
   db-primary:
     <<: *restart
-    image: postgres:16
+    image: pgvector/pgvector:pg16
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-hospai}
       POSTGRES_USER: ${POSTGRES_USER:-hospai}
@@ -96,7 +96,7 @@ services:
 
   db-replica:
     <<: *restart
-    image: postgres:16
+    image: pgvector/pgvector:pg16
     entrypoint: ["sh", "/replica-entrypoint.sh"]
     environment:
       PRIMARY_HOST: db-primary
@@ -115,7 +115,7 @@ services:
 
   db-backup:
     <<: *restart
-    image: postgres:16
+    image: pgvector/pgvector:pg16
     entrypoint: ["sh", "/backup.sh"]
     environment:
       PRIMARY_HOST: db-primary
@@ -131,7 +131,7 @@ services:
 
   # ------------------------------------------------------------------ one-off jobs (idempotent; run on every `up`) -------------------
   db-roles:
-    image: postgres:16
+    image: pgvector/pgvector:pg16
     restart: "no"
     environment:
       PGPASSWORD: ${POSTGRES_PASSWORD}
@@ -159,7 +159,7 @@ services:
       db-roles: {condition: service_completed_successfully}
 
   db-rls:
-    image: postgres:16
+    image: pgvector/pgvector:pg16
     restart: "no"
     environment:
       PGPASSWORD: ${POSTGRES_PASSWORD}
@@ -225,6 +225,18 @@ services:
       interval: 60s
       timeout: 15s
       retries: 3
+    depends_on:
+      db-rls: {condition: service_completed_successfully}
+      pgbouncer: {condition: service_started}
+      redis: {condition: service_healthy}
+
+  # exactly one: schedules the SmartRx maintenance job (stuck AI reviews -> error, retention purge). More than one would run it repeatedly.
+  celery-beat:
+    <<: *restart
+    build: {context: .., dockerfile: deploy/backend.Dockerfile}
+    image: ehms-backend
+    environment: *runtime-env
+    command: ["celery", "-A", "celery_worker", "beat", "--loglevel=INFO", "--schedule", "/tmp/celerybeat-schedule"]
     depends_on:
       db-rls: {condition: service_completed_successfully}
       pgbouncer: {condition: service_started}
