@@ -42,3 +42,6 @@ LOAD_BASE_URL=http://127.0.0.1:18010 LOAD_USERNAME=admin LOAD_PASSWORD=<test-pw>
 - **Error rate**: `0.00%` (hard requirement)
 - **Database query execution (5k–10k rows)**: `< 5 ms` per indexed list query (verified: `0.015 ms` – `0.159 ms`)
 - **Production multi-worker target (Gunicorn 3w × 8t behind Nginx)**: `< 500 ms` p95 on paginated `/api/patients?limit=50` and `/api/appointments?limit=50`; add `?limit=` pagination to `/api/billing/invoices` before high-volume rollout.
+
+## 4. N+1 Regression Guard
+Use `shared.query_counter.count_queries` in `pytest` (see `tests/test_dev2_platform.py` and `tests/test_n_plus_one_queries.py`) to ensure list endpoints execute a bounded number of queries regardless of row count.

@@ -9,7 +9,7 @@ import re
 import time
 
 import psycopg2
-from flask import Blueprint, g, jsonify, request
+from flask import Blueprint, current_app, g, jsonify, request
 
 from core.auth import SESSION_COOKIE_NAME, resolve_user_permissions
 from core.limiter import client_address, limiter
@@ -20,11 +20,12 @@ from utils.database import get_connection
 from . import allergy as allergy_mod
 from . import context as context_mod
 from ai import guard as ai_guard
-from . import engine, explanation, guidelines, knowledge, quotes, review, treatment, vocabulary
+from . import clearance as clearance_mod
+from . import case_reference, case_review, engine, explanation, guidelines, knowledge, quotes, review, treatment, vocabulary
 from .config import ENGINE_VERSION
 from .knowledge import KnowledgeUnavailable, get_knowledge
 from .review import ReviewError
-from .schemas import ValidationError, validate_allergy, validate_evaluate, validate_override
+from .schemas import ValidationError, validate_allergy, validate_evaluate, validate_intervention, validate_override
 
 logger = logging.getLogger(__name__)
 smartrx_bp = Blueprint("smartrx", __name__)
@@ -147,6 +148,9 @@ def evaluate_prescription():
     if shadow and not _is_rule_reviewer():
         return jsonify({"status": "forbidden", "error": "Shadow mode previews draft rules and is limited to rule reviewers."}), 403
 
+    refused = _other_patients_visit(payload)
+    if refused:
+        return refused
     hospital_id = current_hospital_id()
     started = time.perf_counter()
     with get_connection(autocommit=True) as conn:   # one connection for the check and its audit record
@@ -264,6 +268,9 @@ def record_override():
         data = validate_override(request.get_json(silent=True))
     except ValidationError as exc:
         return _bad_request(exc)
+    refused = _other_patients_visit(data)
+    if refused:
+        return refused
     hospital_id = current_hospital_id()
     user = g.current_user
     with get_connection() as conn:
@@ -275,8 +282,174 @@ def record_override():
                      data["encounter_id"], data["alert_id"], data["check"], data["severity"], data["drug_name"], data["rule_set_version"],
                      data["reason_code"], data["reason_text"]))
         row_id, created = cur.fetchone()
+        _audit_intervention(cur, hospital_id, user, data, "OVERRIDDEN")
         conn.commit()
     return jsonify({"id": row_id, "created_at": created.isoformat(), **{k: data[k] for k in ("alert_id", "reason_code")}}), 201
+
+
+def _audit_intervention(cur, hospital_id, user, data, action, replacement=None):
+    """Append-only record of what the prescriber did about the check. Runs in the caller's transaction, so it cannot be lost."""
+    cur.execute("""INSERT INTO smartrx.intervention_audit_log (hospital_id, user_id, user_name, patient_id, encounter_id, alert_id,
+                       check_name, severity, drug_name, replacement_drug, action_taken, reason_code, reason_text, rule_set_version)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                (hospital_id, str(user.get("id") or ""), str(user.get("username") or user.get("name") or ""), data["patient_id"],
+                 data.get("encounter_id"), data.get("alert_id"), data.get("check"), data.get("severity"), data.get("drug_name"),
+                 replacement, action, data.get("reason_code"), data.get("reason_text"), data.get("rule_set_version")))
+
+
+@smartrx_bp.route("/api/smartrx/interventions", methods=["POST"])
+@require_permissions("patients.read")
+@limiter.limit("120 per minute", key_func=_session_key)
+def record_intervention():
+    """The prescriber swapped, re-dosed or removed a medicine because of an alert. Audit only."""
+    try:
+        data = validate_intervention(request.get_json(silent=True))
+    except ValidationError as exc:
+        return _bad_request(exc)
+    refused = _other_patients_visit(data)
+    if refused:
+        return refused
+    with get_connection() as conn:
+        cur = conn.cursor()
+        _audit_intervention(cur, current_hospital_id(), g.current_user, data, data["action"], data["replacement_drug"])
+        conn.commit()
+    return jsonify({"status": "recorded", "action": data["action"]}), 201
+
+
+@smartrx_bp.route("/api/smartrx/dosing/plan", methods=["POST"])
+@require_permissions("patients.read")
+@limiter.limit("240 per minute", key_func=_session_key)
+def dosing_plan():
+    """Scheduled administrations and units to dispense for each prescription line, from the same frequency reader the safety check uses.
+    A line whose frequency or duration cannot be read comes back with a status saying so; nothing is assumed."""
+    from . import dosing
+    body = request.get_json(silent=True)
+    items = body.get("items") if isinstance(body, dict) else None
+    if not isinstance(items, list) or len(items) > 60:
+        return _bad_request(ValidationError("items must be a list of at most 60 lines", "items"))
+    out = []
+    for it in items:
+        it = it if isinstance(it, dict) else {}
+        out.append(dosing.plan_supply(str(it.get("frequency") or "")[:80], str(it.get("dosage") or "")[:80], str(it.get("duration") or "")[:80]))
+    return jsonify({"plans": out})
+
+
+@smartrx_bp.route("/api/smartrx/clearance", methods=["POST"])
+@require_permissions("patients.read")
+@limiter.limit("120 per minute", key_func=_session_key)
+def request_clearance():
+    """Server-side gate before a prescription is sent. The server runs the check itself (it does not trust the screen's
+    answer) and returns a signed short-lived token only when no critical alert is left unacknowledged. If the check cannot run,
+    the medicines are NOT cleared unless the prescriber records an audited reason (`engine_unavailable_override`)."""
+    body = request.get_json(silent=True)
+    try:
+        payload = validate_evaluate(body)
+    except ValidationError as exc:
+        return _bad_request(exc)
+    refused = _other_patients_visit(payload)
+    if refused:
+        return refused
+    hospital_id = current_hospital_id()
+    user = g.current_user
+    user_key = user.get("username") or user.get("id")
+    visit = payload.get("encounter_id")
+    basis = clearance_mod.evaluated_names(payload["items"])
+    if not payload["items"]:
+        return jsonify({"cleared": True, "token": clearance_mod.issue(hospital_id, user_key, payload["patient_id"], basis, visit), "blocking": []})
+
+    with get_connection() as conn:
+        cur = conn.cursor()
+        try:
+            kb = get_knowledge(cur, include_draft=False)
+            ctx = context_mod.build(cur, kb, payload, hospital_id)
+            result = engine.evaluate(cur, kb, ctx, payload["items"], hospital_id, mode="live")
+        except (KnowledgeUnavailable, psycopg2.Error):
+            conn.rollback()
+            logger.warning("SmartRx clearance: engine unavailable", exc_info=True)
+            return _clearance_without_engine(conn, cur, body, payload, hospital_id, user, user_key, basis)
+        alerts = [a for a in result.get("alerts", []) if a.get("severity") == "critical"]
+        cur.execute("""SELECT DISTINCT alert_id FROM smartrx.alert_override
+                       WHERE COALESCE(hospital_id,0) = COALESCE(%s,0) AND patient_id = %s
+                         AND COALESCE(encounter_id,'') = COALESCE(%s,'')""",
+                    (hospital_id, payload["patient_id"], payload.get("encounter_id")))
+        done = {r[0] for r in cur.fetchall()}
+        blocking = [{"id": a["id"], "check": a["check"], "drug_name": a.get("drug_name"), "severity": a["severity"]}
+                    for a in alerts if a["id"] not in done]
+        conn.commit()
+    if blocking:
+        return jsonify({"cleared": False, "blocking": blocking, "rule_set_version": result.get("rule_set_version")})
+    return jsonify({"cleared": True, "blocking": [], "rule_set_version": result.get("rule_set_version"),
+                    "token": clearance_mod.issue(hospital_id, user_key, payload["patient_id"], basis, visit)})
+
+
+def _clearance_without_engine(conn, cur, body, payload, hospital_id, user, user_key, basis):
+    override = (body or {}).get("engine_unavailable_override")
+    reason = str((override or {}).get("reason_text") or "").strip()[:500] if isinstance(override, dict) else ""
+    if len(reason) < 5:
+        return jsonify({"cleared": False, "engine_unavailable": True, "blocking": [],
+                        "message": "The safety check could not run. Medicines are not cleared unless you record a reason."})
+    data = {"patient_id": payload["patient_id"], "encounter_id": payload.get("encounter_id"), "alert_id": "engine_unavailable",
+            "check": None, "severity": None, "drug_name": None, "rule_set_version": None,
+            "reason_code": "engine_unavailable", "reason_text": reason}
+    _audit_intervention(cur, hospital_id, user, data, "ENGINE_UNAVAILABLE_OVERRIDE")
+    conn.commit()
+    return jsonify({"cleared": True, "engine_unavailable": True, "blocking": [],
+                    "token": clearance_mod.issue(hospital_id, user_key, payload["patient_id"], basis, payload.get("encounter_id"))})
+
+
+@smartrx_bp.route("/api/smartrx/timeline", methods=["GET"])
+@require_permissions("patients.read")
+def safety_timeline():
+    """What the safety check showed and what the prescriber did about it, oldest first, for one patient (and optionally one visit).
+    Repeated identical evaluations (the screen re-checks as the doctor types) are collapsed into one entry."""
+    patient_id = (request.args.get("patient_id") or "").strip()[:60]
+    if not patient_id:
+        return _bad_request(ValidationError("patient_id is required", "patient_id"))
+    encounter_id = (request.args.get("encounter_id") or "").strip()[:60] or None
+    hospital_id = current_hospital_id()
+    scope = "COALESCE(hospital_id,0) = COALESCE(%s,0) AND patient_id = %s AND (%s::text IS NULL OR encounter_id = %s)"
+    args = (hospital_id, patient_id, encounter_id, encounter_id)
+    events = []
+    with get_connection(autocommit=True) as conn:
+        cur = conn.cursor()
+        cur.execute(f"""SELECT evaluated_at, user_id, alert_count, critical_count, warning_count, rule_set_version
+                        FROM smartrx.evaluation_log WHERE mode = 'live' AND {scope} ORDER BY evaluated_at DESC LIMIT 300""", args)
+        last = None
+        for at, user, alerts, crit, warn, version in reversed(cur.fetchall()):
+            sig = (alerts, crit, warn, version)
+            if sig == last:
+                continue
+            last = sig
+            events.append({"at": at.isoformat(), "kind": "EVALUATED", "actor": user, "drug_name": None, "version": version,
+                           "detail": f"{crit} critical, {warn} warning" if alerts else "No alerts"})
+        cur.execute(f"""SELECT created_at, user_name, action_taken, drug_name, replacement_drug, reason_code, severity, rule_set_version, reason_text
+                        FROM smartrx.intervention_audit_log WHERE {scope} ORDER BY created_at DESC LIMIT 200""", args)
+        for at, user, action, drug, repl, reason, sev, version, text in cur.fetchall():
+            detail = f"replaced by {repl}" if repl else (reason or text or "")
+            events.append({"at": at.isoformat(), "kind": action, "actor": user, "drug_name": drug, "detail": detail, "severity": sev, "version": version})
+        # the AI case reviews run for this visit, and what the doctor decided about each
+        cur.execute(f"""SELECT created_at, user_id, ai_model, ai_status, rule_set_version FROM smartrx.ai_review_session WHERE {scope} ORDER BY created_at DESC LIMIT 50""", args)
+        for at, user, model, status, version in cur.fetchall():
+            events.append({"at": at.isoformat(), "kind": "AI_REVIEW", "actor": user, "drug_name": None, "version": version,
+                           "detail": f"{model or 'AI model'}: {status or 'finished'}"})
+        cur.execute(f"""SELECT d.created_at, d.user_id, d.decision, d.note, s.rule_set_version FROM smartrx.ai_review_decision d
+                        JOIN smartrx.ai_review_session s ON s.id = d.session_id
+                        WHERE {scope.replace('hospital_id', 's.hospital_id').replace('patient_id', 's.patient_id').replace('encounter_id', 's.encounter_id')}
+                        ORDER BY d.created_at DESC LIMIT 50""", args)
+        for at, user, decision, note, version in cur.fetchall():
+            events.append({"at": at.isoformat(), "kind": "AI_DECISION", "actor": user, "drug_name": None, "version": version,
+                           "detail": (decision or "").replace("_", " ") + (f": {note}" if note else "")})
+        # acknowledgements recorded before the intervention log existed
+        cur.execute(f"""SELECT o.created_at, o.user_name, o.drug_name, o.reason_code, o.severity FROM smartrx.alert_override o
+                        WHERE {scope.replace('hospital_id', 'o.hospital_id').replace('patient_id', 'o.patient_id').replace('encounter_id', 'o.encounter_id')}
+                          AND NOT EXISTS (SELECT 1 FROM smartrx.intervention_audit_log i
+                                          WHERE i.patient_id = o.patient_id AND i.alert_id = o.alert_id AND i.action_taken = 'OVERRIDDEN'
+                                            AND i.created_at BETWEEN o.created_at - interval '5 seconds' AND o.created_at + interval '5 seconds')
+                        ORDER BY o.created_at DESC LIMIT 200""", args)
+        for at, user, drug, reason, sev in cur.fetchall():
+            events.append({"at": at.isoformat(), "kind": "OVERRIDDEN", "actor": user, "drug_name": drug, "detail": reason or "", "severity": sev})
+    events.sort(key=lambda e: e["at"])
+    return jsonify({"items": events[-200:]})
 
 
 @smartrx_bp.route("/api/smartrx/overrides", methods=["GET"])
@@ -303,7 +476,36 @@ def list_overrides():
 
 def _patient_in_hospital(cur, patient_id, hospital_id):
     cur.execute("SELECT 1 FROM patients WHERE patient_id = %s AND hospital_id = %s", (str(patient_id), hospital_id))
+    if cur.fetchone() is not None:
+        return True
+    cur.execute("SELECT 1 FROM appointments WHERE patient_id = %s AND hospital_id = %s LIMIT 1", (str(patient_id), hospital_id))
     return cur.fetchone() is not None
+
+
+def _verify_encounter_patient_ownership(cur, hospital_id, patient_id, encounter_id):
+    """False when the server holds this visit under a different patient. Visit ids the server never issued (made offline, or by
+    another module) cannot be checked here and are allowed through."""
+    number = clearance_mod.visit_number(encounter_id)
+    if not patient_id or number is None:
+        return True
+    cur.execute("SELECT patient_id FROM encounters WHERE id = %s AND hospital_id = %s", (number, hospital_id))
+    row = cur.fetchone()
+    if row is not None and str(row[0]) != str(patient_id):
+        return False
+    return True
+
+
+def _other_patients_visit(body):
+    """A 409 answer when the request pairs a patient with someone else's visit, otherwise None."""
+    body = body if isinstance(body, dict) else {}
+    patient_id, encounter_id = str(body.get("patient_id") or "").strip(), body.get("encounter_id")
+    if not patient_id or clearance_mod.visit_number(encounter_id) is None:
+        return None
+    with get_connection(autocommit=True) as conn:
+        if _verify_encounter_patient_ownership(conn.cursor(), current_hospital_id(), patient_id, encounter_id):
+            return None
+    logger.warning("SmartRx: refused a request that paired a visit with the wrong patient")
+    return jsonify({"error": "Encounter does not belong to selected patient"}), 409
 
 
 def _entry_json(row):
@@ -806,6 +1008,14 @@ def smartrx_decisions():
         justification = str(data.get("justification") or "").strip()
         if decision in ("modify", "reject") and len(justification) < 3:
             return jsonify({"status": "error", "error": "Clinical justification is required for modify or reject."}), 400
+        refused = _other_patients_visit(data)
+        if refused:
+            return refused
+        if data.get("review_id"):
+            cur.execute("SELECT patient_id FROM smartrx.ai_review_session WHERE id::text = %s AND hospital_id = %s", (str(data["review_id"]), hospital_id))
+            review = cur.fetchone()
+            if review and review[0] not in ("unknown", str(data.get("patient_id") or "")):
+                return jsonify({"error": "That review belongs to a different patient"}), 409
         user = getattr(g, "current_user", None) or {}
         cur.execute("""
             INSERT INTO smartrx.doctor_decision_log
@@ -1233,6 +1443,9 @@ def smartrx_ai_review():
     """Non-blocking clinical pharmacology review for any medicine typed by the doctor."""
     body = request.get_json(silent=True) or {}
     ai_started, ai_prompt_hash = time.perf_counter(), None
+    refused = _other_patients_visit(body)
+    if refused:
+        return refused
     items = body.get("items") or []
     if not isinstance(items, list) or not items:
         return jsonify({"status": "ok", "overall_summary": "", "items": []})
@@ -1335,6 +1548,254 @@ def smartrx_ai_review():
         return jsonify({"status": "unavailable", "reason": reason, "overall_summary": "", "items": []})
 
 
+def _model_caller(max_tokens):
+    """The model, reached only through the bounded queue + guard (timeout, bulkhead, breaker). Returns text or raises AiUnavailable."""
+    def call(system, user):
+        import os
+        from ai import vllm_provider
+
+        wait_s = float(os.getenv("SMARTRX_AI_QUEUE_WAIT_SECONDS", "25") or "25")
+        max_q = int(os.getenv("SMARTRX_AI_MAX_QUEUED", "16") or "16")
+        raw = ai_guard.guarded_queued(
+            "vllm", vllm_provider._chat_completion,
+            [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            wait_seconds=wait_s, max_queued=max_q,
+            temperature=0.1, max_tokens=max_tokens, json_mode=True, timeout=ai_guard.case_review_timeout(),
+        )
+        return raw
+    return call
+
+
+@smartrx_bp.route("/api/smartrx/case-review", methods=["POST"])
+@require_permissions("patients.read")
+@limiter.limit("30 per minute", key_func=_session_key)
+def smartrx_case_review():
+    """Advisory review of the whole case (consultation + prescription), asked for by the doctor. See case_review_pipeline.py.
+
+    Order of authority: the rules engine (run here, always returned, never altered by the model), then the SmartRx dataset and guideline
+    passages, then the model, whose claims are kept only as far as the evidence supports them. It never clears, blocks or changes a
+    prescription. With `async: true` (or SMARTRX_ASYNC_REVIEW) the engine's findings return at once and the AI part is fetched by session id."""
+    from . import async_review, case_review_pipeline as pipeline, tasks as tasks_mod
+
+    body = request.get_json(silent=True) or {}
+    started = time.perf_counter()
+    hospital_id = current_hospital_id()
+    if not [m for m in (body.get("medicines") or []) if isinstance(m, dict) and str(m.get("medicine") or "").strip()]:
+        return jsonify(pipeline.empty_report())
+    refused = _other_patients_visit(body)
+    if refused:
+        return refused
+
+    if body.get("async") is True or async_review.should_use_async():
+        with get_connection(autocommit=True) as conn:
+            result = pipeline.run_engine(conn.cursor(), body, hospital_id)
+        det = case_review.deterministic_view(result)
+        out = {**pipeline.empty_report(det), "status": "pending"}
+        out["conclusion"] = case_review.conclusion(out, det, ai_ok=False)
+        session_id = _save_review_session(hospital_id, body, "", None, out, "pending", None, None, started, None)
+        queued = False
+        if session_id and tasks_mod.use_celery():
+            try:
+                tasks_mod.run_case_review_task.delay(session_id, body, hospital_id=hospital_id)
+                queued = True
+            except Exception as exc:  # noqa: BLE001   (no broker: a thread, rather than a review left pending)
+                logger.warning("SmartRx: could not queue the review (%s); running it on a thread", exc)
+        if session_id and not queued:
+            import threading
+
+            app = current_app._get_current_object()
+            threading.Thread(target=_finish_async_review, args=(app, session_id, body, hospital_id, dict(g.current_user or {})), daemon=True,
+                             name=f"smartrx-review-{session_id[:8]}").start()
+        out["session_id"] = session_id
+        return jsonify(out)
+
+    with get_connection(autocommit=True) as conn:
+        out, meta = pipeline.run_review(conn.cursor(), body, hospital_id, call_model=_model_caller(4500), call_verifier=_model_caller(1500))
+    _log_ai_review(body, meta["ai_status"], meta["prompt_hash"], started)
+    model = None
+    if meta["ai_status"] == "ok":
+        from ai import vllm_provider
+        model = getattr(vllm_provider, "_resolved_model", None)
+    out["session_id"] = _save_review_session(hospital_id, body, meta["prompt"], meta["prompt_hash"], out, meta["ai_status"], model, meta["rule_set_version"],
+                                              started, meta)
+    return jsonify(out)
+
+
+def _finish_async_review(app, session_id, body, hospital_id, user):
+    """Thread entry point: the same job the Celery task runs."""
+    from . import tasks
+
+    with app.app_context():
+        from utils.database import tenant_scope
+        with tenant_scope(hospital_id):
+            tasks.finish_review(session_id, body, hospital_id)
+
+
+def _save_review_session(hospital_id, body, prompt, prompt_hash, out, ai_status, model, rule_set_version, started, meta):
+    """Keep what was asked and what came back. Any earlier review of the same visit becomes stale: a review belongs to the prescription and
+    context it was made for. Best effort: a storage problem must not stop the doctor seeing the review."""
+    try:
+        import uuid
+
+        user = getattr(g, "current_user", None) or {}
+        session_id = str(uuid.uuid4())
+        patient_id, encounter_id = str(body.get("patient_id") or "")[:60], str(body.get("encounter_id") or "")[:60] or None
+        snapshot = (meta or {}).get("snapshot")
+        with get_connection(autocommit=True) as conn:
+            cur = conn.cursor()
+            # a review is as old as its request: one that started earlier and finishes later must not replace a newer one
+            age = max(0.0, time.perf_counter() - started)
+            status = "current"
+            if patient_id:
+                same_visit = "hospital_id = %s AND patient_id = %s AND encounter_id IS NOT DISTINCT FROM %s"
+                cur.execute(f"SELECT 1 FROM smartrx.ai_review_session WHERE {same_visit} AND created_at > NOW() - make_interval(secs => %s) LIMIT 1",
+                            (hospital_id, patient_id, encounter_id, age))
+                if cur.fetchone():
+                    status = "stale"
+                else:
+                    cur.execute(f"UPDATE smartrx.ai_review_session SET status = 'stale' WHERE {same_visit} AND status = 'current'",
+                                (hospital_id, patient_id, encounter_id))
+            cur.execute(
+                """INSERT INTO smartrx.ai_review_session (id, hospital_id, user_id, patient_id, encounter_id, context_sha256, rule_set_version, engine_version,
+                       ai_model, ai_status, ai_latency_ms, snapshot, report, context_snapshot, validation_rejects, async_job_id, status, created_at)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s, %s, %s, NOW() - make_interval(secs => %s))""",
+                (session_id, hospital_id, str(user.get("username") or user.get("id") or "")[:60], patient_id or "unknown", encounter_id,
+                 prompt_hash or hashlib.sha256(json.dumps(body.get("medicines") or [], sort_keys=True).encode()).hexdigest(),
+                 rule_set_version, ENGINE_VERSION, model, ai_status, int((time.perf_counter() - started) * 1000),
+                 json.dumps({"prompt": prompt}), json.dumps({k: v for k, v in out.items() if k != "session_id"}, default=str),
+                 json.dumps(snapshot, default=str) if snapshot else None, (meta or {}).get("validation_rejects", 0),
+                 session_id if ai_status == "pending" else None, status, age))
+        return session_id
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("could not store the AI review session: %s", exc)
+        return None
+
+
+@smartrx_bp.route("/api/smartrx/case-review/<session_id>", methods=["GET"])
+@require_permissions("patients.read")
+@limiter.limit("120 per minute", key_func=_session_key)
+def get_case_review(session_id):
+    """A stored review, only for the hospital that made it. `status` says whether it is still the current one for that visit."""
+    with get_connection() as conn:
+        cur = conn.cursor()
+        try:
+            cur.execute("SELECT status, created_at, ai_model, ai_status, report, stages FROM smartrx.ai_review_session WHERE id::text = %s AND hospital_id = %s",
+                        (str(session_id), current_hospital_id()))
+        except psycopg2.Error:
+            return jsonify({"error": "not found"}), 404
+        row = cur.fetchone()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    return jsonify({"session_id": session_id, "status": row[0], "created_at": row[1].isoformat(), "ai_model": row[2], "ai_status": row[3], "report": row[4], "stages": row[5] or []})
+
+
+@smartrx_bp.route("/api/smartrx/case-review/<session_id>/decision", methods=["POST"])
+@require_permissions("patients.read")
+@limiter.limit("60 per minute", key_func=_session_key)
+def decide_case_review(session_id):
+    """What the doctor did with the review. Appended, never edited."""
+    data = request.get_json(silent=True) or {}
+    decision = str(data.get("decision") or "")
+    if decision not in ("acknowledged", "accepted_suggestion", "modified_prescription", "dismissed"):
+        return jsonify({"error": "decision must be acknowledged, accepted_suggestion, modified_prescription or dismissed"}), 400
+    user = g.current_user
+    with get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT 1 FROM smartrx.ai_review_session WHERE id::text = %s AND hospital_id = %s", (str(session_id), current_hospital_id()))
+        if not cur.fetchone():
+            return jsonify({"error": "not found"}), 404
+        cur.execute("INSERT INTO smartrx.ai_review_decision (session_id, hospital_id, user_id, decision, note) VALUES (%s::uuid, %s, %s, %s, %s)",
+                    (str(session_id), current_hospital_id(), str(user.get("username") or user.get("id") or "")[:60], decision, str(data.get("note") or "")[:500] or None))
+        conn.commit()
+    return jsonify({"status": "ok"}), 201
+
+
+@smartrx_bp.route("/api/smartrx/case-review/job/<job_id>", methods=["GET"])
+@require_permissions("patients.read")
+@limiter.limit("120 per minute", key_func=_session_key)
+def get_case_review_job(job_id):
+    """Status of an asynchronous review: the same stored session, so every web worker answers the same."""
+    return get_case_review(job_id)
+
+
+@smartrx_bp.route("/api/smartrx/case-review/metrics", methods=["GET"])
+@require_permissions("patients.read")
+@limiter.limit("60 per minute", key_func=_session_key)
+def smartrx_case_review_metrics():
+    """Tenant-scoped operational metrics for SmartRx AI case reviews."""
+    from . import async_review
+
+    with get_connection() as conn:
+        metrics = async_review.compute_metrics(conn, hospital_id=current_hospital_id())
+    return jsonify(metrics)
+
+
+@smartrx_bp.route("/api/smartrx/review-queue", methods=["GET"])
+@require_permissions("patients.read")
+@limiter.limit("60 per minute", key_func=_session_key)
+def smartrx_review_queue_list():
+    """Clinician bulk review queue with side-by-side citations and quotes."""
+    from . import review_queue
+
+    status = request.args.get("status", "pending")
+    if status == "all":
+        status = None
+    limit = request.args.get("limit", default=100, type=int) or 100
+    with get_connection() as conn:
+        items = review_queue.list_queue(conn, status=status, limit=limit)
+    for item in items:
+        for k, v in list(item.items()):
+            if hasattr(v, "isoformat"):
+                item[k] = v.isoformat()
+    return jsonify({"items": items, "count": len(items)})
+
+
+@smartrx_bp.route("/api/smartrx/review-queue/<int:submission_id>/decision", methods=["POST"])
+@require_permissions("patients.read")
+@limiter.limit("60 per minute", key_func=_session_key)
+def smartrx_review_queue_decide(submission_id):
+    """Approve / reject / needs_change a rule submission (enforces two-person rule)."""
+    from . import review_queue
+
+    data = request.get_json(silent=True) or {}
+    user = g.current_user
+    reviewer_id = str(user.get("id") or user.get("username") or "").strip()
+    reviewer_name = str(user.get("full_name") or user.get("name") or user.get("username") or "").strip()
+    try:
+        with get_connection() as conn:
+            result = review_queue.decide_submission(
+                conn,
+                submission_id,
+                str(data.get("decision") or ""),
+                reviewer_id,
+                reviewer_name,
+                str(data.get("note") or ""),
+            )
+    except LookupError as exc:
+        return jsonify({"error": str(exc)}), 404
+    except PermissionError as exc:
+        return jsonify({"error": str(exc)}), 403
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify(result)
+
+
+@smartrx_bp.route("/api/smartrx/review-queue/<int:submission_id>/history", methods=["GET"])
+@require_permissions("patients.read")
+@limiter.limit("60 per minute", key_func=_session_key)
+def smartrx_review_queue_history(submission_id):
+    """Append-only review history for a rule submission."""
+    from . import review_queue
+
+    with get_connection() as conn:
+        history = review_queue.get_history(conn, submission_id)
+    for item in history:
+        for k, v in list(item.items()):
+            if hasattr(v, "isoformat"):
+                item[k] = v.isoformat()
+    return jsonify({"items": history, "count": len(history)})
+
+
 def _log_ai_review(body, status, prompt_hash, started):
     """One row per AI review attempt: which model, the SHA-256 of the exact prompt (not the prompt, which holds patient context), how long
     it took and how it ended. Best effort: a logging failure must never change what the doctor sees."""
@@ -1434,3 +1895,7 @@ def update_class_duplicate_policy(class_code):
         "duplicate_note": row[6],
         "member_count": count,
     })
+
+
+# Register SmartRx V3 endpoints on smartrx_bp
+from . import v3_routes as _v3_routes  # noqa: E402, F401

@@ -453,7 +453,8 @@ confirmed medical diagnosis. The patient should consult a healthcare professiona
                 {
                     "response": "### ⚠️ Medical Disclaimer\nSymptom AI is temporarily unavailable. Please consult a healthcare professional directly.",
                     "detected_region": body_region,
-                    "urgency_level": "Routine",
+                    "urgency_level": None,
+                    "manual_triage_required": True,
                     "used_fallback": True,
                     "model_error": "LLM provider returned empty response",
                 }
@@ -491,7 +492,8 @@ confirmed medical diagnosis. The patient should consult a healthcare professiona
             {
                 "response": recovered_response or raw_response.strip(),
                 "detected_region": body_region,
-                "urgency_level": recovered_urgency or "Routine",
+                "urgency_level": recovered_urgency,
+                "manual_triage_required": recovered_urgency is None,
                 "used_fallback": False,
                 "model_error": "JSON parse error"
                 + ("s, recovered response field" if recovered_response else ", falling back to raw text"),
@@ -502,7 +504,8 @@ confirmed medical diagnosis. The patient should consult a healthcare professiona
             {
                 "response": f"### ⚠️ Medical Disclaimer\nAn error occurred while generating insights. Please consult a healthcare professional.\n\nError: {str(e)}",
                 "detected_region": body_region,
-                "urgency_level": "Routine",
+                "urgency_level": None,
+                "manual_triage_required": True,
                 "used_fallback": True,
                 "model_error": str(e),
             }
@@ -549,14 +552,15 @@ def symptom_ai_triage():
         return jsonify(
             {
                 "department": department,
-                "urgency": "Medium",
+                "urgency": None,
                 "reasoning": (
                     "AI triage is temporarily unavailable, so this was routed to "
                     f"{department} for staff review. {reason}"
                 ),
                 "doctor": "",
                 "suggested_treatment": None,
-                "recommended_level_of_care": "ward",
+                "recommended_level_of_care": None,
+                "manual_triage_required": True,
                 "fallback": True,
             }
         )
@@ -852,6 +856,23 @@ def suggest_medications_endpoint():
     current_vitals = data.get("current_vitals", {})
     current_symptoms = data.get("current_symptoms", "")
 
+    # Only approved, cited guideline options may be listed; nothing is suggested from a built-in table.
+    from modules.smartrx import treatment as smartrx_treatment
+    from modules.smartrx.knowledge import KnowledgeUnavailable, get_knowledge
+    import psycopg2
+    from utils.database import get_connection
+
+    diagnosis_text = str(data.get("diagnosis") or "").strip()[:200]
+    lookup_text = (diagnosis_text or str(current_symptoms)).strip()[:400]
+    options = []
+    if lookup_text:
+        try:
+            with get_connection(autocommit=True) as kb_conn:
+                kb = get_knowledge(kb_conn.cursor())
+            options = smartrx_treatment.match_options(kb, lookup_text)
+        except (KnowledgeUnavailable, psycopg2.Error):
+            return jsonify({"error": "The approved guideline knowledge base is unavailable. Nothing is suggested; clinician review is required."}), 503
+
     db = MedicineKnowledgeDatabase()
     engine = ClinicalMedicineConsultationEngine(db)
 
@@ -861,7 +882,8 @@ def suggest_medications_endpoint():
         past_diagnoses=past_diagnoses,
         allergies=allergies,
         current_vitals=current_vitals,
-        current_symptoms=current_symptoms
+        current_symptoms=current_symptoms,
+        treatment_options=options,
     )
 
     return jsonify(result)

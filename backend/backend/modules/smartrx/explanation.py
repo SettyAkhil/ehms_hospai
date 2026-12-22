@@ -49,76 +49,79 @@ RED FLAGS
 OUTPUT: JSON only, schema below."""
 
 
+# A built-in checklist of what must be on the chart before a verdict can be trusted. These are NOT citations: they have no
+# publisher, version or date, and nothing here may be shown as guideline evidence. Real citations come from the approved,
+# page-cited guideline passages (smartrx.guideline_passage / treatment_option), never from this list.
 CURATED_EVIDENCE_REGISTRY: list[dict[str, Any]] = [
     {
         "id": "E01",
-        "source": "ICMR Standard Treatment Workflow: Pharyngitis and Sore Throat (ICD-10 J02)",
-        "version": "2024-STW",
-        "published": "2024-09-10",
-        "review_date": "2026-09-10",
+        "source": "Built-in safety checklist (not a cited guideline)",
+        "version": None,
+        "published": None,
+        "review_date": None,
         "section": "Bacterial vs Viral Differentiation & Centor Score",
         "text": "Most acute pharyngitis is viral; Centor criteria (fever, tonsillar exudates, tender anterior cervical nodes, absence of cough) guide likelihood of bacterial pharyngitis.",
     },
     {
         "id": "E02",
-        "source": "ICMR Standard Treatment Workflow: Pharyngitis and Sore Throat (ICD-10 J02)",
-        "version": "2024-STW",
-        "published": "2024-09-10",
-        "review_date": "2026-09-10",
+        "source": "Built-in safety checklist (not a cited guideline)",
+        "version": None,
+        "published": None,
+        "review_date": None,
         "section": "Antimicrobial Stewardship",
         "text": "Antibiotics are reserved for likely bacterial pharyngitis supported by clinical score, rapid antigen test, or throat culture.",
     },
     {
         "id": "E03",
-        "source": "NLEM & CDSCO Product Information",
-        "version": "NLEM-2022",
-        "published": "2022-09-13",
-        "review_date": "2026-12-31",
+        "source": "Built-in safety checklist (not a cited guideline)",
+        "version": None,
+        "published": None,
+        "review_date": None,
         "section": "Macrolide Safety & Cardiac/Hepatic Precautions",
         "text": "Macrolide antibiotics require allergy confirmation, review of hepatic function, and awareness of QT-prolongation / cardiac rhythm risk factors.",
     },
     {
         "id": "E04",
-        "source": "NLEM & CDSCO Product Information",
-        "version": "NLEM-2022",
-        "published": "2022-09-13",
-        "review_date": "2026-12-31",
+        "source": "Built-in safety checklist (not a cited guideline)",
+        "version": None,
+        "published": None,
+        "review_date": None,
         "section": "Analgesic & Antipyretic Dosing",
         "text": "Symptomatic relief dosing requires checking patient weight, hepatic status, and cumulative intake from other products containing the same active ingredient.",
     },
     {
         "id": "E05",
-        "source": "KDIGO Clinical Practice Guideline & Hospital Renal Policy",
-        "version": "2024.1",
-        "published": "2024-03-01",
-        "review_date": "2026-12-31",
+        "source": "Built-in safety checklist (not a cited guideline)",
+        "version": None,
+        "published": None,
+        "review_date": None,
         "section": "Renal Function Verification",
         "text": "Renal safety cannot be confirmed without a documented recent creatinine or eGFR value.",
     },
     {
         "id": "E06",
-        "source": "Hospital Clinical Safety Policy (Hepatic)",
-        "version": "2025.1",
-        "published": "2025-01-15",
-        "review_date": "2026-12-31",
+        "source": "Built-in safety checklist (not a cited guideline)",
+        "version": None,
+        "published": None,
+        "review_date": None,
         "section": "Hepatic Function Verification",
         "text": "Hepatic safety cannot be confirmed without documented liver function status or LFT.",
     },
     {
         "id": "E07",
-        "source": "Hospital Allergy Governance Standard",
-        "version": "2025.1",
-        "published": "2025-01-15",
-        "review_date": "2026-12-31",
+        "source": "Built-in safety checklist (not a cited guideline)",
+        "version": None,
+        "published": None,
+        "review_date": None,
         "section": "Allergy Confirmation Rule",
         "text": "Unconfirmed or unrecorded allergy status is not equivalent to no known drug allergies and blocks allergy-cleared prescribing.",
     },
     {
         "id": "E08",
-        "source": "Hospital Antibiogram & Antimicrobial Stewardship Policy",
-        "version": "2026.1",
-        "published": "2026-01-10",
-        "review_date": "2026-12-31",
+        "source": "Built-in safety checklist (not a cited guideline)",
+        "version": None,
+        "published": None,
+        "review_date": None,
         "section": "Local Resistance & Prior 3-Month Antibiotic Exposure",
         "text": "Empiric antibiotic selection requires checking local susceptibility rates and any antibiotic exposure in the prior 3 months.",
     },
@@ -238,16 +241,17 @@ def build_explanation_input(
                 outcome = "Conditionally appropriate"
                 alert_sev = "none"
             else:
-                outcome = "Appropriate"
+                # No rule fired, but nothing here is a positive verdict either.
+                outcome = "Insufficient data"
                 alert_sev = "none"
 
             findings.append({
                 "item_id": item_id,
                 "outcome": outcome,
                 "alert_severity": alert_sev,
-                "reasons": reasons or [{"code": "STANDARD_RULE_CHECK", "evidence_ids": ["E04"]}],
+                "reasons": reasons or [{"code": "NO_RULE_FIRED", "evidence_ids": []}],
                 "blocked_checks": blocked,
-                "rule_version_ids": ["R301-v4"],
+                "rule_version_ids": [],
                 "red_flags": [],
                 "antibiogram_notes": low_suscept_hits,
             })

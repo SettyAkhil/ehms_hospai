@@ -39,6 +39,7 @@ class PatientContext:
     egfr_stale: bool = False
     diagnosis: Optional[str] = None
     labs: dict = field(default_factory=dict)   # potassium, ...
+    vitals: dict = field(default_factory=dict)  # systolic_bp, diastolic_bp, pulse, spo2, temp_c, resp_rate, measured_at (as sent with this request)
     allergies: list = field(default_factory=list)
     no_known_allergy: bool = False
     unmapped_allergy_text: list = field(default_factory=list)
@@ -49,7 +50,7 @@ class PatientContext:
             "patient_found": self.patient_found, "age_years": self.age_years, "sex": self.sex,
             "pregnant": self.pregnant, "lactating": self.lactating, "liver_class": self.liver_class, "raised_enzymes": self.raised_enzymes, "current_medications_considered": len(self.current_meds), "baseline_conditions_considered": len(self.baseline_conditions), "egfr": self.egfr, "egfr_method": self.egfr_method,
             "egfr_source": self.egfr_source, "egfr_measured_at": self.egfr_measured_at, "egfr_stale": self.egfr_stale,
-            "allergies_considered": len(self.allergies), "no_known_allergy": self.no_known_allergy,
+            "vitals": self.vitals, "allergies_considered": len(self.allergies), "no_known_allergy": self.no_known_allergy,
             "unmapped_allergy_text": self.unmapped_allergy_text, "sick_day": self.sick_day, "missing": self.missing,
         }
 
@@ -98,6 +99,9 @@ def build(cur, kb: KnowledgeBase, payload: dict, hospital_id) -> PatientContext:
     ctx.reported_symptoms = [str(x).strip().lower() for x in (payload.get("reported_symptoms") or []) if str(x).strip()]
     ctx.baseline_conditions = [str(c).strip().lower() for c in (payload.get("baseline_conditions") or []) if str(c).strip()]
     ctx.sick_day = bool(payload.get("sick_day"))
+    ctx.vitals = dict(payload.get("vitals") or {})
+    for name in payload.get("vitals_rejected") or []:
+        ctx.missing.append(f"vital_unusable:{name}")
     ctx.illness_flags = [str(x).strip().lower() for x in (payload.get("illness_flags") or []) if str(x).strip()]
     patient_id = payload.get("patient_id")
     labs_in = payload.get("labs") or {}

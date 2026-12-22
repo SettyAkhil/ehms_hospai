@@ -1,4 +1,4 @@
-from flask import Blueprint, request, jsonify, g
+from flask import Blueprint, request, jsonify, g, current_app
 from shared.session_auth import (
     require_permissions,
     require_session,
@@ -111,18 +111,16 @@ def pharmacy_sales_list():
     medicine_name = request.args.get("medicine_name")
     invoice_id = request.args.get("invoice_id")
     patient_id = request.args.get("patient_id")
-    return jsonify(
-        {
-            "sales": rows_to_dicts(
-                list_pharmacy_sales(
-                    medicine_name=medicine_name,
-                    invoice_id=invoice_id,
-                    patient_id=patient_id,
-                    hospital_id=current_hospital_id(),
-                )
-            )
-        }
+    sales = rows_to_dicts(
+        list_pharmacy_sales(
+            medicine_name=medicine_name,
+            invoice_id=invoice_id,
+            patient_id=patient_id,
+            hospital_id=current_hospital_id(),
+        )
     )
+    from shared.responses import paginate_collection
+    return paginate_collection(sales, "sales")
 
 
 @pharmacy_bp.get("/api/pharmacy/suppliers")
@@ -276,11 +274,54 @@ def create_prescription():
             parsed_meds = []
     else:
         medicines_json = __import__("json").dumps(medicines_json)
-    from utils.database import get_patient, add_visit_charge_to_invoice, create_pharmacy_prescription
+    from utils.database import get_patient, add_visit_charge_to_invoice, create_pharmacy_prescription, get_connection
 
     hospital_id = current_hospital_id()
     if not get_patient(patient_id, hospital_id=hospital_id):
         return jsonify({"error": "Patient not found"}), 404
+
+    visit = None
+    if str(appointment_id or "").isdigit():
+        with get_connection(autocommit=True) as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT patient_id, encounter_id FROM appointments WHERE id = ? AND hospital_id = ?", (appointment_id, hospital_id))
+            appointment = cur.fetchone()
+        if appointment:
+            if appointment["patient_id"] and str(appointment["patient_id"]) != str(patient_id):
+                return jsonify({"error": "Appointment does not belong to selected patient"}), 409
+            visit = appointment["encounter_id"]
+
+    # A doctor's prescription must have passed the SmartRx medication safety gate. A scanned paper prescription (doc_id) is exempt:
+    # there is no structured order to evaluate.
+    if not doc_id:
+        from modules.smartrx import clearance as smartrx_clearance
+
+        gate = smartrx_clearance.mode()
+        if gate != "off":
+            ok, why, evaluated = smartrx_clearance.verify(
+                payload.get("clearance_token"), hospital_id,
+                g.current_user.get("username") or g.current_user.get("id"), patient_id, visit=visit,
+            )
+            detail = None
+            if ok:
+                dispensed = [str((m or {}).get("name") or (m or {}).get("medicineName") or "") for m in parsed_meds if isinstance(m, dict)]
+                if len(dispensed) > len(evaluated):
+                    ok, why = False, "extra_medicines"    # more medicines than the check saw
+                else:
+                    missing = smartrx_clearance.uncovered(evaluated, [d for d in dispensed if d])
+                    if missing and smartrx_clearance.name_mode() != "off":
+                        if smartrx_clearance.name_mode() == "enforce":
+                            ok, why, detail = False, "medicine_not_checked", missing
+                        else:
+                            current_app.logger.warning("SmartRx clearance: %s not among the evaluated medicines (patient %s)", missing, patient_id)
+            if not ok:
+                if gate == "enforce":
+                    body = {"error": "smartrx_clearance_required", "reason": why,
+                            "message": "This prescription has not passed the SmartRx medication safety check."}
+                    if detail:
+                        body["medicines"] = detail
+                    return jsonify(body), 409
+                current_app.logger.warning("SmartRx clearance missing (%s) for patient %s; mode=warn", why, patient_id)
 
     invoice_id = None
     invoice_no = None

@@ -16,7 +16,7 @@ import { INSURANCE_PERMISSIONS, insuranceCan, type InsurancePermission } from ".
 import {
   BillingDatabase,
   isCashlessEligible,
-  type ClaimRecord,
+  type ClaimRecord, type TpaWorkflow,
 } from "./billingDb"
 import { PharmacyDatabase } from "./pharmacyDb"
 import { BedDatabase } from "./bedDb"
@@ -344,8 +344,8 @@ function deduplicateDischargeSummaryDocs(c: ComprehensiveClaimRecord): boolean {
 
 const STORAGE_KEY_CASES = "hospai_insurance_cases_v2"
 const STORAGE_KEY_SUPPRESSED_BILLS = "hospai_insurance_suppressed_billing_ids_v1"
-const DEFAULT_SUPPRESSED_BILLING_IDS = ["CLM-2026000014", "CLM-2026000011"]
-const SUPPRESSED_CASE_IDS = new Set(["CLM-2026-000014", "CLM-2026-000011"])
+const DEFAULT_SUPPRESSED_BILLING_IDS: string[] = []
+const SUPPRESSED_CASE_IDS = new Set<string>()
 const listeners = new Set<() => void>()
 
 function whoAmI(): { user: string; role: string; userId?: string } {
@@ -588,6 +588,9 @@ const PRE_FINAL: InsuranceClaimStatus[] = [
   "DRAFT", "ELIGIBILITY_PENDING", "ELIGIBLE", "PREAUTH_DRAFT", "PREAUTH_SUBMITTED",
   "PREAUTH_UNDER_REVIEW", "PREAUTH_QUERY", "PREAUTH_APPROVED", "TREATMENT_IN_PROGRESS", "DISCHARGE_INITIATED",
 ]
+
+/** `tpa.billedBy` on a bill the insurance engine stamped itself while generating the final bill. */
+const ENGINE_BILLED_BY = "Insurance Engine"
 
 export class InsuranceEngineService {
   private static getItem<T>(key: string, fallback: T): T {
@@ -1250,7 +1253,7 @@ export class InsuranceEngineService {
       // The IP counter handed the final bill to insurance. The case moves on only if it is
       // really at discharge; otherwise it stays where it is (eligibility / pre-auth /
       // treatment still have to be completed) and the hand-over is noted once.
-      if (b.tpa?.billedAt && PRE_FINAL.includes(c.status)) {
+      if (b.tpa?.billedAt && b.tpa.billedBy !== ENGINE_BILLED_BY && PRE_FINAL.includes(c.status)) {
         if (c.status === "DISCHARGE_INITIATED") {
           this.move(c, "FINAL_BILL_READY", "Final bill handed over by the IP billing counter")
           this.ensureDischargeDocs(c)
@@ -2489,7 +2492,7 @@ export class InsuranceEngineService {
         const admStr = occupiedBed.admission_date || occupiedBed.allocated_at || c.admissionDate || c.createdAt
         const admTime = admStr ? new Date(admStr).getTime() : Date.now()
         const days = Math.max(1, Math.ceil((Date.now() - admTime) / (1000 * 60 * 60 * 24)))
-        const rate = occupiedBed.daily_rate || 2500
+        const rate = occupiedBed.daily_rate || 0
         const roomTotal = occupiedBed.room_charges_so_far || days * rate
         if (roomTotal <= 0) continue
 
@@ -2897,17 +2900,17 @@ export class InsuranceEngineService {
           bill.invoiceNo = invoiceNo
           bill.totalAmount = ledger.totalBilledAmount
           bill.patientPortion = ledger.patientShare
-          if (!bill.tpa) {
-            bill.tpa = {
-              preAuthRequested: c.preAuth?.requestedAmount || 0,
-              preAuthSanctioned: c.preAuth?.approvedAmount || 0,
-              claimAmount: ledger.insuranceShare,
-              status: "Draft",
-            }
+          const tpa: TpaWorkflow = bill.tpa ?? {
+            preAuthRequested: c.preAuth?.requestedAmount || 0,
+            preAuthSanctioned: c.preAuth?.approvedAmount || 0,
           }
-          bill.tpa.claimAmount = ledger.insuranceShare
-          bill.tpa.billedAt = nowIso()
-          bill.tpa.billedBy = "Insurance Engine"
+          bill.tpa = tpa
+          tpa.claimAmount = ledger.insuranceShare
+          if (!tpa.billedAt) {
+            // our own stamp, not a counter hand-over: the sync below must not treat it as one
+            tpa.billedAt = nowIso()
+            tpa.billedBy = ENGINE_BILLED_BY
+          }
           BillingDatabase.updateClaim(bill.id, bill)
         }
       }

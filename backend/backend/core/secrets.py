@@ -13,27 +13,30 @@ import os
 
 from cryptography.fernet import Fernet, InvalidToken
 
-_fernet = None
-_fernet_checked = False
+_cached_key = None
+_cached_fernet = None
 
 
 def _get_fernet():
-    global _fernet, _fernet_checked
-    if _fernet_checked:
-        return _fernet
-    _fernet_checked = True
-    key = os.getenv("SETTINGS_ENCRYPTION_KEY") or "ixfOndN8Wn_u8QHpTa4F5G9vMME0X2PcyheZG6rOix8="
+    global _cached_key, _cached_fernet
+    key = (os.getenv("SETTINGS_ENCRYPTION_KEY") or "").strip()
     if not key:
+        _cached_key = None
+        _cached_fernet = None
         return None
+    if _cached_key == key and _cached_fernet is not None:
+        return _cached_fernet
     try:
-        _fernet = Fernet(key.encode())
+        fernet = Fernet(key.encode())
     except Exception as exc:
         raise RuntimeError(
             "SETTINGS_ENCRYPTION_KEY is set but isn't a valid Fernet key. "
             "Generate one with: python -c \"from cryptography.fernet import "
             "Fernet; print(Fernet.generate_key().decode())\""
         ) from exc
-    return _fernet
+    _cached_key = key
+    _cached_fernet = fernet
+    return _cached_fernet
 
 
 def encryption_configured() -> bool:

@@ -29,6 +29,8 @@ export function useSmartRx(patient: SmartRxPatient | null, medications: Medicati
   const sequence = useRef(0)
   const signature = useMemo(() => (patient ? requestSignature(patient, medications) : ""), [patient, medications])
   const hasItems = !!patient && medicationItems(medications).length > 0
+  const visit = `${patient?.patientId ?? ""}|${patient?.encounterId ?? ""}`
+  const shownVisit = useRef(visit)
 
   const run = useCallback(
     async (target: SmartRxPatient, meds: MedicationLine[], sig: string): Promise<SmartRxOutcome> => {
@@ -51,8 +53,13 @@ export function useSmartRx(patient: SmartRxPatient | null, medications: Medicati
   )
 
   useEffect(() => {
+    // An answer still on its way for the previous inputs is dropped, and another patient's findings are never kept on screen.
+    sequence.current++
+    if (shownVisit.current !== visit) {
+      shownVisit.current = visit
+      setState({ status: "idle" })
+    }
     if (!enabled || !patient || !hasItems) {
-      sequence.current++
       setState({ status: "idle" })
       return
     }
@@ -61,7 +68,7 @@ export function useSmartRx(patient: SmartRxPatient | null, medications: Medicati
     return () => clearTimeout(timer)
     // `signature` captures every input that matters; `patient`/`medications` are read from the same render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [signature, enabled, hasItems, debounceMs])
+  }, [signature, visit, enabled, hasItems, debounceMs])
 
   /** Check an exact prescription right now (used just before sending). Reuses a current answer instead of asking twice. */
   const evaluateNow = useCallback(

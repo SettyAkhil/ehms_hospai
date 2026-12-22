@@ -16,7 +16,7 @@ export function isAdminProfile(profile) {
   if (!profile) return false
   const t = String(profile.user_type || "").toLowerCase()
   const r = String(profile.role_key || profile.role || "").toUpperCase()
-  return t === "admin" || r === "ROLE_ADMIN" || String(profile.username || "").toLowerCase() === "admin"
+  return t === "admin" || r === "ROLE_ADMIN" || r === "ROLE_SUPERADMIN"
 }
 
 function allowed(profile, key, mode) {

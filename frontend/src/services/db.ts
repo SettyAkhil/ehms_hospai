@@ -1461,6 +1461,7 @@ class HospitalDatabase {
   ): DBOPEncounter | undefined {
     const existing = this.getEncounters().find((e) => e.id === id)
     if (!existing) return undefined
+    if (isHeldForPayment(existing)) return existing // consultation fee not paid yet
     const now = new Date().toLocaleTimeString([], {
       hour: "2-digit",
       minute: "2-digit",
@@ -1955,6 +1956,23 @@ class HospitalDatabase {
               fix.paymentHold = true
             }
 
+            // The nurse's reading and the complaint are taken at other desks after this browser first saw the visit. The server holds
+            // them, so a visit this browser already has must still pick them up (they used to arrive only when the visit was first created).
+            const serverVitals = serverQueueVitals(item.vitals)
+            if (serverVitals && !hasRecordedVitals(existing.vitals, existing.timestamps)) {
+              fix.vitals = serverVitals
+              fix.timestamps = {
+                ...existing.timestamps,
+                vitalsRecorded: item.vitals.recorded_at || new Date().toISOString(),
+                ...(item.vitals.recorded_by ? { vitalsBy: item.vitals.recorded_by } : {}),
+              } as any
+            }
+            const serverComplaint = String(item.chief_complaint || "").trim()
+            if (serverComplaint && isPlaceholderComplaint(existing.chiefComplaint) && serverComplaint !== existing.chiefComplaint) {
+              fix.chiefComplaint = serverComplaint
+              fix.symptoms = [serverComplaint]
+            }
+
             if ((existing as any).assignedDoctor !== newDoc || existing.status !== newStatus || Object.keys(fix).length) {
               encounters[existingIndex] = {
                 ...existing,
@@ -1998,8 +2016,9 @@ class HospitalDatabase {
               date: itemDateStr,
               createdAt: itemDateIso,
               registrationTime: itemTimeStr,
-              chiefComplaint: item.chief_complaint || "OP Visit",
-              symptoms: item.chief_complaint ? [item.chief_complaint] : ["General Consultation"],
+              // Only what was recorded: an unrecorded complaint stays blank ("No chief complaint recorded") and is filled in when it arrives.
+              chiefComplaint: String(item.chief_complaint || "").trim(),
+              symptoms: item.chief_complaint ? [item.chief_complaint] : [],
               aiSpecialty: item.department || "General Medicine",
               assignedDoctor: serverDoctor,
               doctorAssigned: serverDoctor,
@@ -2030,14 +2049,7 @@ class HospitalDatabase {
                 arrival: itemDateIso,
                 registration: itemDateIso,
               },
-              vitals: item.vitals && (item.vitals.bp || item.vitals.pulse || item.vitals.temperature || item.vitals.spo2 || item.vitals.weight) ? {
-                bp: item.vitals.bp || "",
-                pulse: item.vitals.pulse ? String(item.vitals.pulse) : "",
-                temp: item.vitals.temperature ? String(item.vitals.temperature) : "",
-                spo2: item.vitals.spo2 ? String(item.vitals.spo2) : "",
-                weight: item.vitals.weight ? String(item.vitals.weight) : "",
-                notes: item.vitals.notes || "",
-              } : undefined,
+              vitals: serverQueueVitals(item.vitals),
             } as any
             encounters.unshift(newEnc)
             if (item.patient_id && !this.getPatientByUmr(item.patient_id)) {
@@ -2069,6 +2081,19 @@ class HospitalDatabase {
       // Best-effort sync
     }
   }
+}
+
+/** The vitals a queue row carries (the nurse's latest reading), in the encounter's shape; undefined when nothing was recorded. */
+function serverQueueVitals(v: any): DBOPEncounter["vitals"] | undefined {
+  if (!v || !(v.bp || v.pulse || v.temperature || v.spo2 || v.weight)) return undefined
+  const text = (x: unknown) => (x === null || x === undefined || x === "" ? "" : String(x))
+  return { bp: text(v.bp), pulse: text(v.pulse), temp: text(v.temperature), spo2: text(v.spo2), weight: text(v.weight), notes: text(v.notes) } as DBOPEncounter["vitals"]
+}
+
+/** True for a complaint that is empty or one of the stand-ins older versions wrote when none was recorded. */
+function isPlaceholderComplaint(c: unknown): boolean {
+  const t = String(c || "").trim().toLowerCase()
+  return !t || t === "op visit" || t === "revisit consultation" || t === "general consultation"
 }
 
 export const db = new HospitalDatabase()

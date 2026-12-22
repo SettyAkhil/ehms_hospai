@@ -1,6 +1,6 @@
-import { correctWord, type Lexicon } from "./engine"
-import { isEligibleField } from "./fieldPolicy"
-import { loadLexicon } from "./dictionary"
+import { correctDrugWord, correctWord, type Lexicon } from "./engine"
+import { fieldKind } from "./fieldPolicy"
+import { addInventoryWords, loadInventoryNames, loadLexicon } from "./dictionary"
 
 /**
  * Application-wide auto-correct. One capture-phase listener on the document, so every current and future text box is covered without
@@ -15,6 +15,8 @@ const WORD_START_OK = /[\s(["“]/
 interface Env {
   document: Document
   getLexicon: () => Promise<Lexicon | null>
+  /** The hospital's own medicine names, read again whenever the pharmacy data changes. */
+  getInventoryNames?: () => Promise<string[]>
 }
 
 interface LastCorrection {
@@ -40,14 +42,22 @@ function replaceRange(env: Env, field: HTMLInputElement | HTMLTextAreaElement, s
   }
 }
 
-export function installAutoCorrect(env: Env = { document, getLexicon: loadLexicon }): () => void {
+export function installAutoCorrect(env: Env = { document, getLexicon: loadLexicon, getInventoryNames: loadInventoryNames }): () => void {
   const doc = env.document
+  const registry = doc.defaultView as (Window & { __hospaiAutoCorrectOff?: () => void }) | null
+  registry?.__hospaiAutoCorrectOff?.()                                    // a hot reload or second install replaces the old listeners, never doubles them
   let lexicon: Lexicon | null = null
   let busy = false
   let last: LastCorrection | null = null
 
+  const refreshInventory = () => {
+    if (lexicon && env.getInventoryNames) void env.getInventoryNames().then((names) => lexicon && addInventoryWords(lexicon, names))
+  }
+
   const onFocus = (event: Event) => {
-    if (!lexicon && isEligibleField(event.target as Element)) void env.getLexicon().then((lex) => (lexicon = lex))
+    if (!fieldKind(event.target as Element)) return
+    if (!lexicon) void env.getLexicon().then((lex) => { lexicon = lex; refreshInventory() })
+    else refreshInventory()                                              // stock added since the last focus
   }
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -63,6 +73,7 @@ export function installAutoCorrect(env: Env = { document, getLexicon: loadLexico
     if (caret !== field.selectionEnd || caret !== end || field.value.slice(undo.start, end) !== undo.replacement + undo.delimiter) return
     event.preventDefault()
     lexicon?.ignore.add(undo.original)
+    lexicon?.ignore.add(undo.original.toLowerCase())
     busy = true
     try {
       replaceRange(env, field, undo.start, end, undo.original + undo.delimiter)
@@ -77,7 +88,7 @@ export function installAutoCorrect(env: Env = { document, getLexicon: loadLexico
     if (e.isComposing) return
     const field = e.target as HTMLInputElement | HTMLTextAreaElement
     const delimiter = e.inputType === "insertLineBreak" ? "\n" : e.inputType === "insertText" && e.data && DELIMITERS.has(e.data) ? e.data : null
-    if (!delimiter || !isEligibleField(field)) {
+    if (!delimiter || !fieldKind(field)) {
       last = null
       return
     }
@@ -88,7 +99,17 @@ export function installAutoCorrect(env: Env = { document, getLexicon: loadLexico
     if (!match) return
     const start = caret - 1 - match[0].length
     if (start > 0 && !WORD_START_OK.test(before[start - 1])) return      // inside an email, path, code, hyphenated or numbered token
-    const replacement = correctWord(match[0], lexicon)
+    const medicine = fieldKind(field) === "medicine"
+    // A single-line medicine box holds only drug names: drug match first. A multi-line sheet mixes prose ("patint complaning") with drugs,
+    // so ordinary words are fixed first and a drug match is only the fallback; otherwise "patint" would become some obscure brand.
+    const sentenceStart = /(^|[\n.!?:;]\s*|^\s*[-*•\d.)]+\s*)$/.test(before.slice(0, start)) || before.slice(0, start).trim() === ""
+    const afterTitle = /\b(dr|mr|mrs|ms|miss|prof|smt|shri|sri|master|baby|capt|col|maj)\.?\s*$/i.test(before.slice(0, start))   // "Dr. Ramesh": a name, never a typo
+    const opts = { sentenceStart: sentenceStart && !afterTitle }
+    const replacement = !medicine
+      ? correctWord(match[0], lexicon, opts)
+      : field.tagName === "TEXTAREA"
+        ? correctWord(match[0], lexicon, opts) ?? correctDrugWord(match[0], lexicon)
+        : correctDrugWord(match[0], lexicon) ?? correctWord(match[0], lexicon, opts)
     if (!replacement) return
 
     busy = true
@@ -102,12 +123,18 @@ export function installAutoCorrect(env: Env = { document, getLexicon: loadLexico
     last = { field, start, replacement, original: match[0], delimiter }
   }
 
+  // Load the dictionaries as soon as the app is idle, not on first focus: the first words typed in a session are corrected too.
+  void env.getLexicon().then((lex) => { lexicon ||= lex; refreshInventory() })
+
   doc.addEventListener("focusin", onFocus, true)
   doc.addEventListener("keydown", onKeyDown as EventListener, true)
   doc.addEventListener("input", onInput, true)
-  return () => {
+  const off = () => {
     doc.removeEventListener("focusin", onFocus, true)
     doc.removeEventListener("keydown", onKeyDown as EventListener, true)
     doc.removeEventListener("input", onInput, true)
+    if (registry && registry.__hospaiAutoCorrectOff === off) registry.__hospaiAutoCorrectOff = undefined
   }
+  if (registry) registry.__hospaiAutoCorrectOff = off
+  return off
 }

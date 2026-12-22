@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "smartrx_pipeline"))
 
 from modules.smartrx import context as context_mod, engine, knowledge, resolver  # noqa: E402
-from test_smartrx_api import authed, client, db, owner_cursor  # noqa: E402,F401  (fixtures)
+from test_smartrx_api import authed, client, db, owner_cursor, purge_interventions  # noqa: E402,F401  (fixtures)
 
 import audit_retention  # noqa: E402
 
@@ -18,10 +18,11 @@ TAG = "P4-TEST"
 
 
 @pytest.fixture
-def clean(db):
+def clean(db, owner_cursor):
     cur, _ = db
     knowledge.reset_cache()
     def wipe():
+        purge_interventions(owner_cursor, f"{TAG}%")
         for t in ("evaluation_log", "alert_override"):
             cur.execute(f"DELETE FROM smartrx.{t} WHERE patient_id LIKE '{TAG}%'")
         cur.execute("DELETE FROM smartrx.dose_limit WHERE note = 'TEST-FIXTURE'")
@@ -142,9 +143,11 @@ def test_metrics_are_for_reviewers_and_scoped_to_the_hospital(client, monkeypatc
 @pytest.fixture
 def owner_clean(owner_cursor):
     """Retention is the owner's maintenance job, so these tests run it (and set up its rows) as the owner."""
+    purge_interventions(owner_cursor, f"{TAG}%")
     for t in ("evaluation_log", "alert_override"):
         owner_cursor.execute(f"DELETE FROM smartrx.{t} WHERE patient_id LIKE '{TAG}%'")
     yield owner_cursor
+    purge_interventions(owner_cursor, f"{TAG}%")
     for t in ("evaluation_log", "alert_override"):
         owner_cursor.execute(f"DELETE FROM smartrx.{t} WHERE patient_id LIKE '{TAG}%'")
 

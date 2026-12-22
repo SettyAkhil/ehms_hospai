@@ -97,6 +97,16 @@ def owner_cursor():
     conn.close()
 
 
+def purge_interventions(owner_cur, like):
+    """The intervention audit log is append-only for everyone. Tests that post overrides leave rows in it, so the table owner lifts
+    the guard for one statement to remove only the test rows (matched by patient id), and always puts it back."""
+    owner_cur.execute("ALTER TABLE smartrx.intervention_audit_log DISABLE TRIGGER trg_intervention_audit_immutable")
+    try:
+        owner_cur.execute("DELETE FROM smartrx.intervention_audit_log WHERE patient_id LIKE %s", (like,))
+    finally:
+        owner_cur.execute("ALTER TABLE smartrx.intervention_audit_log ENABLE TRIGGER trg_intervention_audit_immutable")
+
+
 def as_hospital(cur, hospital_id):
     """Make a direct connection act for another hospital (row-level security reads this setting)."""
     cur.execute("SELECT set_config('app.current_hospital_id', %s, false)", (str(hospital_id),))

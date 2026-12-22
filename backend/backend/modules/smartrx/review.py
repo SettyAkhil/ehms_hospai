@@ -18,8 +18,9 @@ SEVERITIES = ("critical", "warning", "info")
 NOT_A_PERSON = re.compile(r"\b(claude|chatgpt|gpt|copilot|assistant|ai|bot|auto|automated|system|script)\b", re.I)
 INDIA_ONLY_KINDS = ("clinical_rule", "antibiotic_policy", "treatment_option")      # treatment content: foreign sources never decide it
 RULE_CATEGORIES = ("RENAL_CONTRAINDICATION", "RENAL_DOSE_REDUCTION", "LAB_CONTRAINDICATION", "PREGNANCY_CONTRAINDICATION",
-                   "HIGH_ALERT_MEDICATION", "ANTIMICROBIAL_STEWARDSHIP")
-ENGINE_PARAMETERS = ("egfr", "pregnancy status", "serum potassium", "alt", "ast", "qtc", "classification", "duration", "route", "dosage form")
+                   "HIGH_ALERT_MEDICATION", "ANTIMICROBIAL_STEWARDSHIP", "VITAL_CAUTION")
+ENGINE_PARAMETERS = ("egfr", "pregnancy status", "serum potassium", "alt", "ast", "qtc", "classification", "duration", "route", "dosage form",
+                     "systolic bp", "diastolic bp", "pulse", "spo2", "temperature", "respiratory rate")
 CITATION = ["source_id", "source_page", "source_quote", "extracted_by"]
 
 KINDS = {

@@ -34,17 +34,17 @@ export default function PacuRecoveryView({
 
   const selectedCase = cases.find((c) => c.id === selectedCaseId) || pacuCases[0] || cases[0]
 
-  // Interactive Aldrete state for selected case
-  const [activity, setActivity] = useState<number>(selectedCase?.recoveryAldrete?.aldreteScore?.activity ?? 2)
-  const [respiration, setRespiration] = useState<number>(selectedCase?.recoveryAldrete?.aldreteScore?.respiration ?? 2)
-  const [circulation, setCirculation] = useState<number>(selectedCase?.recoveryAldrete?.aldreteScore?.circulation ?? 2)
-  const [consciousness, setConsciousness] = useState<number>(selectedCase?.recoveryAldrete?.aldreteScore?.consciousness ?? 2)
-  const [o2Sat, setO2Sat] = useState<number>(selectedCase?.recoveryAldrete?.aldreteScore?.o2Saturation ?? 1)
+  // Interactive Aldrete state for selected case (0 until clinician scores)
+  const [activity, setActivity] = useState<number>(selectedCase?.recoveryAldrete?.aldreteScore?.activity ?? 0)
+  const [respiration, setRespiration] = useState<number>(selectedCase?.recoveryAldrete?.aldreteScore?.respiration ?? 0)
+  const [circulation, setCirculation] = useState<number>(selectedCase?.recoveryAldrete?.aldreteScore?.circulation ?? 0)
+  const [consciousness, setConsciousness] = useState<number>(selectedCase?.recoveryAldrete?.aldreteScore?.consciousness ?? 0)
+  const [o2Sat, setO2Sat] = useState<number>(selectedCase?.recoveryAldrete?.aldreteScore?.o2Saturation ?? 0)
 
   // Pain & PONV state
-  const [painScore, setPainScore] = useState<number>(2)
+  const [painScore, setPainScore] = useState<number>(0)
   const [nauseaStatus, setNauseaStatus] = useState<"None" | "Mild" | "Severe">("None")
-  const [drainOutput, setDrainOutput] = useState<number>(25)
+  const [drainOutput, setDrainOutput] = useState<number>(0)
   const [dressingStatus, setDressingStatus] = useState<"Dry & Intact" | "Mild Serosanguinous" | "Soaked">("Dry & Intact")
 
   const totalAldrete = activity + respiration + circulation + consciousness + o2Sat
@@ -53,11 +53,11 @@ export default function PacuRecoveryView({
   React.useEffect(() => {
     if (selectedCase?.recoveryAldrete?.aldreteScore) {
       const s = selectedCase.recoveryAldrete.aldreteScore
-      setActivity(s.activity ?? 2)
-      setRespiration(s.respiration ?? 2)
-      setCirculation(s.circulation ?? 2)
-      setConsciousness(s.consciousness ?? 2)
-      setO2Sat(s.o2Saturation ?? 2)
+      setActivity(s.activity ?? 0)
+      setRespiration(s.respiration ?? 0)
+      setCirculation(s.circulation ?? 0)
+      setConsciousness(s.consciousness ?? 0)
+      setO2Sat(s.o2Saturation ?? 0)
       const anyRec = selectedCase.recoveryAldrete as any
       if (anyRec.painScoreVas !== undefined) {
         setPainScore(anyRec.painScoreVas)
@@ -83,12 +83,12 @@ export default function PacuRecoveryView({
         totalScore: totalAldrete,
       },
       vitals: {
-        bp: "124/80",
-        hr: 76,
-        spo2: o2Sat === 2 ? 99 : 95,
+        bp: selectedCase.recoveryAldrete?.vitals?.bp || "",
+        hr: selectedCase.recoveryAldrete?.vitals?.hr ?? 0,
+        spo2: selectedCase.recoveryAldrete?.vitals?.spo2 ?? 0,
       },
       dischargeStatus: isCleared ? "Cleared for Ward" : "In PACU",
-      wardHandoverNurse: "RN Brenda (PACU)",
+      wardHandoverNurse: selectedCase.recoveryAldrete?.wardHandoverNurse || "",
       dischargedBy: selectedCase.anesthesiologist || "",
     }
     try {

@@ -1,87 +1,86 @@
-# EHMS - Enterprise Hospital Management System
+# EHMS — Universal Hospital Management System (UHMS)
 
-> **Latest Updates (2026-11-11):** See [`UPDATED_FILES_README.md`](UPDATED_FILES_README.md) for the complete categorized list of all 53 updated files, bug fixes, and verification status. See also [`CHANGES_2026-11-11.md`](CHANGES_2026-11-11.md) and [`FIXES_AND_TODO.md`](FIXES_AND_TODO.md).
+Hospital management system: patient registration, OP, ER, IP, ICU, OT, beds, lab, radiology, pharmacy,
+billing, insurance, HR & workforce, reports, AI assistance (OCR, summaries, speech-to-text, prescription
+reading) and SmartRx prescription-safety checks.
 
-| Folder | What it is |
+| Document | For |
 |---|---|
-| `backend/backend` | Flask API (patients, OP/ER/IP, beds, billing, lab, radiology, pharmacy, insurance, HR, reports). One process, PostgreSQL. |
-| `backend/hr-api` | Separate HR service (optional; own database and migrations). |
-| `frontend` | React app + the **production web server** (`server/prod.mjs`): static files, shared live-data sync, API proxy. |
-| `ocr-frontend` | Embedded Keppler OCR screens, served at `/keppler-ocr`. |
-| `ocr-backend` | OCR / document-AI service (needs model servers; the screens fall back to built-in sample answers without it). |
-| `deploy` | Dockerfiles, `docker-compose.yml`, `.env.example`. |
+| **This README** | What the system is, how it is architected, built, and deployed |
+| [DEVELOPER_RUNBOOK.md](DEVELOPER_RUNBOOK.md) | Running the code on a developer's own machine |
+| [CODING_RULES.md](CODING_RULES.md) | **Mandatory** rules for every change and every push |
+| [CHANGES.md](CHANGES.md) | What the latest change set did and why |
+| [docs/ONBOARDING.md](docs/ONBOARDING.md) | Local dev setup, test suites, and adding modules |
+| [docs/mfa-api.md](docs/mfa-api.md) | TOTP MFA API contract |
+| [docs/migrations.md](docs/migrations.md) | Alembic migrations and expand/contract rules |
+
+---
+
+## Architecture
 
 ```
-browser ──https──> web (Node, :8443) ──/hms-api──> backend (gunicorn, :8010) ──> PostgreSQL
-                     │  static app, /sync-api (shared live data), /keppler-ocr
+users ─HTTPS─▶ edge proxy ─HTTP, LAN─▶ uhms-proxy (nginx, :8095)
+                                              │   the only published port
+            ┌─────────────────┬──────────────────┬───────┼────────────────┬──────────────────┐
+            ▼                 ▼                  ▼       ▼                ▼                  ▼
+      HMS web app       OCR web app        hms-backend  hr-api        ocr-api           sync-server
+       (static /)    (static /keppler-ocr/)  (Flask)   (FastAPI)     (FastAPI)          (Node)
+                                             │  hms-worker │ hr-worker  │ ocr-worker
+                                             ▼             ▼            ▼   + qdrant
+                                        hms-postgres   hr-postgres  ocr-postgres       redis (shared)
+
+  AI model servers on the LAN (called by name):  gpu-server:8700 vLLM qwen3-vl-8b
+                                                 gpu-server:8701 embeddings qwen3-embedding-0.6b
+                                                 whisper-server:8001 Whisper large-v3
 ```
 
-## Deploy (Docker)
+### URL Paths (All on One Site)
 
-```bash
-cp deploy/.env.example deploy/.env        # fill in every value
-docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
+| Path | Goes to |
+|---|---|
+| `/` | HMS web app |
+| `/keppler-ocr/` | OCR web app |
+| `/hms-api/api/v1/...` | `hr-api` (HR & workforce) |
+| `/hms-api/...` | `hms-backend` (Flask API) |
+| `/api/v1/...` | `ocr-backend` (FastAPI) |
+| `/sync-api/...`, `/vllm-api/...`, `/app-config.json` | `sync-server` (Node) |
+
+Sign-in is the HMS login everywhere: `hr-api`, `ocr-backend`, and `sync-server` verify the HMS session with
+`hms-backend`. OCR access requires the **Hosp AI** module on the user's account.
+
+---
+
+## Repository Layout
+
+All existing codebases are preserved without deletion:
+
+```
+ehms/
+├── frontend/               HMS web app (React 19, TypeScript, Vite) → built to dist/
+│   └── server/             Node production/sync server (shared live data, /hms-api proxy, AI proxy)
+├── backend/
+│   ├── backend/            HMS API (Flask) + Celery worker; SmartRx data and loader (hms-backend)
+│   └── hr-api/             HR API (FastAPI) + Celery worker/scheduler
+├── ocr-frontend/           OCR web app (React, Vite)
+├── ocr-backend/            OCR API (FastAPI) + Celery worker (CPU models)
+├── deploy/                 Docker Compose, Dockerfiles, nginx, PostgreSQL RLS, .env.prod.example
+└── docs/                   Developer guides, API contracts, archived notes (docs/notes/)
 ```
 
-Put TLS in front of the `web` service (reverse proxy, load balancer or a Cloudflare tunnel). Only `web` is
-published; the database and backend are private to the compose network.
+| Codebase | Language | Production Service | Database |
+|---|---|---|---|
+| `frontend` (UI) | TypeScript, React 19, Vite | Static files in proxy | None |
+| `frontend/server` (`sync-server`) | Node 22 | `uhms-sync-server` | File store + session check |
+| `backend/backend` (`hms-backend`) | Python 3.12, Flask | `uhms-hms-backend`, `uhms-hms-worker` | `hms-postgres` |
+| `backend/hr-api` | Python 3.12, FastAPI | `uhms-hr-api`, `uhms-hr-worker` | `hr-postgres` |
+| `ocr-frontend` | TypeScript, React 19, Vite | Static files in proxy | None |
+| `ocr-backend` | Python 3.11, FastAPI | `uhms-ocr-api`, `uhms-ocr-worker` | `ocr-postgres` + `qdrant` |
 
-First sign-in: user `admin`, the password you set in `INITIAL_ADMIN_PASSWORD`. Change it immediately, then
-create doctors and staff in Administration.
+---
 
-### What production mode enforces
-* `APP_ENV=production` makes the backend **refuse to start** without `SESSION_PEPPER` (16+ chars),
-  `SESSION_COOKIE_SECURE=true` and `DATABASE_URL`.
-* There is no built-in admin password: the first administrator is created only if `INITIAL_ADMIN_PASSWORD` is set.
-* Timestamps are stored and served in UTC and shown in IST by the screens; the database session is pinned to UTC.
-* The web server sends no-cache for `index.html` and immutable caching for hashed assets, so a release is picked
-  up by open tabs (and the app reloads itself if an old tab asks for a replaced file).
+## Production Safety & Deployment
 
-## Run without Docker
-
-```bash
-# backend (Python 3.12)
-cd backend/backend && pip install -r requirements.txt
-APP_ENV=production DATABASE_URL=postgresql://... SESSION_PEPPER=... SESSION_COOKIE_SECURE=true \
-  INITIAL_ADMIN_PASSWORD=... TRUST_PROXY=true gunicorn --preload -b 0.0.0.0:8010 -w 3 --threads 8 app:app
-
-# web
-cd frontend && npm ci && npm run build
-cd ../ocr-frontend && npm ci && npm run build            # optional
-cd ../frontend && PUBLIC_APP_URL=https://your.host TRUST_PROXY=true npm start
-```
-
-Local development: `cd frontend && npm run dev` (Vite, proxies `/hms-api` to the backend on :8010).
-Windows quick start with a public test link: `powershell -ExecutionPolicy Bypass -File .\start-team-test.ps1`.
-
-## Configuration
-
-| Variable | Service | Purpose |
-|---|---|---|
-| `DATABASE_URL` | backend | PostgreSQL connection string |
-| `SESSION_PEPPER` | backend | secret mixed into session hashes (required in production) |
-| `SESSION_COOKIE_SECURE` | backend | `true` behind HTTPS |
-| `INITIAL_ADMIN_PASSWORD` | backend | creates the first `admin` account |
-| `PG_POOL_MIN` / `PG_POOL_MAX` | backend | per-worker DB pool; keep `workers x PG_POOL_MAX` under PostgreSQL `max_connections` |
-| `TRUST_PROXY` | backend, web | trust `X-Forwarded-*` from the proxy in front |
-| `BACKEND_URL` | web | where `/hms-api` is proxied (default `http://127.0.0.1:8010`) |
-| `PUBLIC_APP_URL` | web | public URL printed into patient-card QR codes |
-| `DATA_DIR` | web | where the shared live data is stored (a volume in Docker) |
-
-## Health and operations
-* Liveness: `GET /healthz` (web), `GET /hms-api/api/health` (backend).
-* Readiness: `GET /hms-api/api/ready` checks the database (and Redis if configured); 503 when degraded.
-* Tests: `python -m pytest backend/backend/tests` (every blueprint registered, naming), `cd frontend && npm run typecheck`.
-* Backups: `pg_dump` the database **and** back up the `webdata` volume (`sync-kv.json`, see below).
-
-## Known limitations (read before go-live)
-See `FIXES_AND_TODO.md` for the full list. The important ones:
-* **Shared live data** (OP queue, doctor workspace, lab, radiology, pharmacy, ER, beds, billing screens) still
-  lives in each browser's storage and is replicated between users by `server/sync` into one JSON file
-  (`DATA_DIR/sync-kv.json`). It is session-protected and merge-safe, but it is **not a database**: migrate those
-  stores into PostgreSQL before treating this as a system of record. Back the file up with the database.
-* The embedded OCR backend (`ocr-backend`) is not part of the compose stack; without it the OCR screens show
-  sample answers only.
-* `CELERY_TASK_ALWAYS_EAGER=true` runs background jobs inside the request; add a worker for long imports.
-* `docker compose` files were written but could not be exercised in the build environment; run
-  `docker compose config` and a trial deploy on a staging host first.
+- `APP_ENV=production` refuses to start unless `SESSION_PEPPER` (16+ chars), `SESSION_COOKIE_SECURE=true`, `DATABASE_URL`, and `SETTINGS_ENCRYPTION_KEY` (valid Fernet key) are set.
+- Database schema changes are versioned via Alembic (`backend/backend/migrations/`) followed by PostgreSQL Row-Level Security (`deploy/db/02_row_level_security.sql`).
+- Timestamps are stored and served in UTC and displayed in IST by the UI.
+- See [DEVELOPER_RUNBOOK.md](DEVELOPER_RUNBOOK.md) for local startup and [docs/ONBOARDING.md](docs/ONBOARDING.md) for test commands.

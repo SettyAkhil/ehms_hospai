@@ -1195,25 +1195,35 @@ interface StaffProfile {
   activeShift?: string
 }
 
-const DEFAULT_STAFF: StaffProfile = {
-  id: "ADM-001",
+const UNAUTHENTICATED_STAFF: StaffProfile = {
+  id: "",
 
-  name: "Hospital Administrator",
+  name: "",
 
-  role: "Admin",
+  role: "",
 
-  title: "Hospital Administrator",
+  title: "",
 
-  department: "Administration",
+  department: "",
 }
 
 function getRoleProfile(roleId: string, username?: string): StaffProfile {
+  const normalizedRole = String(roleId || "").trim().toUpperCase()
+  if (normalizedRole === "ROLE_ADMIN" || normalizedRole === "ROLE_SUPERADMIN") {
+    return {
+      id: "ADM-001",
+      name: username || "System Administrator",
+      role: normalizedRole,
+      title: "System Administrator",
+      department: "Administration",
+    }
+  }
   return {
-    id: "ADM-001",
-    name: "System Administrator",
-    role: "ROLE_ADMIN",
-    title: "System Administrator",
-    department: "Administration",
+    id: username || "",
+    name: username || "Hospital Staff",
+    role: normalizedRole || "ROLE_STAFF",
+    title: "Hospital Staff",
+    department: "Clinical Operations",
   }
 }
 
@@ -1263,11 +1273,11 @@ export default function App() {
   const publicPatientCode = patientCodeFromHash(routeHash)
   const isPublicPatientView = Boolean(publicCardToken || publicPatientCode)
 
-  const [userRole, setUserRole] = useState<string>("ROLE_ADMIN")
+  const [userRole, setUserRole] = useState<string>("")
 
   const [userPermissions, setUserPermissions] = useState<string[]>([])
 
-  const [activeStaff, setActiveStaff] = useState<StaffProfile>(DEFAULT_STAFF)
+  const [activeStaff, setActiveStaff] = useState<StaffProfile>(UNAUTHENTICATED_STAFF)
 
   // Set when a physician signs in: their portal is scoped to this one doctor.
   const [activeDoctor, setActiveDoctor] = useState<DoctorAccount | null>(null)
@@ -2452,7 +2462,7 @@ export default function App() {
                 } else {
                   const pat = db.getPatientByUmr(normalized)
                   if (pat) {
-                    const fallbackEnc: DBOPEncounter = {
+                    const fallbackEnc = {
                       id: `ENC-${pat.umr}`,
                       umr: pat.umr,
                       opNumber: "OP",
@@ -2469,7 +2479,7 @@ export default function App() {
                       status: "Registered",
                       isNew: false,
                       bloodGroup: pat.bloodGroup,
-                    }
+                    } as unknown as DBOPEncounter
                     setScannedJourneyEncounter(fallbackEnc)
                   } else {
                     window.open(patientPageUrl(codeOrEnc), "_blank")
@@ -2566,7 +2576,6 @@ export default function App() {
               <div className="w-full min-w-0 max-w-[420px] group">
                 <button
                   onClick={() => setCmdOpen(true)}
-                  aria-label="Search"
                   className="w-full relative flex items-center h-8 bg-white/5 hover:bg-white/10 border border-white/10 hover:border-white/20 rounded-lg text-left text-[12.5px] text-[#94A3B8] transition-all overflow-hidden cursor-pointer"
                 >
                   <span className="absolute left-2.5 text-[#64748B] group-hover:text-blue-400 transition-colors">
@@ -3335,7 +3344,7 @@ export default function App() {
                         closeMobileNav()
                         setCmdOpen(true)
                       }}
-                      className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded border border-white/10 text-[#64748B] hover:text-white hover:border-white/20 transition-colors text-[11.5px] cursor-pointer whitespace-nowrap"
+                      className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded border border-white/10 text-[#94A3B8] hover:text-white hover:border-white/20 transition-colors text-[11.5px] cursor-pointer whitespace-nowrap"
                     >
                       <Icon.Cmd />
                       <span>Command Palette</span>
@@ -3904,7 +3913,7 @@ export default function App() {
               )}
               {module === "patient_exp" && <PatientExperience />}
               {module === "patient_messages" && <PatientMessages />}
-              {(module === "doctor_workflow" || module === "doctor_portal" || module === "doctors_overview") &&
+              {(module === "doctor_workflow" || module === "doctor_portal" || (module as string) === "doctors_overview") &&
                 (isDoctorUser && !isSuperAdminUser && !userPermissions.includes("doctors_overview") && activeDoctor ? (
                   // Logged-in doctor only views and accesses their OWN individual workspace:
                   // Strictly scoped to this doctor with no ability to switch to other doctors or view other queues.

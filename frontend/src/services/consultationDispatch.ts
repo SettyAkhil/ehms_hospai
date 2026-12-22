@@ -114,10 +114,25 @@ function buildPharmacySummary(
   return parts.filter(Boolean).join(" · ")
 }
 
+/** Remember whether the server holds its own record of a prescription, so the pharmacist can see when it does not. */
+function markServerRecord(prescriptionId: string, record: { status: "recorded" | "refused" | "failed" | "not_sent"; id?: number; message?: string }) {
+  try {
+    const all = PharmacyDatabase.getPrescriptions()
+    if (!all.some((p) => p.id === prescriptionId)) return
+    PharmacyDatabase.savePrescriptions(
+      all.map((p) => (p.id === prescriptionId ? { ...p, serverRecord: { ...record, at: new Date().toISOString() } } : p)),
+    )
+  } catch (err) {
+    console.warn("Could not note the server record on the prescription:", err)
+  }
+}
+
 export function dispatchConsultation(
   record: ConsultationRecord,
   doctor: DoctorAccount,
   targets: DispatchTargets = {},
+  /** Signed SmartRx clearance from the server; the pharmacy API refuses a doctor's prescription without it. */
+  clearanceToken?: string,
 ): DispatchResult {
   const encounter =
     db.getEncounterById(record.encounterId) ||
@@ -263,12 +278,14 @@ export function dispatchConsultation(
           second: "2-digit",
           hour12: true,
         }),
-        prescribedAt: new Date().toLocaleTimeString("en-IN", {
-          hour: "2-digit",
-          minute: "2-digit",
-          second: "2-digit",
-          hour12: true,
-        }),
+        ...({
+          prescribedAt: new Date().toLocaleTimeString("en-IN", {
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            hour12: true,
+          }),
+        } as object),
         // A sheet that came in as an image was digitised by the AI split, so the
         // pharmacist is looking at machine-read text and should verify it against
         // the original -- which is what the OCR source type means in that queue.
@@ -299,21 +316,33 @@ export function dispatchConsultation(
       if (serverApptId != null && medications.length > 0) {
         const pricedMeds = items.map((it) => {
           const matchedMed = invMeds.find((m) => m.id === it.medicineId)
-          const batch = invBatches.find((b) => b.medicineId === it.medicineId && Number(b.stockQty || 0) > 0)
+          const batch = invBatches.find((b) => b.medicineId === it.medicineId && Number((b as { stockQty?: number; quantity?: number }).stockQty ?? (b as { quantity?: number }).quantity ?? 0) > 0)
           return {
             name: it.medicineName,
             quantity: it.quantity,
             unit_price: Number((batch as any)?.mrp ?? (batch as any)?.sellingPrice ?? (matchedMed as any)?.mrp ?? 0),
           }
         })
-        void apiFetch("/api/pharmacy/prescriptions", {
+        void apiFetch<{ prescription_id?: number }>("/api/pharmacy/prescriptions", {
           method: "POST",
           body: JSON.stringify({
             patient_id: encounter.umr,
             appointment_id: serverApptId,
             medicines_json: pricedMeds,
+            clearance_token: clearanceToken,
           }),
-        }).catch((err) => console.warn("Server pharmacy prescription sync failed:", err))
+        })
+          .then((res) => markServerRecord(prescription.id, { status: "recorded", id: res?.prescription_id }))
+          .catch((err) => {
+            console.warn("Server pharmacy prescription sync failed:", err)
+            const refused = err?.status === 409 || err?.payload?.error === "smartrx_clearance_required"
+            markServerRecord(prescription.id, {
+              status: refused ? "refused" : "failed",
+              message: err?.payload?.message || err?.message,
+            })
+          })
+      } else {
+        markServerRecord(prescription.id, { status: "not_sent", message: "Patient has no server appointment." })
       }
       handOff({
         to: "pharmacy",
@@ -374,7 +403,7 @@ export function dispatchConsultation(
             price,
             paymentStatus: "Payment Pending",
             paymentStatusDisplay: "PENDING",
-            isPaid: false,
+            ...({ isPaid: false } as object),
             indication: record.summary || record.diagnosis || "Doctor Consultation Order",
             technique: `Diagnostic ${modality} imaging scan`,
           })

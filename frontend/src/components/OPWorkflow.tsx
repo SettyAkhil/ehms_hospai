@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react"
+import React, { useState, useEffect, useRef } from "react"
 import DictationTextarea from "./voice/DictationTextarea"
 import { useLiveDoctorAvailability } from "../services/doctorLiveAvailability"
 import { opRegistrationFee, opConsultationFee } from "../services/opFees"
@@ -6,7 +6,7 @@ import { BillingDatabase } from "../services/billingDb"
 import { PriceMaster } from "../services/priceMaster"
 import { Icon } from "./icons"
 import { StatusBadge, Btn, Input } from "./shared"
-import { db, DBPatient, DBOPEncounter, hasRecordedVitals } from "../services/db"
+import { db, DBPatient, DBOPEncounter, hasRecordedVitals, isHeldForPayment } from "../services/db"
 import { getDoctorMaster, getBookableDoctors, getDoctorConsultationFee, availabilityOf, type MasterDoctor } from "../services/doctorMaster"
 import { HospAILogo } from "./HospAILogo"
 import { useBranding } from "./branding/DocumentBranding"
@@ -343,8 +343,9 @@ export default function OPWorkflow({
       toast.error("Please register the patient first.")
       return
     }
-    if (targetId) {
-      db.callToNurseStation(targetId, "OP Reception")
+    if (targetId && isHeldForPayment(db.callToNurseStation(targetId, "OP Reception"))) {
+      toast.error("Consultation fee not paid yet. Collect it at Billing before calling this patient.")
+      return
     }
     notifyPatientCalledToNurse(enc || patient, "OP Nurse Station", "Room 102")
     setDbEncounters(db.getEncounters())
@@ -977,7 +978,7 @@ export default function OPWorkflow({
             <h1 className="text-base font-semibold text-gray-900">
               Reception — Outpatient Desk
             </h1>
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-50 text-[#1B4FD8] border border-blue-200">
+            <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-blue-50 text-[#1B4FD8] border border-blue-200">
               Active OP Pathway
             </span>
           </div>
@@ -1187,7 +1188,7 @@ export default function OPWorkflow({
                     <div className="font-bold text-[13px] flex items-center gap-2">
                       <span>{notif.title}</span>
                       <span
-                        className={`text-[9.5px] font-mono font-bold px-1.5 py-0.5 rounded uppercase ${
+                        className={`text-[11px] font-mono font-bold px-1.5 py-0.5 rounded uppercase ${
                           notif.type === "doctor"
                             ? "bg-blue-800 text-blue-200"
                             : "bg-emerald-800 text-emerald-200"
@@ -1205,7 +1206,7 @@ export default function OPWorkflow({
                     <div className="text-[12px] text-slate-100 mt-2 bg-white/10 p-2.5 rounded leading-relaxed border border-white/10">
                       {notif.message}
                     </div>
-                    <div className="text-[10.5px] text-slate-400 mt-2 flex items-center justify-between">
+                    <div className="text-[11.5px] text-slate-400 mt-2 flex items-center justify-between">
                       <span className="flex items-center gap-1.5">
                         <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
                         Dispatched at {notif.timestamp}
@@ -1707,7 +1708,7 @@ export default function OPWorkflow({
                                     <div className="text-[13.5px] font-bold text-gray-900 flex items-center gap-2">
                                       <span>{doc.name}</span>
                                       <span
-                                        className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
+                                        className={`text-[11px] font-mono px-1.5 py-0.5 rounded border ${
                                           doc.gender === "Female"
                                             ? "bg-pink-50 text-pink-700 border-pink-200"
                                             : "bg-blue-50 text-blue-700 border-blue-200"
@@ -1724,7 +1725,7 @@ export default function OPWorkflow({
 
                                 <div className="flex flex-col items-end gap-1">
                                   <span
-                                    className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1 ${
+                                    className={`text-[11.5px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1 ${
                                       isAvailable
                                         ? "bg-green-100 text-green-800 border border-green-200"
                                         : "bg-amber-100 text-amber-800 border border-amber-200"
@@ -1745,7 +1746,7 @@ export default function OPWorkflow({
                               {/* Badges / Rationale */}
                               {isPrimaryMatch && (
                                 <div className="mb-2">
-                                  <span className="text-[10px] font-bold uppercase tracking-wider bg-gradient-to-r from-blue-600 to-indigo-600 text-white px-2 py-0.5 rounded shadow-xs">
+                                  <span className="text-[11px] font-bold uppercase tracking-wider bg-gradient-to-r from-blue-600 to-indigo-600 text-white px-2 py-0.5 rounded shadow-xs">
                                     ✨ AI Recommended Match (Shortest Queue)
                                   </span>
                                 </div>
@@ -1754,7 +1755,7 @@ export default function OPWorkflow({
                               {/* Availability Details Grid */}
                               <div className="grid grid-cols-3 gap-2 bg-slate-50 p-2.5 rounded border border-slate-200 text-[11px] text-[#475569] mt-2">
                                 <div>
-                                  <span className="text-[#64748B] block text-[9.5px] uppercase font-bold">
+                                  <span className="text-[#64748B] block text-[11px] uppercase font-bold">
                                     Room
                                   </span>
                                   <strong className="text-gray-900 font-semibold">
@@ -1762,7 +1763,7 @@ export default function OPWorkflow({
                                   </strong>
                                 </div>
                                 <div>
-                                  <span className="text-[#64748B] block text-[9.5px] uppercase font-bold">
+                                  <span className="text-[#64748B] block text-[11px] uppercase font-bold">
                                     Queue Workload
                                   </span>
                                   <strong
@@ -1776,7 +1777,7 @@ export default function OPWorkflow({
                                   </strong>
                                 </div>
                                 <div>
-                                  <span className="text-[#64748B] block text-[9.5px] uppercase font-bold">
+                                  <span className="text-[#64748B] block text-[11px] uppercase font-bold">
                                     Next Slot
                                   </span>
                                   <strong className="text-gray-900 font-semibold">
@@ -1906,7 +1907,7 @@ export default function OPWorkflow({
                       <div>
                         <div className="font-bold text-[15px] text-[#166534] flex items-center gap-2 flex-wrap">
                           <span>Doctor appointment booked</span>
-                          <span className="text-[10.5px] font-mono font-bold bg-[#16A34A] text-white px-2 py-0.5 rounded">
+                          <span className="text-[11.5px] font-mono font-bold bg-[#16A34A] text-white px-2 py-0.5 rounded">
                             CONFIRMED &amp; DISPATCHED TO DOCTOR PORTAL
                           </span>
                         </div>
@@ -1950,7 +1951,7 @@ export default function OPWorkflow({
                   {/* Live Queue Ticket Card with Dynamic Queue Estimation */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-white p-3.5 rounded border border-green-200 text-[12px]">
                     <div>
-                      <span className="text-[#64748B] block text-[10.5px] uppercase font-bold">
+                      <span className="text-[#64748B] block text-[11.5px] uppercase font-bold">
                         Queue Token
                       </span>
                       <span className="font-mono font-bold text-[16px] text-[#1B4FD8]">
@@ -1958,7 +1959,7 @@ export default function OPWorkflow({
                       </span>
                     </div>
                     <div>
-                      <span className="text-[#64748B] block text-[10.5px] uppercase font-bold">
+                      <span className="text-[#64748B] block text-[11.5px] uppercase font-bold">
                         Live Queue Position
                       </span>
                       <span className="font-bold text-[15px] text-[#D97706]">
@@ -1966,7 +1967,7 @@ export default function OPWorkflow({
                       </span>
                     </div>
                     <div>
-                      <span className="text-[#64748B] block text-[10.5px] uppercase font-bold">
+                      <span className="text-[#64748B] block text-[11.5px] uppercase font-bold">
                         Assigned Room
                       </span>
                       <span className="font-bold text-[14px] text-gray-900">
@@ -1974,7 +1975,7 @@ export default function OPWorkflow({
                       </span>
                     </div>
                     <div>
-                      <span className="text-[#64748B] block text-[10.5px] uppercase font-bold">
+                      <span className="text-[#64748B] block text-[11.5px] uppercase font-bold">
                         Estimated Queue Time
                       </span>
                       <span className="font-semibold text-[#16A34A] flex items-center gap-1">
@@ -1995,7 +1996,7 @@ export default function OPWorkflow({
                           queue.
                         </span>
                       </span>
-                      <span className="text-[10px] font-mono font-bold bg-green-100 text-green-800 px-2 py-0.5 rounded">
+                      <span className="text-[11px] font-mono font-bold bg-green-100 text-green-800 px-2 py-0.5 rounded">
                         EMR SYNCED
                       </span>
                     </div>
@@ -2010,7 +2011,7 @@ export default function OPWorkflow({
                           .
                         </span>
                       </span>
-                      <span className="text-[10px] font-mono font-bold bg-green-100 text-green-800 px-2 py-0.5 rounded">
+                      <span className="text-[11px] font-mono font-bold bg-green-100 text-green-800 px-2 py-0.5 rounded">
                         SMS READY
                       </span>
                     </div>
@@ -2127,7 +2128,7 @@ export default function OPWorkflow({
                       <span className="text-[11px] font-bold uppercase tracking-wider text-[#92400E] flex items-center gap-1.5">
                         <span>🩺</span> Vitals not taken yet
                       </span>
-                      <span className="text-[10.5px] font-mono font-bold text-[#B45309] bg-white px-2 py-0.5 rounded border border-[#FDE68A]">
+                      <span className="text-[11.5px] font-mono font-bold text-[#B45309] bg-white px-2 py-0.5 rounded border border-[#FDE68A]">
                         With OP department
                       </span>
                     </div>
@@ -2151,37 +2152,37 @@ export default function OPWorkflow({
                         </span>
                       )}
                     </span>
-                    <span className="text-[10.5px] font-mono font-bold text-[#16A34A] bg-white px-2 py-0.5 rounded border border-green-200">
+                    <span className="text-[11.5px] font-mono font-bold text-[#16A34A] bg-white px-2 py-0.5 rounded border border-green-200">
                       Ready for Physician
                     </span>
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-1 font-mono text-[12px] text-gray-800">
                     <div>
-                      <span className="text-[#64748B] text-[10px] block">
+                      <span className="text-[#64748B] text-[11px] block">
                         BP:
                       </span>{" "}
                       <strong>{patient.vitals.bp || "--"}</strong>
                     </div>
                     <div>
-                      <span className="text-[#64748B] text-[10px] block">
+                      <span className="text-[#64748B] text-[11px] block">
                         Pulse:
                       </span>{" "}
                       <strong>{patient.vitals.pulse || "--"}</strong>
                     </div>
                     <div>
-                      <span className="text-[#64748B] text-[10px] block">
+                      <span className="text-[#64748B] text-[11px] block">
                         Temp:
                       </span>{" "}
                       <strong>{patient.vitals.temp || "--"}</strong>
                     </div>
                     <div>
-                      <span className="text-[#64748B] text-[10px] block">
+                      <span className="text-[#64748B] text-[11px] block">
                         SpO2:
                       </span>{" "}
                       <strong>{patient.vitals.spo2 || "--"}</strong>
                     </div>
                     <div>
-                      <span className="text-[#64748B] text-[10px] block">
+                      <span className="text-[#64748B] text-[11px] block">
                         Weight:
                       </span>{" "}
                       <strong>{patient.vitals.weight || "--"}</strong>
@@ -2275,7 +2276,7 @@ export default function OPWorkflow({
 
                 <div className="grid grid-cols-3 gap-3 text-center">
                   <div className="bg-[#F8FAFC] p-3 rounded border border-[#E2E8F0]">
-                    <div className="text-[10.5px] font-bold uppercase text-[#64748B]">
+                    <div className="text-[11.5px] font-bold uppercase text-[#64748B]">
                       Patients Ahead
                     </div>
                     <div className="text-[20px] font-black font-mono text-gray-900 mt-0.5">
@@ -2283,7 +2284,7 @@ export default function OPWorkflow({
                     </div>
                   </div>
                   <div className="bg-[#EFF6FF] p-3 rounded border border-blue-200">
-                    <div className="text-[10.5px] font-bold uppercase text-[#1B4FD8]">
+                    <div className="text-[11.5px] font-bold uppercase text-[#1B4FD8]">
                       Your Position
                     </div>
                     <div className="text-[20px] font-black font-mono text-[#1B4FD8] mt-0.5">
@@ -2291,7 +2292,7 @@ export default function OPWorkflow({
                     </div>
                   </div>
                   <div className="bg-[#F8FAFC] p-3 rounded border border-[#E2E8F0]">
-                    <div className="text-[10.5px] font-bold uppercase text-[#64748B]">
+                    <div className="text-[11.5px] font-bold uppercase text-[#64748B]">
                       Est. Wait
                     </div>
                     <div className="text-[20px] font-black font-mono text-[#D97706] mt-0.5">
@@ -2410,11 +2411,11 @@ export default function OPWorkflow({
                           </div>
                         </div>
                         {vitalsDone ? (
-                          <span className="text-[10.5px] font-bold bg-green-50 text-[#166534] border border-green-200 px-2 py-0.5 rounded">
+                          <span className="text-[11.5px] font-bold bg-green-50 text-[#166534] border border-green-200 px-2 py-0.5 rounded">
                             ✓ Verified Triage Vitals
                           </span>
                         ) : (
-                          <span className="text-[10.5px] font-bold bg-amber-100 text-amber-900 border border-amber-300 px-2 py-0.5 rounded">
+                          <span className="text-[11.5px] font-bold bg-amber-100 text-amber-900 border border-amber-300 px-2 py-0.5 rounded">
                             ⏳ Pending Triage Vitals
                           </span>
                         )}
@@ -2423,7 +2424,7 @@ export default function OPWorkflow({
                       {vitalsDone ? (
                         <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[12px]">
                           <div className="bg-white border border-[#CBD5E1] p-2.5 rounded">
-                            <span className="text-[#64748B] block text-[10px] uppercase font-bold">
+                            <span className="text-[#64748B] block text-[11px] uppercase font-bold">
                               Blood Pressure
                             </span>
                             <span className="text-[15px] font-mono font-bold text-gray-900 block mt-0.5">
@@ -2431,7 +2432,7 @@ export default function OPWorkflow({
                             </span>
                           </div>
                           <div className="bg-white border border-[#CBD5E1] p-2.5 rounded">
-                            <span className="text-[#64748B] block text-[10px] uppercase font-bold">
+                            <span className="text-[#64748B] block text-[11px] uppercase font-bold">
                               Heart Rate / Pulse
                             </span>
                             <span className="text-[15px] font-mono font-bold text-gray-900 block mt-0.5">
@@ -2439,7 +2440,7 @@ export default function OPWorkflow({
                             </span>
                           </div>
                           <div className="bg-white border border-[#CBD5E1] p-2.5 rounded">
-                            <span className="text-[#64748B] block text-[10px] uppercase font-bold">
+                            <span className="text-[#64748B] block text-[11px] uppercase font-bold">
                               Temperature
                             </span>
                             <span className="text-[15px] font-mono font-bold text-gray-900 block mt-0.5">
@@ -2447,7 +2448,7 @@ export default function OPWorkflow({
                             </span>
                           </div>
                           <div className="bg-white border border-[#CBD5E1] p-2.5 rounded">
-                            <span className="text-[#64748B] block text-[10px] uppercase font-bold">
+                            <span className="text-[#64748B] block text-[11px] uppercase font-bold">
                               Oxygen SpO2
                             </span>
                             <span className="text-[15px] font-mono font-bold text-gray-900 block mt-0.5">
@@ -2455,7 +2456,7 @@ export default function OPWorkflow({
                             </span>
                           </div>
                           <div className="bg-white border border-[#CBD5E1] p-2.5 rounded">
-                            <span className="text-[#64748B] block text-[10px] uppercase font-bold">
+                            <span className="text-[#64748B] block text-[11px] uppercase font-bold">
                               Body Weight
                             </span>
                             <span className="text-[15px] font-mono font-bold text-gray-900 block mt-0.5">
@@ -2531,7 +2532,7 @@ export default function OPWorkflow({
                     {/* Doctor & Encounter Meta Strip */}
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#F8FAFC] border border-[#CBD5E1] p-3.5 rounded text-[12px]">
                       <div>
-                        <span className="text-[#64748B] block text-[10.5px] uppercase font-bold">
+                        <span className="text-[#64748B] block text-[11.5px] uppercase font-bold">
                           Attending Doctor
                         </span>
                         <span className="font-bold text-gray-900">
@@ -2542,7 +2543,7 @@ export default function OPWorkflow({
                         </span>
                       </div>
                       <div>
-                        <span className="text-[#64748B] block text-[10.5px] uppercase font-bold">
+                        <span className="text-[#64748B] block text-[11.5px] uppercase font-bold">
                           Patient UMR
                         </span>
                         <span className="font-mono font-bold text-[#1B4FD8]">
@@ -2553,7 +2554,7 @@ export default function OPWorkflow({
                         </span>
                       </div>
                       <div>
-                        <span className="text-[#64748B] block text-[10.5px] uppercase font-bold">
+                        <span className="text-[#64748B] block text-[11.5px] uppercase font-bold">
                           Current OP Number
                         </span>
                         <span className="font-mono font-bold text-gray-900">
@@ -2564,7 +2565,7 @@ export default function OPWorkflow({
                         </span>
                       </div>
                       <div>
-                        <span className="text-[#64748B] block text-[10.5px] uppercase font-bold">
+                        <span className="text-[#64748B] block text-[11.5px] uppercase font-bold">
                           Consultation Time
                         </span>
                         <span className="font-mono font-semibold text-gray-900">
@@ -2574,7 +2575,7 @@ export default function OPWorkflow({
                               minute: "2-digit",
                             })}
                         </span>
-                        <span className="text-[10.5px] font-bold text-[#16A34A] block">
+                        <span className="text-[11.5px] font-bold text-[#16A34A] block">
                           ✓ Verified Record
                         </span>
                       </div>
@@ -2617,7 +2618,7 @@ export default function OPWorkflow({
                         <div className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
                           Prescribed Medications (Rx Pad)
                         </div>
-                        <span className="text-[10px] font-mono font-bold bg-blue-50 text-[#1B4FD8] px-2 py-0.5 rounded border border-blue-200 uppercase">
+                        <span className="text-[11px] font-mono font-bold bg-blue-50 text-[#1B4FD8] px-2 py-0.5 rounded border border-blue-200 uppercase">
                           ✓ Locked / Official Rx
                         </span>
                       </div>
@@ -2659,7 +2660,7 @@ export default function OPWorkflow({
                         <div className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
                           Diagnostic Investigations &amp; Lab Orders
                         </div>
-                        <span className="text-[10.5px] font-mono font-bold bg-amber-50 text-[#B45309] px-2 py-0.5 rounded border border-amber-200">
+                        <span className="text-[11.5px] font-mono font-bold bg-amber-50 text-[#B45309] px-2 py-0.5 rounded border border-amber-200">
                           PENDING SAMPLE / IMAGING
                         </span>
                       </div>
@@ -2984,7 +2985,7 @@ export default function OPWorkflow({
       <div class="meta-col">
         <div class="label">Attending Doctor</div>
         <div class="value">${patient.assignedDoctor || "Duty Doctor"}</div>
-        <div class="sub">${patient.room || "Room 101"}</div>
+        <div class="sub">${patient.room || ""}</div>
       </div>
     </div>
 
@@ -3305,7 +3306,7 @@ export default function OPWorkflow({
                       {/* Patient & Doctor Meta Grid */}
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#F8FAFC] border border-[#CBD5E1] p-3.5 rounded text-[12px]">
                         <div>
-                          <span className="text-[#64748B] text-[10px] uppercase font-bold block">
+                          <span className="text-[#64748B] text-[11px] uppercase font-bold block">
                             Patient Name
                           </span>
                           <span className="font-bold text-gray-900 text-[13px]">
@@ -3316,7 +3317,7 @@ export default function OPWorkflow({
                           </span>
                         </div>
                         <div>
-                          <span className="text-[#64748B] text-[10px] uppercase font-bold block">
+                          <span className="text-[#64748B] text-[11px] uppercase font-bold block">
                             Permanent UMR
                           </span>
                           <span className="font-mono font-bold text-[#1B4FD8] text-[13px]">
@@ -3327,7 +3328,7 @@ export default function OPWorkflow({
                           </span>
                         </div>
                         <div>
-                          <span className="text-[#64748B] text-[10px] uppercase font-bold block">
+                          <span className="text-[#64748B] text-[11px] uppercase font-bold block">
                             Visit OP Number
                           </span>
                           <span className="font-mono font-bold text-gray-900 text-[13px]">
@@ -3338,7 +3339,7 @@ export default function OPWorkflow({
                           </span>
                         </div>
                         <div>
-                          <span className="text-[#64748B] text-[10px] uppercase font-bold block">
+                          <span className="text-[#64748B] text-[11px] uppercase font-bold block">
                             Attending Doctor
                           </span>
                           <span className="font-bold text-gray-900 text-[13px]">

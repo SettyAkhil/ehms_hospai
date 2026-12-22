@@ -270,3 +270,52 @@ def init_celery_logging() -> None:
     signals.task_prerun.connect(_on_task_prerun, weak=False)
     signals.task_postrun.connect(_on_task_postrun, weak=False)
     _celery_signals_connected = True
+
+
+def install_request_logging(app: Flask) -> None:
+    """Register hospai.access request logging hook for callers expecting origin/main's logger."""
+    configure_logging()
+    if app.extensions.get("hospai_access_logging"):
+        return
+    app.extensions["hospai_access_logging"] = True
+    access_logger = logging.getLogger("hospai.access")
+
+    @app.before_request
+    def _hospai_assign_correlation_id():
+        if not getattr(g, "request_id", None):
+            incoming = request.headers.get(CORRELATION_ID_HEADER)
+            g.request_id = validate_correlation_id(incoming) or generate_correlation_id()
+        if getattr(g, "_req_start_ts", None) is None:
+            g._req_start_ts = time.monotonic()
+
+    @app.after_request
+    def _hospai_log_access(response):
+        req_id = getattr(g, "request_id", None) or get_correlation_id()
+        if req_id:
+            response.headers[CORRELATION_ID_HEADER] = req_id
+        start_ts = getattr(g, "_req_start_ts", None)
+        duration_ms = round((time.monotonic() - start_ts) * 1000.0, 2) if start_ts is not None else None
+        user_id, hospital_id = _safe_user_and_hospital()
+        rule = getattr(request, "url_rule", None)
+        route = rule.rule if rule is not None else request.path
+        access_logger.info(
+            "%s %s -> %s",
+            request.method,
+            route,
+            response.status_code,
+            extra={
+                "request_id": req_id,
+                "hospital_id": hospital_id,
+                "user_id": user_id,
+                "route": route,
+                "status": response.status_code,
+                "duration_ms": duration_ms,
+            },
+        )
+        return response
+
+
+# Compatibility aliases for callers expecting the origin/main symbol names.
+JsonFormatter = JSONFormatter
+CorrelationFilter = RequestContextFilter
+current_request_id = get_correlation_id

@@ -21,8 +21,8 @@ def audit_logs_list():
     search = (request.args.get("search") or "").strip() or None
     date_from = (request.args.get("from") or "").strip() or None
     date_to = (request.args.get("to") or "").strip() or None
-    limit = request.args.get("limit", default=100, type=int)
-    offset = request.args.get("offset", default=0, type=int)
+    limit = max(1, min(request.args.get("limit", default=50, type=int) or 50, 200))
+    offset = max(0, request.args.get("offset", default=0, type=int) or 0)
     rows, total = get_audit_logs(
         module_name=module_name,
         limit=limit,
@@ -39,7 +39,7 @@ def audit_logs_list():
         ca = item.get("created_at")
         if hasattr(ca, "isoformat"):
             item["created_at"] = ca.isoformat() + ("Z" if ca.tzinfo is None else "")
-    return jsonify({"logs": items, "total": total, "offset": offset})
+    return jsonify({"items": items, "logs": items, "total": total, "limit": limit, "offset": offset})
 
 
 @audit_bp.post("/api/audit/logs")

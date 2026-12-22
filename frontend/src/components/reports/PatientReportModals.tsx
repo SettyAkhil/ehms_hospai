@@ -48,23 +48,23 @@ export function resolvePatientClinicalRecord(
         status: "Completed",
         dateTime: new Date().toLocaleString(),
       },
-      age: 45,
-      sex: "Male",
-      phone: "(555) 342-9102",
-      bloodGroup: "O+",
-      address: "Hyderabad, Telangana, IN",
+      age: "Not recorded",
+      sex: "Not recorded",
+      phone: "Not recorded",
+      bloodGroup: "Not recorded",
+      address: "Not recorded",
       vitals: {
-        bp: "120/80 mmHg",
-        pulse: "72 bpm",
-        temp: "98.6 °F",
-        spo2: "99%",
-        respiratoryRate: "16 /min",
-        weight: "68 kg",
+        bp: "Not recorded",
+        pulse: "Not recorded",
+        temp: "Not recorded",
+        spo2: "Not recorded",
+        respiratoryRate: "Not recorded",
+        weight: "Not recorded",
       },
-      chiefComplaint: "Routine Medical Consultation",
-      symptoms: ["General evaluation"],
-      diagnosis: "Clinical Consultation Completed",
-      icd10: "Z00.00",
+      chiefComplaint: "Not recorded",
+      symptoms: [],
+      diagnosis: "Not recorded",
+      icd10: "Not recorded",
       medications: [],
       investigations: [],
     }
@@ -170,23 +170,23 @@ export function resolvePatientClinicalRecord(
       (l.patientName && l.patientName.toLowerCase() === rawName.toLowerCase()),
   )
 
-  const age = raw.age || enc?.age || er?.patient_age || bed?.patient_age || 45
+  const age = raw.age || enc?.age || er?.patient_age || bed?.patient_age || "Not recorded"
   const sex =
     raw.gender ||
     raw.sex ||
     enc?.sex ||
     er?.patient_gender ||
     bed?.patient_gender ||
-    "Male"
+    "Not recorded"
   const phone =
     raw.phone ||
     raw.contact ||
     enc?.phone ||
     er?.patient_phone ||
     bed?.patient_phone ||
-    "(555) 342-9102"
-  const bloodGroup = raw.bloodGroup || enc?.bloodGroup || "O+"
-  const address = raw.address || enc?.address || "Hyderabad, Telangana, IN"
+    "Not recorded"
+  const bloodGroup = raw.bloodGroup || enc?.bloodGroup || "Not recorded"
+  const address = raw.address || enc?.address || "Not recorded"
 
   const erLatestVitals =
     Array.isArray(er?.vitals) && er.vitals.length > 0
@@ -197,26 +197,26 @@ export function resolvePatientClinicalRecord(
       enc?.vitals?.bp ||
       (erLatestVitals?.bp_systolic
         ? `${erLatestVitals.bp_systolic}/${erLatestVitals.bp_diastolic} mmHg`
-        : raw.bp || "120/80 mmHg"),
+        : raw.bp || "Not recorded"),
     pulse:
       enc?.vitals?.pulse ||
       (erLatestVitals?.heart_rate
         ? `${erLatestVitals.heart_rate} bpm`
         : raw.pulse
           ? `${raw.pulse} bpm`
-          : "74 bpm"),
+          : "Not recorded"),
     temp:
       enc?.vitals?.temp ||
       (erLatestVitals?.temperature
         ? `${erLatestVitals.temperature} °F`
-        : "98.4 °F"),
+        : "Not recorded"),
     spo2:
       enc?.vitals?.spo2 ||
-      (erLatestVitals?.spo2 ? `${erLatestVitals.spo2}%` : "99%"),
-    weight: enc?.vitals?.weight || (raw.weight ? `${raw.weight} kg` : "68 kg"),
+      (erLatestVitals?.spo2 ? `${erLatestVitals.spo2}%` : "Not recorded"),
+    weight: enc?.vitals?.weight || (raw.weight ? `${raw.weight} kg` : "Not recorded"),
     respiratoryRate: erLatestVitals?.respiratory_rate
       ? `${erLatestVitals.respiratory_rate} /min`
-      : "16 /min",
+      : "Not recorded",
   }
 
   const erComplaint =
@@ -229,18 +229,16 @@ export function resolvePatientClinicalRecord(
     raw.chiefComplaint ||
     (bed
       ? bed.admission_notes ||
-        "Admitted for acute clinical monitoring and stabilization"
+        "Not recorded"
       : dis
         ? dis.dischargeReason
-        : "Routine Clinical Evaluation")
+        : "Not recorded")
   const rawSymptoms =
     enc?.symptoms && enc.symptoms.length > 0
       ? enc.symptoms
-      : raw.symptoms || [chiefComplaint || "General malaise"]
+      : raw.symptoms || (chiefComplaint && chiefComplaint !== "Not recorded" ? [chiefComplaint] : [])
   const symptoms =
-    rawSymptoms.length > 0
-      ? rawSymptoms
-      : ["Mild fatigue", "Discomfort", "Feverish feeling"]
+    rawSymptoms.length > 0 ? rawSymptoms : []
 
   const erClinicalNote =
     Array.isArray(er?.clinical_notes) && er.clinical_notes.length > 0
@@ -252,17 +250,17 @@ export function resolvePatientClinicalRecord(
     enc?.diagnosis ||
     erClinicalNote ||
     raw.diagnosis ||
-    (bed ? "Inpatient Clinical Treatment" : "Clinical Consultation Completed")
-  const icd10 = enc?.icd10 || raw.icd10 || (er ? "R68.89" : "Z00.00")
+    "Not recorded"
+  const icd10 = enc?.icd10 || raw.icd10 || "Not recorded"
   const assessment =
     enc?.assessment ||
     erClinicalNote ||
     raw.assessment ||
-    "Patient vitals stable under current clinical regimen. Continued observation and compliance advised."
+    "Not recorded"
   const advice =
     enc?.advice ||
     raw.advice ||
-    "Ensure adequate fluid intake, balanced nutrition, and schedule follow-up examination within 7 days."
+    "Not recorded"
 
   let medications: Array<{
     medicine: string
@@ -274,10 +272,10 @@ export function resolvePatientClinicalRecord(
   if (enc?.prescription && enc.prescription.length > 0) {
     medications = enc.prescription.map((p) => ({
       medicine: p.medicine,
-      dosage: p.dosage || "1 Tab",
-      frequency: p.frequency || "TID",
-      duration: p.duration || "5 Days",
-      instructions: p.instructions || "Take with water after meals",
+      dosage: p.dosage || "",
+      frequency: p.frequency || "",
+      duration: p.duration || "",
+      instructions: p.instructions || "",
     }))
   } else if (
     rxList.length > 0 &&
@@ -285,29 +283,12 @@ export function resolvePatientClinicalRecord(
     rxList[0].items.length > 0
   ) {
     medications = rxList[0].items.map((it: any) => ({
-      medicine: it.medicineName || "Prescribed Medicine",
-      dosage: it.dosage || "1 Tablet",
-      frequency: it.frequency || "BID (Twice daily)",
-      duration: it.duration || "5 Days",
-      instructions: "Take after food",
+      medicine: it.medicineName || "Not recorded",
+      dosage: it.dosage || "",
+      frequency: it.frequency || "",
+      duration: it.duration || "",
+      instructions: it.instructions || "",
     }))
-  } else {
-    medications = [
-      {
-        medicine: "Amoxicillin 500mg",
-        dosage: "1 Capsule",
-        frequency: "TID (3 times/day)",
-        duration: "5 Days",
-        instructions: "Take after meals",
-      },
-      {
-        medicine: "Paracetamol 650mg",
-        dosage: "1 Tablet",
-        frequency: "SOS (As needed)",
-        duration: "3 Days",
-        instructions: "Take if temperature rises",
-      },
-    ]
   }
 
   let investigations: Array<{
@@ -322,93 +303,73 @@ export function resolvePatientClinicalRecord(
         (l as any).testName ||
         (l as any).tests?.[0]?.name ||
         "Laboratory Investigation",
-      category: (l as any).category || "Clinical Pathology",
-      status: (l as any).status || "Completed",
-      priority: (l as any).priority || "Routine",
+      category: (l as any).category || "",
+      status: (l as any).status || "",
+      priority: (l as any).priority || "",
     }))
   } else if (enc?.investigations && enc.investigations.length > 0) {
     investigations = enc.investigations.map((inv) => ({
       name: inv,
       category: "Laboratory",
-      status: "Completed",
-      priority: "Routine",
+      status: "",
+      priority: "",
     }))
-  } else {
-    investigations = [
-      {
-        name: "Complete Blood Count (CBC)",
-        category: "Hematology",
-        status: "Final",
-        priority: "Routine",
-      },
-      {
-        name: "Serum Electrolytes (Na/K/Cl)",
-        category: "Biochemistry",
-        status: "Final",
-        priority: "Routine",
-      },
-    ]
   }
 
   const bedDetails = bed
     ? {
         ward: bed.ward || raw.ward || "Inpatient Ward",
-        roomNo: bed.room_no || raw.roomNo || "Room 102",
-        bedNo: bed.bed_no || raw.bedNo || "Bed 1",
+        roomNo: bed.room_no || raw.roomNo || "Not recorded",
+        bedNo: bed.bed_no || raw.bedNo || "Not recorded",
         bedType: bed.bed_type || "General",
         admissionDate: bed.admission_date || bed.allocated_at || rawDateTime,
-        charges: bed.room_charges_so_far || 7000,
+        charges: bed.room_charges_so_far || 0,
       }
     : dis
       ? {
           ward: dis.ward || "Inpatient Ward",
-          roomNo: dis.roomNo || "Room 105",
-          bedNo: dis.bedNo || "Bed 2",
+          roomNo: dis.roomNo || "Not recorded",
+          bedNo: dis.bedNo || "Not recorded",
           bedType: "General Ward",
           admissionDate: dis.admissionDate,
           dischargeDate: dis.dischargeDate,
-          los: dis.lengthOfStayDays || 4,
-          charges: dis.roomChargesTotal || 14000,
+          los: dis.lengthOfStayDays || 0,
+          charges: dis.roomChargesTotal || 0,
         }
       : raw.ward
         ? {
             ward: raw.ward,
-            roomNo: raw.roomNo || "Room 101",
-            bedNo: raw.bedNo || "Bed 1",
+            roomNo: raw.roomNo || "Not recorded",
+            bedNo: raw.bedNo || "Not recorded",
             bedType: raw.bedType || "General",
             admissionDate: raw.admissionDate || rawDateTime,
-            charges: 6500,
+            charges: 0,
           }
         : null
 
   const erDetails = er
     ? {
-        triageCategory: er.triage_category || raw.triage_category || "Urgent",
+        triageCategory: er.triage_category || raw.triage_category || "Not recorded",
         bedLabel:
           (er as any).triage?.triage_bed_label ||
           (er as any).bed_label ||
-          "ER Observation Bay 2",
+          "Not recorded",
         disposition:
           typeof er.disposition === "string"
             ? er.disposition
             : (er.disposition as any)?.disposition_type ||
-              "Stabilized / Admitted to Ward",
+              "Not recorded",
       }
     : raw.triage_category
       ? {
           triageCategory: raw.triage_category,
-          bedLabel: raw.bed_label || "ER Bay 1",
-          disposition: raw.disposition || "Treated & Stabilized",
+          bedLabel: raw.bed_label || "Not recorded",
+          disposition: raw.disposition || "Not recorded",
         }
       : null
 
-  const billing = enc?.billing || {
-    consultationFee: 750,
-    labFee: investigations.length * 400,
-    total: 750 + investigations.length * 400,
-    status: "Paid",
-    mode: "UPI / Cash",
-  }
+  // Only a real billing record is shown; no invented fees or "Paid" status.
+  const billing = enc?.billing || undefined
 
   return {
     item: {
@@ -738,6 +699,13 @@ export function PatientDataPdfModal({
                     </tr>
                   </thead>
                   <tbody>
+                    {details.medications.length === 0 && (
+                      <tr>
+                        <td colSpan={6} className="p-1.5 italic text-slate-500">
+                          None recorded
+                        </td>
+                      </tr>
+                    )}
                     {details.medications.map((m: any, idx: number) => (
                       <tr
                         key={idx}
@@ -781,6 +749,13 @@ export function PatientDataPdfModal({
                     </tr>
                   </thead>
                   <tbody>
+                    {details.investigations.length === 0 && (
+                      <tr>
+                        <td colSpan={6} className="p-1.5 italic text-slate-500">
+                          None recorded
+                        </td>
+                      </tr>
+                    )}
                     {details.investigations.map((l: any, idx: number) => (
                       <tr
                         key={idx}
@@ -1229,6 +1204,13 @@ export function InReportEncounterModal({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
+                    {details.medications.length === 0 && (
+                      <tr>
+                        <td colSpan={6} className="p-1.5 italic text-slate-500">
+                          None recorded
+                        </td>
+                      </tr>
+                    )}
                     {details.medications.map((m, idx) => (
                       <tr key={idx} className="hover:bg-slate-50/50">
                         <td className="p-2.5 font-bold text-slate-900">
@@ -1264,6 +1246,13 @@ export function InReportEncounterModal({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
+                    {details.investigations.length === 0 && (
+                      <tr>
+                        <td colSpan={6} className="p-1.5 italic text-slate-500">
+                          None recorded
+                        </td>
+                      </tr>
+                    )}
                     {details.investigations.map((l, idx) => (
                       <tr key={idx} className="hover:bg-slate-50/50">
                         <td className="p-2.5 font-bold text-slate-900">

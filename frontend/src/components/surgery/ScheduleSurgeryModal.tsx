@@ -62,7 +62,7 @@ export default function ScheduleSurgeryModal({
   const [scheduledTime, setScheduledTime] = useState("09:00 AM")
   const [durationEst, setDurationEst] = useState("120 mins")
   const [urgency, setUrgency] = useState<UrgencyLevel>(initialPatient?.urgency || "Elective")
-  const [insuranceProvider, setInsuranceProvider] = useState("Star Health")
+  const [insuranceProvider, setInsuranceProvider] = useState("")
   const [totalAmount, setTotalAmount] = useState(48000)
   const [submitting, setSubmitting] = useState(false)
 
@@ -519,6 +519,7 @@ export default function ScheduleSurgeryModal({
                   type="text"
                   value={insuranceProvider}
                   onChange={(e) => setInsuranceProvider(e.target.value)}
+                  placeholder="Not recorded"
                   className="w-full border border-[#DDE2EC] rounded p-2 text-xs bg-white"
                 />
               </div>

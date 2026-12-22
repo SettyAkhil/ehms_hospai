@@ -42,38 +42,10 @@ export default defineConfig({
         target: "http://localhost:7620",
         changeOrigin: true,
         configure: (proxy: any) => {
-          proxy.on("error", (err: any, req: any, res: any) => {
+          proxy.on("error", (_err: any, _req: any, res: any) => {
             if (res.headersSent) return
-            const url = req.url || ""
-            res.writeHead(200, { "Content-Type": "application/json" })
-            if (url.includes("/auth/login") || url.includes("/auth/register")) {
-              res.end(
-                JSON.stringify({
-                  access_token: "mock_keppler_token_" + Date.now(),
-                  token_type: "bearer",
-                  user_id: "usr_hms_embed",
-                  username: "hms-embed",
-                })
-              )
-            } else if (url.includes("/dashboard/summary")) {
-              res.end(
-                JSON.stringify({
-                  vault_document_count: 0,
-                  total_documents: 24,
-                  processed_documents: 22,
-                  pending_documents: 2,
-                  avg_confidence: 0.98,
-                  storage_used_mb: 145.2,
-                  active_jobs: [],
-                  recent_documents: [],
-                  system_health: { status: "healthy", gpu_utilization: 42 },
-                })
-              )
-            } else if (url.includes("/documents") || url.includes("/universal")) {
-              res.end(JSON.stringify({ documents: [], total: 0 }))
-            } else {
-              res.end(JSON.stringify({ status: "ok", success: true }))
-            }
+            res.writeHead(502, { "Content-Type": "application/json" })
+            res.end(JSON.stringify({ error: "OCR backend unavailable" }))
           })
         },
       },

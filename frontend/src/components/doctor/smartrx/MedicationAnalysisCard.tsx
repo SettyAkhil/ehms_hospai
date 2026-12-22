@@ -69,19 +69,32 @@ export default function MedicationAnalysisCard({
               ? "No alerts · partly checked"
               : "✓ Passed / Safe"
             : rawVerdict === "not_covered"
-              ? "No rule on file · verify"
-              : "Insufficient data"
+              ? item.statuses?.rule_execution_status === "PATIENT_DATA_REQUIRED"
+                ? "Pending patient data"
+                : item.statuses
+                  ? "Approved rule unavailable"
+                  : "No rule on file · verify"
+              : item.statuses
+                ? "Identity not mapped"
+                : "Insufficient data"
 
-  const headline = aiMatch?.treats_condition || det?.message
+  const headline = aiMatch?.treats_condition || item.statuses?.status_explanation || det?.message
   const alertNote = aiMatch?.alert || itemAlerts[0]?.message
   const suggestion =
     aiMatch?.suggestion ||
     itemAlerts[0]?.recommendation ||
     (rawVerdict === "not_covered"
-      ? `Confirm standard dosing for ${item.generic || item.input}${diagnosis?.trim() ? ` in ${diagnosis.trim()}` : ""}, and check renal/hepatic status.`
+      ? `Drug identity resolved${item.generic ? ` (${item.generic})` : ""}. No approved executable rule fired; confirm dosing${diagnosis?.trim() ? ` for ${diagnosis.trim()}` : ""} and check renal/hepatic status.`
       : det?.suggestion)
 
-  const doseChips = [meta?.strength, meta?.dosage, meta?.frequency, meta?.route, meta?.duration].filter(Boolean)
+  const genericDisplay = item.generic || (item.ingredients?.length ? item.ingredients.join(" + ") : null)
+  const doseChips = [
+    meta?.strength || item.strengths?.join(" / "),
+    meta?.dosage,
+    meta?.frequency,
+    meta?.route || item.route_hint,
+    meta?.duration,
+  ].filter(Boolean)
 
   return (
     <li className={`rounded-lg border ${cardStyle} px-3 py-2 text-[12px]`}>
@@ -94,10 +107,19 @@ export default function MedicationAnalysisCard({
           {expanded ? <ChevronDown className="h-3.5 w-3.5 text-[#475569] flex-shrink-0" /> : <ChevronRight className="h-3.5 w-3.5 text-[#475569] flex-shrink-0" />}
           <span className="font-bold text-[#0F172A] truncate">
             {item.input}
-            {item.generic && item.generic.toLowerCase() !== item.input.toLowerCase() ? (
-              <span className="font-normal text-[#475569]"> ({item.generic})</span>
+            {genericDisplay && genericDisplay.toLowerCase() !== item.input.toLowerCase() ? (
+              <span className="font-normal text-[#475569]"> ({genericDisplay})</span>
             ) : null}
           </span>
+          {item.statuses?.medicine_identity_status && (
+            <span className="rounded bg-white/90 border border-[#CBD5E1] px-1.5 py-0.2 text-[10px] font-semibold text-[#334155]">
+              {item.statuses.medicine_identity_status === "IDENTIFIED"
+                ? "Verified ID"
+                : item.statuses.medicine_identity_status === "AMBIGUOUS"
+                  ? "Ambiguous ID"
+                  : "Unmapped ID"}
+            </span>
+          )}
         </div>
         <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${badgeStyle}`}>
           {badgeText}
@@ -115,27 +137,68 @@ export default function MedicationAnalysisCard({
       )}
 
       {expanded && (
-        <div className="mt-2 pl-5 space-y-1.5 border-t border-[#E2E8F0]/70 pt-2">
+        <div className="mt-2 pl-5 space-y-2 border-t border-[#E2E8F0]/70 pt-2">
+          {/* 1. Clinical Assessment */}
           {headline && (
-            <p className="text-[#1E293B] leading-snug">
-              <span className="font-semibold text-[#475569]">Effect &amp; Context: </span>
+            <div className="text-[#1E293B] leading-snug">
+              <span className="font-bold text-[10.5px] uppercase tracking-wider text-[#475569] block">Clinical Assessment</span>
               {headline}
-            </p>
+            </div>
           )}
-          {alertNote && (
-            <p className="text-[#991B1B] font-medium leading-snug">
-              <span className="font-bold">Detected Issue: </span>
-              {alertNote}
-            </p>
+
+          {/* 2. Safety Checks (Layer B Approved Rules) */}
+          <div className="text-[#1E293B] leading-snug">
+            <span className="font-bold text-[10.5px] uppercase tracking-wider text-[#475569] block">Safety Checks</span>
+            {alertNote ? (
+              <p className="text-[#991B1B] font-medium">
+                <span className="font-bold">Detected Issue: </span>
+                {alertNote}
+              </p>
+            ) : item.rule_coverage?.checked?.length ? (
+              <p className="text-[#166534]">
+                Approved rules checked: {item.rule_coverage.checked.join(", ")}.
+              </p>
+            ) : (
+              <p className="text-[#64748B]">Approved executable safety rule unavailable for this formulation.</p>
+            )}
+          </div>
+
+          {/* 3. Medical Reference Knowledge & Limitations */}
+          {item.statuses && (
+            <div className="space-y-1">
+              <span className="font-bold text-[10.5px] uppercase tracking-wider text-[#475569] block">
+                Medical Reference &amp; Knowledge Limitations
+              </span>
+              <div className="flex flex-wrap gap-1.5 text-[10.5px]">
+                <span className="rounded bg-white border border-[#E2E8F0] px-1.5 py-0.5 text-[#334155]">
+                  Knowledge: <strong>{item.statuses.clinical_knowledge_status.replace(/_/g, " ")}</strong>
+                </span>
+                <span className="rounded bg-white border border-[#E2E8F0] px-1.5 py-0.5 text-[#334155]">
+                  Rule Execution: <strong>{item.statuses.rule_execution_status.replace(/_/g, " ")}</strong>
+                </span>
+                <span className="rounded bg-white border border-[#E2E8F0] px-1.5 py-0.5 text-[#334155]">
+                  Patient Facts: <strong>{item.statuses.patient_fact_status.replace(/_/g, " ")}</strong>
+                </span>
+              </div>
+              {item.rule_coverage?.no_rule_for?.length ? (
+                <p className="text-[11px] text-[#64748B]">
+                  Not covered by approved rules: {item.rule_coverage.no_rule_for.join(", ")}.
+                </p>
+              ) : null}
+            </div>
           )}
+
+          {/* 4. Clinician Action / Suggestion */}
           {suggestion && (
             <div className="rounded-md bg-[#EFF6FF] border border-[#BFDBFE] border-l-4 border-l-[#1D4ED8] px-2.5 py-1.5 text-[#1E3A8A] leading-snug">
               <span className="font-extrabold text-[10px] uppercase tracking-wide text-[#1D4ED8] mr-1">
-                Suggestion:
+                Action:
               </span>
               <span className="font-medium">{suggestion}</span>
             </div>
           )}
+
+          {/* 5. Evidence */}
           {itemAlerts[0] && <EvidenceReference alert={itemAlerts[0]} />}
         </div>
       )}

@@ -74,6 +74,7 @@ class FakeDb:
 @pytest.fixture
 def make_db(monkeypatch):
     def _make(users=(), doctors=()):
+        auth._clear_all_lockouts()
         db = FakeDb(users, doctors)
         monkeypatch.setattr(auth, "get_connection", lambda: FakeConn(db))
         monkeypatch.setattr(auth, "resolve_hospital_id", lambda *a, **k: 1)

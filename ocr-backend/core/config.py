@@ -2,10 +2,6 @@ import os
 from pydantic import field_validator
 from pydantic_settings import BaseSettings
 
-# Public, repo-wide dev default. Deployments must set UPLOAD_ENCRYPTION_KEY; the
-# dev key stays readable (core/encryption.py) so files written under it survive.
-DEV_UPLOAD_ENCRYPTION_KEY = "Q_wCWKPOyKyIUCPDkuZx4K3M_x4UV6WPi4qjnhCbAvw="
-
 
 class Settings(BaseSettings):
     """Core Platform Configuration Settings"""

@@ -63,6 +63,9 @@ export interface InvoiceItem {
   category: "Registration" | "Consultation" | "Room / Bed Charges" | "Nursing" | "Procedure / Surgery" | "Laboratory" | "Radiology / Imaging" | "Consumables" | "Pharmacy" | string
 
   cptCode: string
+  code?: string
+  department?: string
+  date?: string
 
   quantity: number
 
@@ -112,7 +115,7 @@ export interface PaymentRecord {
   idempotencyKey?: string
 }
 
-export type ClaimStatus = "Draft" | "Ready" | "Submitted" | "Accepted" | "Rejected" | "Denied" | "Appeal" | "Paid" | "Voided"
+export type ClaimStatus = "Draft" | "Pending" | "Partially Paid" | "Ready" | "Submitted" | "Accepted" | "Rejected" | "Denied" | "Appeal" | "Paid" | "Voided"
 
 export interface ClaimRecord {
   id: string // e.g. "CLM-8921"
@@ -197,6 +200,19 @@ export interface ClaimRecord {
   attendingDoctor: string
 
   finalizedByNurse?: string
+  paidAmount?: number
+  ward?: string
+  bedNumber?: string
+  encounterType?: string
+  admissionDate?: string
+  dischargeDate?: string
+  attendingPhysician?: string
+  paymentStatus?: string
+  paymentMode?: string
+  isCashless?: boolean
+  settlementStatus?: string
+  primaryDiagnosis?: string
+  contactPhone?: string
 
   /** Insurance / TPA workflow for the bill (mainly inpatient stays). */
   tpa?: TpaWorkflow
@@ -573,6 +589,9 @@ export interface RadiologyStudyRecord {
   }>
 
   study: string
+  isPaid?: boolean
+  billingStatus?: string
+  normalizedStatus?: string
 
   modality: "XR" | "CT" | "MR" | "US" | "NM"
 
@@ -1497,6 +1516,8 @@ export class BillingDatabase {
             currentItems.push({
               id: `item-ip-bed-${b.id || pId}`,
               code: "IP-BED",
+              cptCode: "IP-BED",
+              category: "Room / Bed Charges",
               description: `${b.ward || "Inpatient Ward"} - Bed ${b.bed_no || b.id} Accommodation (${days} day${days > 1 ? "s" : ""})`,
               quantity: days,
               unitPrice: dailyRate,
@@ -1565,6 +1586,8 @@ export class BillingDatabase {
             {
               id: `item-ip-bed-${b.id || pId}`,
               code: "IP-BED",
+              cptCode: "IP-BED",
+              category: "Room / Bed Charges",
               description: `${b.ward || "Inpatient Ward"} - Bed ${b.bed_no || b.id} Accommodation (${days} day${days > 1 ? "s" : ""})`,
               quantity: days,
               unitPrice: dailyRate,
@@ -1582,13 +1605,17 @@ export class BillingDatabase {
             encounterId: b.encounter_id || `ENC-IP-${pId}`,
             patientId: pId,
             patientName: pName,
+            mrn: pId,
             age: b.patient_age || 0,
             gender: (b.patient_gender as any) || "Other",
+            phone: b.patient_phone || "",
             contactPhone: b.patient_phone || "",
+            policyNumber: "",
             department: b.ward === "ICU" ? "ICU" : "Inpatient",
             encounterType: b.ward === "ICU" ? "ICU" : "Inpatient Ward",
             ward: b.ward || "General Ward",
             bedNumber: `${b.room_no || "R1"}-${b.bed_no || "B1"}`,
+            dateOfService: b.admission_date || new Date(Date.now() - 86400000 * days).toISOString(),
             admissionDate: b.admission_date || new Date(Date.now() - 86400000 * days).toISOString(),
             dischargeDate: undefined,
             carePathway: "Inpatient",
@@ -1597,10 +1624,15 @@ export class BillingDatabase {
             discount: 0,
             tax: 0,
             totalAmount: expectedIpTotal,
+            amountPaid: 0,
             paidAmount: 0,
             balanceDue: expectedIpTotal,
             patientPortion: expectedIpTotal,
+            insuranceProvider: "Self-Pay",
             insurancePortion: 0,
+            payments: [],
+            diagnosisCodes: [],
+            attendingDoctor: "",
             tpa: undefined,
             preAuthCode: undefined,
             status: "Draft",
@@ -2548,19 +2580,25 @@ export class BillingDatabase {
           invoiceNo: invNo,
           patientId: patId || "WALK-IN",
           patientName,
+          mrn: patId || "WALK-IN",
           age: patientAge,
           gender: patientGender as any,
+          phone: patientPhone,
           contactPhone: patientPhone,
+          policyNumber: "",
           carePathway: "Outpatient",
           department: "Pharmacy",
           admissionDate: pb.createdAt ? pb.createdAt.split("T")[0] : new Date().toISOString().split("T")[0],
           dateOfService: pb.createdAt ? pb.createdAt.split("T")[0] : new Date().toISOString().split("T")[0],
+          attendingDoctor: pb.doctorName || "Pharmacy Dispenser",
           attendingPhysician: pb.doctorName || "Pharmacy Dispenser",
+          diagnosisCodes: [],
           primaryDiagnosis: "Prescription Dispensing",
           insuranceProvider: "Self-Pay",
           insurancePortion: 0,
           patientPortion: total,
           subtotal: total,
+          discount: 0,
           tax: pb.tax || 0,
           totalAmount: total,
           amountPaid: amtPaid,
@@ -4339,12 +4377,12 @@ export class BillingDatabase {
       });
 
       // Also sync to LabOrderDatabase (hospai_lab_orders_v2)
+      let hasOrderChanged = false;
       try {
         if (typeof window !== "undefined") {
           const rawOrders = volatileGetItem("hospai_lab_orders_v2");
           if (rawOrders) {
             const parsed = JSON.parse(rawOrders);
-            let hasOrderChanged = false;
             const updated = parsed.map((o: any) => {
               const oName = (o.patientName || "").toLowerCase().trim();
               const oUmr = (o.umr || "").toLowerCase().replace("umr", "").replace("p-", "").trim();
@@ -7822,6 +7860,10 @@ export class BillingDatabase {
 
         id: existing.id,
 
+        insuranceProvider: data.insuranceProvider || existing.insuranceProvider,
+
+        policyNumber: data.policyNumber || existing.policyNumber,
+
         items,
 
         subtotal,
@@ -7875,9 +7917,10 @@ export class BillingDatabase {
 
       dateOfService: data.dateOfService || nowIso.split("T")[0],
 
-      insuranceProvider: data.insuranceProvider || "Star Health",
+      // "" = payer not recorded. Never assume an insurer, or self-pay.
+      insuranceProvider: data.insuranceProvider || "",
 
-      policyNumber: data.policyNumber || "SH-POL-2026",
+      policyNumber: data.policyNumber || "",
 
       preAuthCode: data.preAuthCode,
 
@@ -8072,8 +8115,10 @@ export class BillingDatabase {
 
     const payer =
       customOptions?.insuranceProvider ||
-      deptRecord.insuranceProvider ||
-      "Self-Pay"
+      deptRecord.insuranceProvider
+
+    if (!payer)
+      throw new Error("Payer not recorded. Record the insurer or Self-Pay before invoicing.")
 
     const isSelfPay = payer === "Self-Pay"
 
@@ -8186,7 +8231,12 @@ export class BillingDatabase {
     if (stayCharges.length === 0)
       throw new Error("No active stay charges found to consolidate")
 
-    const primary = stayCharges[0]
+    const payers = new Set(stayCharges.map((c) => c.insuranceProvider).filter(Boolean))
+
+    if (payers.size !== 1)
+      throw new Error("Payer not recorded or not the same across this stay. Correct it before invoicing.")
+
+    const primary = stayCharges.find((c) => c.insuranceProvider)!
 
     const allItems: InvoiceItem[] = []
 
@@ -8197,7 +8247,7 @@ export class BillingDatabase {
     const isSelfPay = primary.insuranceProvider === "Self-Pay"
 
     const mappedItems = allItems.map((it) => {
-      const ins = isSelfPay ? 0 : Math.round(it.total * 0.8)
+      const ins = isSelfPay ? 0 : Math.min(it.total, Number(it.insuranceCovered) || 0)
 
       const pt = it.total - ins
 
@@ -8814,13 +8864,13 @@ export class BillingDatabase {
 
       insuranceProvider:
         allClaims[0]?.insuranceProvider ||
-        allDeptCharges[0]?.insuranceProvider ||
-        "Star Health",
+        allDeptCharges.find((c) => c.insuranceProvider)?.insuranceProvider ||
+        "",
 
       policyNumber:
         allClaims[0]?.policyNumber ||
-        allDeptCharges[0]?.policyNumber ||
-        "SH-9921045",
+        allDeptCharges.find((c) => c.policyNumber)?.policyNumber ||
+        "",
 
       totalHistoricalCharges,
 
@@ -8943,16 +8993,35 @@ export class BillingDatabase {
     const collectionsRate =
       totalChargesMtd > 0
         ? Number(((totalCollected / totalChargesMtd) * 100).toFixed(1))
-        : 94.2
+        : 0
 
-    const daysInAr = 28.6
+    const claimAges = activeClaims
+      .map((c) => {
+        const start = c.createdAt ? new Date(c.createdAt).getTime() : NaN
+        const end =
+          c.status === "Paid" && c.payments?.[0]?.paymentDate
+            ? new Date(c.payments[0].paymentDate).getTime()
+            : Date.now()
+        return Number.isFinite(start) && Number.isFinite(end)
+          ? Math.max(0, (end - start) / (1000 * 60 * 60 * 24))
+          : null
+      })
+      .filter((d): d is number => d !== null)
 
-    const firstPassRate = 89.4
+    const daysInAr =
+      claimAges.length > 0
+        ? Number((claimAges.reduce((s, d) => s + d, 0) / claimAges.length).toFixed(1))
+        : 0
+
+    const firstPassRate =
+      activeClaims.length > 0
+        ? Number(((paidClaims.length / activeClaims.length) * 100).toFixed(1))
+        : 0
 
     const avgClaimValue =
       activeClaims.length > 0
         ? Math.round(totalChargesMtd / activeClaims.length)
-        : 28500
+        : 0
 
     return {
       totalChargesMtd,
@@ -9039,47 +9108,32 @@ export class BillingDatabase {
       0,
     )
 
-    const buckets: ArAgingItem[] = [
-      {
-        bucket: "0–30 Days",
-        amount: Math.round(totalUnpaid * 0.55),
-        pct: 55,
-        color: "#16A34A",
-        count: Math.max(1, Math.round(unpaidClaims.length * 0.55)),
-      },
-
-      {
-        bucket: "31–60 Days",
-        amount: Math.round(totalUnpaid * 0.25),
-        pct: 25,
-        color: "#D97706",
-        count: Math.max(1, Math.round(unpaidClaims.length * 0.25)),
-      },
-
-      {
-        bucket: "61–90 Days",
-        amount: Math.round(totalUnpaid * 0.12),
-        pct: 12,
-        color: "#DC2626",
-        count: Math.max(1, Math.round(unpaidClaims.length * 0.12)),
-      },
-
-      {
-        bucket: "91–120 Days",
-        amount: Math.round(totalUnpaid * 0.06),
-        pct: 6,
-        color: "#B91C1C",
-        count: 1,
-      },
-
-      {
-        bucket: "> 120 Days",
-        amount: Math.round(totalUnpaid * 0.02),
-        pct: 2,
-        color: "#7F1D1D",
-        count: 1,
-      },
+    const nowMs = Date.now()
+    const bucketDefs = [
+      { bucket: "0–30 Days", min: 0, max: 30, color: "#16A34A", amount: 0, count: 0 },
+      { bucket: "31–60 Days", min: 31, max: 60, color: "#D97706", amount: 0, count: 0 },
+      { bucket: "61–90 Days", min: 61, max: 90, color: "#DC2626", amount: 0, count: 0 },
+      { bucket: "91–120 Days", min: 91, max: 120, color: "#B91C1C", amount: 0, count: 0 },
+      { bucket: "> 120 Days", min: 121, max: Infinity, color: "#7F1D1D", amount: 0, count: 0 },
     ]
+
+    for (const c of unpaidClaims) {
+      const refDate = c.createdAt ? new Date(c.createdAt).getTime() : nowMs
+      const ageDays = Math.max(0, Math.floor((nowMs - (Number.isFinite(refDate) ? refDate : nowMs)) / (1000 * 60 * 60 * 24)))
+      const bal = c.balanceDue ?? Math.max(0, (c.totalAmount || 0) - (c.amountPaid || 0))
+      const target = bucketDefs.find((b) => ageDays >= b.min && ageDays <= b.max) || bucketDefs[0]
+      target.amount += Math.round(bal)
+      target.count += 1
+    }
+
+    const totalBucketAmount = bucketDefs.reduce((s, b) => s + b.amount, 0)
+    const buckets: ArAgingItem[] = bucketDefs.map((b) => ({
+      bucket: b.bucket,
+      amount: b.amount,
+      pct: totalBucketAmount > 0 ? Math.round((b.amount / totalBucketAmount) * 100) : 0,
+      color: b.color,
+      count: b.count,
+    }))
 
     return buckets
   }
@@ -9159,6 +9213,9 @@ export interface ErPricedItem {
   unitPrice: number
 
   cptCode: string
+  code?: string
+  department?: string
+  date?: string
 }
 
 /**

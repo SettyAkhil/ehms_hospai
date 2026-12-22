@@ -30,18 +30,18 @@ export default function LiveIntraOpMonitorView({
 
   const currentCase = cases.find((c) => c.id === selectedCaseId) || defaultCase
 
-  // Live telemetry state
-  const [hr, setHr] = useState<number>(currentCase?.currentTelemetry?.hr || 74)
-  const [bpSys, setBpSys] = useState<number>(currentCase?.currentTelemetry?.bpSys || 118)
-  const [bpDia, setBpDia] = useState<number>(currentCase?.currentTelemetry?.bpDia || 76)
-  const [spo2, setSpo2] = useState<number>(currentCase?.currentTelemetry?.spo2 || 99)
-  const [etco2, setEtco2] = useState<number>(currentCase?.currentTelemetry?.etco2 || 36)
-  const [temp, setTemp] = useState<number>(currentCase?.currentTelemetry?.temp || 36.8)
-  const [agent, setAgent] = useState<string>(currentCase?.currentTelemetry?.anestheticAgent || "Sevoflurane")
-  const [agentPct, setAgentPct] = useState<string>(currentCase?.currentTelemetry?.agentConcentration || "2.0%")
-  const [bloodLoss, setBloodLoss] = useState<number>(currentCase?.operationRecord?.bloodLossMl || 65)
-  const [ivFluidsInfused, setIvFluidsInfused] = useState<number>(850)
-  const [urineOutput, setUrineOutput] = useState<number>(180)
+  // Live telemetry state (0/empty until recorded from monitor or clinician)
+  const [hr, setHr] = useState<number>(currentCase?.currentTelemetry?.hr ?? 0)
+  const [bpSys, setBpSys] = useState<number>(currentCase?.currentTelemetry?.bpSys ?? 0)
+  const [bpDia, setBpDia] = useState<number>(currentCase?.currentTelemetry?.bpDia ?? 0)
+  const [spo2, setSpo2] = useState<number>(currentCase?.currentTelemetry?.spo2 ?? 0)
+  const [etco2, setEtco2] = useState<number>(currentCase?.currentTelemetry?.etco2 ?? 0)
+  const [temp, setTemp] = useState<number>(currentCase?.currentTelemetry?.temp ?? 0)
+  const [agent, setAgent] = useState<string>(currentCase?.currentTelemetry?.anestheticAgent || "")
+  const [agentPct, setAgentPct] = useState<string>(currentCase?.currentTelemetry?.agentConcentration || "")
+  const [bloodLoss, setBloodLoss] = useState<number>(currentCase?.operationRecord?.bloodLossMl ?? 0)
+  const [ivFluidsInfused, setIvFluidsInfused] = useState<number>(0)
+  const [urineOutput, setUrineOutput] = useState<number>(0)
 
   // Canvas waveform animation ref
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -54,14 +54,14 @@ export default function LiveIntraOpMonitorView({
   useEffect(() => {
     if (currentCase) {
       if (currentCase.currentTelemetry) {
-        setHr(currentCase.currentTelemetry.hr || 74)
-        setBpSys(currentCase.currentTelemetry.bpSys || 118)
-        setBpDia(currentCase.currentTelemetry.bpDia || 76)
-        setSpo2(currentCase.currentTelemetry.spo2 || 99)
-        setEtco2(currentCase.currentTelemetry.etco2 || 36)
-        setTemp(currentCase.currentTelemetry.temp || 36.8)
-        setAgent(currentCase.currentTelemetry.anestheticAgent || "Sevoflurane")
-        setAgentPct(currentCase.currentTelemetry.agentConcentration || "2.0%")
+        setHr(currentCase.currentTelemetry.hr ?? 0)
+        setBpSys(currentCase.currentTelemetry.bpSys ?? 0)
+        setBpDia(currentCase.currentTelemetry.bpDia ?? 0)
+        setSpo2(currentCase.currentTelemetry.spo2 ?? 0)
+        setEtco2(currentCase.currentTelemetry.etco2 ?? 0)
+        setTemp(currentCase.currentTelemetry.temp ?? 0)
+        setAgent(currentCase.currentTelemetry.anestheticAgent || "")
+        setAgentPct(currentCase.currentTelemetry.agentConcentration || "")
       }
       if (currentCase.whoChecklist) {
         setWhoForm(currentCase.whoChecklist)
@@ -71,35 +71,35 @@ export default function LiveIntraOpMonitorView({
   const [whoForm, setWhoForm] = useState(
     currentCase?.whoChecklist || {
       signIn: {
-        patientConfirmedIdConsent: true,
-        siteMarked: true,
-        anaesthesiaMachineCheckComplete: true,
-        pulseOximeterFunctioning: true,
-        allergiesChecked: true,
+        patientConfirmedIdConsent: false,
+        siteMarked: false,
+        anaesthesiaMachineCheckComplete: false,
+        pulseOximeterFunctioning: false,
+        allergiesChecked: false,
         difficultAirwayRisk: false,
         bloodLossRiskOver500ml: false,
-        signedByNurse: "Scrub Nurse (OT)",
-        completedAt: "10:55 AM",
+        signedByNurse: "",
+        completedAt: "",
       },
       timeOut: {
-        teamMembersIntroduced: true,
-        patientNameProcedureSiteConfirmed: true,
-        antibioticProphylaxisWithin60min: true,
-        surgeonCriticalStepsDiscussed: true,
-        anaesthetistPatientConcernsDiscussed: true,
-        nurseSterilityEquipmentVerified: true,
-        imagingDisplayed: true,
+        teamMembersIntroduced: false,
+        patientNameProcedureSiteConfirmed: false,
+        antibioticProphylaxisWithin60min: false,
+        surgeonCriticalStepsDiscussed: false,
+        anaesthetistPatientConcernsDiscussed: false,
+        nurseSterilityEquipmentVerified: false,
+        imagingDisplayed: false,
         signedBySurgeon: currentCase?.surgeon || "",
-        completedAt: "11:05 AM",
+        completedAt: "",
       },
       signOut: {
-        procedureNameRecorded: true,
-        swabInstrumentNeedleCountCorrect: true,
-        specimenLabeledAloud: true,
+        procedureNameRecorded: false,
+        swabInstrumentNeedleCountCorrect: false,
+        specimenLabeledAloud: false,
         equipmentProblemsNoted: false,
-        postOpRecoveryConcernsDiscussed: true,
-        signedByScrubNurse: "Scrub Nurse (OT)",
-        completedAt: "11:40 AM",
+        postOpRecoveryConcernsDiscussed: false,
+        signedByScrubNurse: "",
+        completedAt: "",
       },
     },
   )

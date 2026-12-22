@@ -1,26 +1,71 @@
 """Embedding generation and vector similarity search for clinical documents.
 
-Embeddings are generated via the local vLLM server's embedding endpoint (no API key,
-no cloud dependency) rather than a cloud embedding API or a heavy in-process PyTorch model.
-
-Vectors are stored as JSON-encoded float arrays (portable across SQLite and Postgres)
-and compared via cosine similarity in Python. This works identically on both database
-engines without requiring the Postgres `vector` extension to be pre-installed; upgrading
-a specific deployment to native pgvector indexing later is a storage-layer optimization,
-not a change to this module's interface.
+Embeddings are generated via the configured local OpenAI-compatible embedding endpoint
+(e.g. Ollama nomic-embed-text or dedicated vLLM embedding server) rather than a cloud API.
 """
 
 import json
 import logging
 import math
 import os
+from urllib.parse import urlparse
 
 import requests
 
-# All values come from the environment (deploy/.env); nothing is defaulted here.
+# Initial values from environment; functions also read os.getenv dynamically so runtime overrides work.
 VLLM_EMBEDDING_URL = os.getenv("VLLM_EMBEDDING_URL", "").rstrip("/")
 VLLM_EMBEDDING_MODEL = os.getenv("VLLM_EMBEDDING_MODEL", "")
 VLLM_API_KEY = os.getenv("VLLM_API_KEY", "")
+
+
+def _cfg():
+    url = (os.getenv("VLLM_EMBEDDING_URL") or VLLM_EMBEDDING_URL or "").rstrip("/")
+    model = os.getenv("VLLM_EMBEDDING_MODEL") or VLLM_EMBEDDING_MODEL or ""
+    key = os.getenv("VLLM_API_KEY") or VLLM_API_KEY or ""
+    return url, model, key
+
+
+def _proxies_for(url: str):
+    host = (urlparse(url).hostname or "").lower()
+    if host in ("localhost", "127.0.0.1") or host.startswith(("192.168.", "10.", "172.16.", "172.17.", "172.18.")):
+        return {"http": None, "https": None}
+    return None
+
+
+def generate_embeddings_batch(texts: list[str], *, timeout: int = 30) -> list[list[float] | None]:
+    """Return float vectors for a batch of texts using OpenAI-compatible /embeddings."""
+    cleaned = [(t or "").strip() for t in texts]
+    if not cleaned:
+        return []
+    url, model, key = _cfg()
+    if not url or not model:
+        logging.getLogger(__name__).warning("Embeddings not configured: set VLLM_EMBEDDING_URL and VLLM_EMBEDDING_MODEL")
+        return [None] * len(cleaned)
+
+    headers = {"Content-Type": "application/json"}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    proxies = _proxies_for(url)
+
+    for attempt in (0, 1):
+        try:
+            resp = requests.post(
+                f"{url}/embeddings",
+                json={"model": model, "input": cleaned},
+                headers=headers,
+                proxies=proxies,
+                timeout=timeout,
+            )
+            resp.raise_for_status()
+            data = resp.json().get("data", [])
+            by_idx = {int(d.get("index", i)): d.get("embedding") for i, d in enumerate(data)}
+            return [list(by_idx[i]) if by_idx.get(i) else None for i in range(len(cleaned))]
+        except Exception as exc:
+            if attempt == 0:
+                continue
+            logging.getLogger(__name__).warning("Embedding batch request failed: %s", exc)
+            return [None] * len(cleaned)
+    return [None] * len(cleaned)
 
 
 def generate_embedding(text: str):
@@ -28,29 +73,7 @@ def generate_embedding(text: str):
     text = (text or "").strip()
     if not text:
         return None
-    if not VLLM_EMBEDDING_URL or not VLLM_EMBEDDING_MODEL:
-        logging.getLogger(__name__).error(
-            "Embeddings not configured: set VLLM_EMBEDDING_URL and VLLM_EMBEDDING_MODEL")
-        return None
-    try:
-        headers = {"Content-Type": "application/json"}
-        if VLLM_API_KEY:
-            headers["Authorization"] = f"Bearer {VLLM_API_KEY}"
-
-        resp = requests.post(
-            f"{VLLM_EMBEDDING_URL}/embeddings",
-            json={"model": VLLM_EMBEDDING_MODEL, "input": text},
-            headers=headers,
-            timeout=30,
-        )
-        resp.raise_for_status()
-        data = resp.json().get("data", [])
-        if data and len(data) > 0:
-            values = data[0].get("embedding")
-            return list(values) if values else None
-        return None
-    except Exception:
-        return None
+    return generate_embeddings_batch([text])[0]
 
 
 def cosine_similarity(vector_a, vector_b) -> float:

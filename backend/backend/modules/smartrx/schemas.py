@@ -1,4 +1,6 @@
 """Request validation. Hand-rolled to avoid a new dependency; every limit is explicit."""
+import re
+
 from .config import MAX_ITEMS_PER_EVALUATION
 
 MAX_TEXT = 300
@@ -22,6 +24,57 @@ def _text(value, field, required=False, limit=MAX_TEXT):
     if len(s) > limit:
         raise ValidationError(f"{field} is longer than {limit} characters", field)
     return s
+
+
+# Plausible human ranges. A reading outside them is a typing slip (or a unit mix-up), not a measurement: it is dropped and reported as
+# missing, never used and never allowed to fail the whole evaluation.
+VITAL_RANGES = {
+    "systolic_bp": (40, 300), "diastolic_bp": (20, 200), "pulse": (20, 300),
+    "spo2": (30, 100), "temp_c": (25, 45), "resp_rate": (4, 80),
+}
+
+
+def _parse_vitals(raw):
+    """Vital signs sent with the prescription: {bp: "154/94" | systolic_bp, diastolic_bp, pulse, spo2, temp_c, resp_rate, measured_at}.
+
+    Returns (clean, rejected): numbers in range, and the names of readings that were present but unusable."""
+    if raw is None or raw == {}:
+        return {}, []
+    if not isinstance(raw, dict):
+        raise ValidationError("vitals must be an object", "vitals")
+    candidate = {}
+    bp = raw.get("bp")
+    if isinstance(bp, str) and bp.strip():
+        m = re.fullmatch(r"\s*(\d{2,3}(?:\.\d+)?)\s*/\s*(\d{2,3}(?:\.\d+)?)\s*(?:mm\s*hg)?\s*", bp, re.I)
+        if m:
+            candidate["systolic_bp"], candidate["diastolic_bp"] = float(m.group(1)), float(m.group(2))
+        else:
+            candidate["systolic_bp"] = candidate["diastolic_bp"] = "unreadable"
+    for key in VITAL_RANGES:
+        if raw.get(key) not in (None, ""):
+            candidate[key] = raw.get(key)
+    clean, rejected = {}, []
+    for key, value in candidate.items():
+        if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+            rejected.append(key)
+            continue
+        try:
+            number = float(str(value).strip())
+        except ValueError:
+            rejected.append(key)
+            continue
+        low, high = VITAL_RANGES[key]
+        if low <= number <= high:
+            clean[key] = number
+        else:
+            rejected.append(key)
+    if "systolic_bp" in clean and "diastolic_bp" in clean and clean["systolic_bp"] <= clean["diastolic_bp"]:
+        rejected += ["systolic_bp", "diastolic_bp"]
+        clean.pop("systolic_bp"), clean.pop("diastolic_bp")
+    measured = _text(raw.get("measured_at"), "vitals.measured_at", limit=40)
+    if measured:
+        clean["measured_at"] = measured
+    return clean, sorted(set(rejected))
 
 
 def validate_evaluate(payload):
@@ -79,7 +132,11 @@ def validate_evaluate(payload):
         raise ValidationError("illness_flags must be a list of at most 10 flags", "illness_flags")
     illness_flags = [_text(x, "illness_flags[]", limit=40).lower() for x in illness_flags if x and str(x).strip()]
 
+    vitals, vitals_rejected = _parse_vitals(payload.get("vitals"))
+
     return {
+        "vitals": vitals,
+        "vitals_rejected": vitals_rejected,
         "patient_id": _text(payload.get("patient_id"), "patient_id", limit=60),
         "encounter_id": _text(payload.get("encounter_id"), "encounter_id", limit=60),
         "diagnosis": _text(payload.get("diagnosis"), "diagnosis", limit=300),
@@ -114,7 +171,7 @@ def validate_allergy(payload):
     return {"text": text, "reaction": _text(payload.get("reaction"), "reaction"), "severity": severity}
 
 
-OVERRIDE_REASONS = ("benefit_outweighs_risk", "already_tolerating", "no_alternative", "dose_adjusted", "monitoring_planned", "other")
+OVERRIDE_REASONS = ("benefit_outweighs_risk", "already_tolerating", "no_alternative", "dose_adjusted", "monitoring_planned", "engine_unavailable", "other")
 
 
 def validate_override(payload):
@@ -136,4 +193,31 @@ def validate_override(payload):
         "rule_set_version": _text(payload.get("rule_set_version"), "rule_set_version", limit=40),
         "reason_code": reason,
         "reason_text": text,
+    }
+
+
+INTERVENTION_ACTIONS = ("SWAPPED", "DOSE_ADJUSTED", "REMOVED", "ALLERGY_FROM_CONSULT", "REACTION_DISMISSED", "CONTEXT_CONFIRMED", "CONTEXT_CORRECTED", "CONTEXT_UNCERTAIN", "FACT_VERIFIED", "FACT_REJECTED", "FACT_EDITED")
+
+
+def validate_intervention(payload):
+    if not isinstance(payload, dict):
+        raise ValidationError("JSON object expected")
+    action = payload.get("action")
+    if action not in INTERVENTION_ACTIONS:
+        raise ValidationError(f"action must be one of {', '.join(INTERVENTION_ACTIONS)}", "action")
+    replacement = _text(payload.get("replacement_drug"), "replacement_drug", limit=300)
+    if action == "SWAPPED" and not replacement:
+        raise ValidationError("replacement_drug is required when a medicine is swapped", "replacement_drug")
+    return {
+        "action": action,
+        "replacement_drug": replacement,
+        "patient_id": _text(payload.get("patient_id"), "patient_id", required=True, limit=60),
+        "encounter_id": _text(payload.get("encounter_id"), "encounter_id", limit=60),
+        "alert_id": _text(payload.get("alert_id"), "alert_id", limit=160),
+        "check": _text(payload.get("check"), "check", limit=30),
+        "severity": payload.get("severity") if payload.get("severity") in SEVERITIES else None,
+        "drug_name": _text(payload.get("drug_name"), "drug_name", required=True, limit=300),
+        "rule_set_version": _text(payload.get("rule_set_version"), "rule_set_version", limit=40),
+        "reason_code": None,
+        "reason_text": _text(payload.get("reason_text"), "reason_text", limit=500),
     }

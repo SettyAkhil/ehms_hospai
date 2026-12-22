@@ -899,7 +899,7 @@ export function renderTriagePill(category: string | null | undefined) {
 
   if (cat === "B1" || cat === "RED") {
     return (
-      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[10.5px] font-bold bg-red-600 text-white shadow-2xs tracking-wide whitespace-nowrap">
+      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11.5px] font-bold bg-red-600 text-white shadow-2xs tracking-wide whitespace-nowrap">
         <span>🚨</span> B1 - Resuscitation
       </span>
     )
@@ -907,7 +907,7 @@ export function renderTriagePill(category: string | null | undefined) {
 
   if (cat === "B2" || cat === "YELLOW" || cat === "ORANGE") {
     return (
-      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[10.5px] font-bold bg-amber-500 text-white shadow-2xs tracking-wide whitespace-nowrap">
+      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11.5px] font-bold bg-amber-500 text-white shadow-2xs tracking-wide whitespace-nowrap">
         <span>⚠️</span> B2 - Emergent
       </span>
     )
@@ -915,7 +915,7 @@ export function renderTriagePill(category: string | null | undefined) {
 
   if (cat === "B3" || cat === "GREEN") {
     return (
-      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[10.5px] font-bold bg-emerald-600 text-white shadow-2xs tracking-wide whitespace-nowrap">
+      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11.5px] font-bold bg-emerald-600 text-white shadow-2xs tracking-wide whitespace-nowrap">
         <span>🟢</span> B3 - Urgent
       </span>
     )
@@ -923,7 +923,7 @@ export function renderTriagePill(category: string | null | undefined) {
 
   if (cat === "B4") {
     return (
-      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[10.5px] font-bold bg-teal-600 text-white shadow-2xs tracking-wide whitespace-nowrap">
+      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11.5px] font-bold bg-teal-600 text-white shadow-2xs tracking-wide whitespace-nowrap">
         <span>🟡</span> B4 - Semi-Urgent
       </span>
     )
@@ -931,14 +931,14 @@ export function renderTriagePill(category: string | null | undefined) {
 
   if (cat === "BLACK" || cat === "EXPECTANT") {
     return (
-      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[10.5px] font-bold bg-slate-950 text-white shadow-2xs tracking-wide whitespace-nowrap">
+      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11.5px] font-bold bg-slate-950 text-white shadow-2xs tracking-wide whitespace-nowrap">
         <span>🖤</span> Black - Expectant
       </span>
     )
   }
 
   return (
-    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[10.5px] font-bold bg-blue-600 text-white shadow-2xs tracking-wide whitespace-nowrap">
+    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11.5px] font-bold bg-blue-600 text-white shadow-2xs tracking-wide whitespace-nowrap">
       <span>🔵</span> {cat} - Non-Urgent
     </span>
   )
@@ -949,7 +949,7 @@ function renderStatusPill(status?: string) {
 
   if (s === "under_treatment" || s === "treatment") {
     return (
-      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10.5px] font-bold bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">
+      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11.5px] font-bold bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">
         <span>🩺</span> Under Treatment
       </span>
     )
@@ -957,7 +957,7 @@ function renderStatusPill(status?: string) {
 
   if (s === "doctor_assigned") {
     return (
-      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10.5px] font-bold bg-blue-50 text-blue-700 border border-blue-200 whitespace-nowrap">
+      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11.5px] font-bold bg-blue-50 text-blue-700 border border-blue-200 whitespace-nowrap">
         <span>👨‍⚕️</span> Doctor Assigned
       </span>
     )
@@ -965,7 +965,7 @@ function renderStatusPill(status?: string) {
 
   if (s === "triaged") {
     return (
-      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10.5px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 whitespace-nowrap">
+      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11.5px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 whitespace-nowrap">
         <span>📌</span> Triaged
       </span>
     )
@@ -973,7 +973,7 @@ function renderStatusPill(status?: string) {
 
   if (s === "registered") {
     return (
-      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10.5px] font-bold bg-slate-100 text-slate-700 border border-slate-200 whitespace-nowrap">
+      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11.5px] font-bold bg-slate-100 text-slate-700 border border-slate-200 whitespace-nowrap">
         <span>📋</span> Registered
       </span>
     )
@@ -981,7 +981,7 @@ function renderStatusPill(status?: string) {
 
   if (s === "discharged") {
     return (
-      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10.5px] font-bold bg-slate-100 text-slate-600 border border-slate-200 whitespace-nowrap">
+      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11.5px] font-bold bg-slate-100 text-slate-600 border border-slate-200 whitespace-nowrap">
         <span>✅</span> Discharged
       </span>
     )
@@ -989,7 +989,7 @@ function renderStatusPill(status?: string) {
 
   if (s === "under_investigation") {
     return (
-      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10.5px] font-bold bg-sky-50 text-sky-700 border border-sky-200 whitespace-nowrap">
+      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11.5px] font-bold bg-sky-50 text-sky-700 border border-sky-200 whitespace-nowrap">
         <span>🔬</span> Under Investigation
       </span>
     )
@@ -997,14 +997,14 @@ function renderStatusPill(status?: string) {
 
   if (s === "stabilizing" || s === "stabilized") {
     return (
-      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
+      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
         <span>💚</span> Stabilizing
       </span>
     )
   }
 
   const pill = (icon: string, cls: string) => (
-    <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10.5px] font-bold border whitespace-nowrap ${cls}`}>
+    <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11.5px] font-bold border whitespace-nowrap ${cls}`}>
       <span>{icon}</span> {STATUS_LABELS[s] || String(status).replace(/_/g, " ")}
     </span>
   )
@@ -1015,7 +1015,7 @@ function renderStatusPill(status?: string) {
   if (s === "under_treatment") return pill("💉", "bg-blue-50 text-blue-700 border-blue-200")
 
   return (
-    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10.5px] font-bold bg-slate-100 text-slate-700 border border-slate-200 whitespace-nowrap">
+    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11.5px] font-bold bg-slate-100 text-slate-700 border border-slate-200 whitespace-nowrap">
       <span>📍</span> {STATUS_LABELS[s] || String(status).replace(/_/g, " ")}
     </span>
   )
@@ -1036,7 +1036,7 @@ function renderBillingPill(v: ErVisit) {
   if (clearance.status === "paid") {
     return (
       <span
-        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap shadow-2xs"
+        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap shadow-2xs"
         title={`Receipt: ${clearance.receiptNo || "Paid & Cleared"}`}
       >
         <span>✅</span> Paid
@@ -1047,7 +1047,7 @@ function renderBillingPill(v: ErVisit) {
   if (clearance.status === "due") {
     return (
       <span
-        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10.5px] font-bold bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap shadow-2xs"
+        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11.5px] font-bold bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap shadow-2xs"
         title={`Pending at Billing Dept: ₹${clearance.balanceDue.toLocaleString("en-IN")}`}
       >
         <span>⏳</span> Pending
@@ -1059,7 +1059,7 @@ function renderBillingPill(v: ErVisit) {
 
   return (
     <span
-      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10.5px] font-semibold bg-slate-100/90 text-slate-700 border border-slate-200 whitespace-nowrap"
+      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11.5px] font-semibold bg-slate-100/90 text-slate-700 border border-slate-200 whitespace-nowrap"
       title={
         unbilledTotal > 0
           ? `Unbilled ER charges: ₹${unbilledTotal.toLocaleString("en-IN")}. Bill not yet sent to Billing Department.`
@@ -1083,7 +1083,7 @@ function renderDestinationPill(dest: string | null | undefined) {
 
   if (isIcu) {
     return (
-      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10.5px] font-bold bg-purple-50 text-purple-700 border border-purple-200 whitespace-nowrap">
+      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11.5px] font-bold bg-purple-50 text-purple-700 border border-purple-200 whitespace-nowrap">
         <span>🚨</span> {dest.replace(/^•\s*/, "")}
       </span>
     )
@@ -1091,7 +1091,7 @@ function renderDestinationPill(dest: string | null | undefined) {
 
   if (dest.includes("Ward")) {
     return (
-      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10.5px] font-bold bg-blue-50 text-blue-700 border border-blue-200 whitespace-nowrap">
+      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11.5px] font-bold bg-blue-50 text-blue-700 border border-blue-200 whitespace-nowrap">
         <span>🏥</span> {dest.replace(/^•\s*/, "")}
       </span>
     )
@@ -1099,7 +1099,7 @@ function renderDestinationPill(dest: string | null | undefined) {
 
   if (dest.includes("Observation")) {
     return (
-      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10.5px] font-bold bg-teal-50 text-teal-700 border border-teal-200 whitespace-nowrap">
+      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11.5px] font-bold bg-teal-50 text-teal-700 border border-teal-200 whitespace-nowrap">
         <span>👁️</span> {dest.replace(/^•\s*/, "")}
       </span>
     )
@@ -1107,7 +1107,7 @@ function renderDestinationPill(dest: string | null | undefined) {
 
   if (isOt) {
     return (
-      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10.5px] font-bold bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">
+      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11.5px] font-bold bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">
         <span>⚡</span> {dest.replace(/^•\s*/, "")}
       </span>
     )
@@ -1115,7 +1115,7 @@ function renderDestinationPill(dest: string | null | undefined) {
 
   if (isDischarge) {
     return (
-      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
+      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
         <span>✅</span> {dest.replace(/^•\s*/, "")}
       </span>
     )
@@ -2068,7 +2068,7 @@ export default function ErPage({
 
             {isRegMenuOpen && (
               <div className="absolute right-0 mt-2 w-64 bg-white border border-slate-200/90 rounded-xl shadow-xl z-50 py-1.5 overflow-hidden">
-                <div className="px-3.5 py-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider border-b border-slate-100">
+                <div className="px-3.5 py-1.5 text-[11px] font-bold text-slate-400 uppercase tracking-wider border-b border-slate-100">
                   Select Registration Type
                 </div>
 
@@ -2131,7 +2131,7 @@ export default function ErPage({
                   <div>
                     <div className="text-xs font-bold text-slate-900 group-hover:text-[#DC2626] flex items-center gap-1">
                       Unidentified Patient
-                      <span className="px-1.5 py-0.5 bg-red-100 text-red-700 text-[9.5px] font-bold rounded-full border border-red-200">
+                      <span className="px-1.5 py-0.5 bg-red-100 text-red-700 text-[11px] font-bold rounded-full border border-red-200">
                         Emergency
                       </span>
                     </div>
@@ -2154,13 +2154,13 @@ export default function ErPage({
             <FiUsers />
           </div>
           <div>
-            <span className="text-[9.5px] font-extrabold text-slate-400 uppercase tracking-wider block mb-0.5 flex items-center gap-1">
+            <span className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider block mb-0.5 flex items-center gap-1">
               👥 ACTIVE VISITS
             </span>
             <div className="text-3xl md:text-xl font-black text-slate-900 leading-none mb-1">
               {activeCount}
             </div>
-            <span className="text-[10.5px] font-semibold text-emerald-600 flex items-center gap-1">
+            <span className="text-[11.5px] font-semibold text-emerald-600 flex items-center gap-1">
               <span>🟢</span> {visits.length} total recorded
             </span>
           </div>
@@ -2172,13 +2172,13 @@ export default function ErPage({
             <FiWatch />
           </div>
           <div>
-            <span className="text-[9.5px] font-extrabold text-slate-400 uppercase tracking-wider block mb-0.5 flex items-center gap-1">
+            <span className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider block mb-0.5 flex items-center gap-1">
               ⏱️ AWAITING DOCTOR
             </span>
             <div className="text-3xl md:text-xl font-black text-slate-900 leading-none mb-1">
               {awaitingDoctorCount}
             </div>
-            <span className="text-[10.5px] font-semibold text-amber-600 flex items-center gap-1">
+            <span className="text-[11.5px] font-semibold text-amber-600 flex items-center gap-1">
               <span>🔥</span> {highPriorityAwaitingCount} High Priority
             </span>
           </div>
@@ -2190,13 +2190,13 @@ export default function ErPage({
             <FiBell />
           </div>
           <div>
-            <span className="text-[9.5px] font-extrabold text-slate-400 uppercase tracking-wider block mb-0.5 flex items-center gap-1">
+            <span className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider block mb-0.5 flex items-center gap-1">
               🛏️ BED REQUESTED
             </span>
             <div className="text-3xl md:text-xl font-black text-slate-900 leading-none mb-1">
               {bedRequestedCount}
             </div>
-            <span className="text-[10.5px] font-medium text-slate-500">
+            <span className="text-[11.5px] font-medium text-slate-500">
               🚨 {icuReqCount} ICU • 🏥 {wardReqCount} Ward
             </span>
           </div>
@@ -2208,13 +2208,13 @@ export default function ErPage({
             <FiHome />
           </div>
           <div>
-            <span className="text-[9.5px] font-extrabold text-slate-400 uppercase tracking-wider block mb-0.5 flex items-center gap-1">
+            <span className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider block mb-0.5 flex items-center gap-1">
               🏨 BED ALLOCATED
             </span>
             <div className="text-3xl md:text-xl font-black text-slate-900 leading-none mb-1">
               {bedAllocatedCount}
             </div>
-            <span className="text-[10.5px] font-medium text-slate-500">
+            <span className="text-[11.5px] font-medium text-slate-500">
               ✅ {icuAllocatedCount} ICU • 📌 {wardAllocatedCount} Ward
             </span>
           </div>
@@ -2229,7 +2229,7 @@ export default function ErPage({
             <span className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
               <span>🚨</span> Emergency Queue
             </span>
-            <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-blue-50 text-[#1B4FD8] border border-blue-200/80 flex items-center gap-1">
+            <span className="px-2.5 py-0.5 rounded-full text-[11.5px] font-bold bg-blue-50 text-[#1B4FD8] border border-blue-200/80 flex items-center gap-1">
               <span>👥</span>
               {filteredVisits.length}{" "}
               {filteredVisits.length === 1 ? "Patient" : "Patients"}
@@ -2237,7 +2237,7 @@ export default function ErPage({
           </div>
 
           <div className="flex items-center gap-2 w-full sm:w-auto">
-            <span className="text-[10.5px] font-semibold text-slate-500">🔍 Filter:</span>
+            <span className="text-[11.5px] font-semibold text-slate-500">🔍 Filter:</span>
             <select
               value={queueFilter}
               onChange={(e) =>
@@ -2294,7 +2294,7 @@ export default function ErPage({
           <div className="hidden md:block flex-1 overflow-x-auto overflow-y-auto border-t border-slate-200/80">
             <table className="w-full text-left border-collapse">
               <thead className="sticky top-0 z-10 bg-slate-100/90 backdrop-blur-xs shadow-2xs">
-                <tr className="border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                <tr className="border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                   <th className="pl-4 py-3">📋 VISIT</th>
                   <th className="px-3.5 py-3">🚦 TRIAGE</th>
                   <th className="px-3.5 py-3">👤 PATIENT</th>
@@ -2374,7 +2374,7 @@ export default function ErPage({
                           {arrivalInfo.elapsed}
                         </div>
                         {arrivalInfo.clock && (
-                          <div className="text-[10.5px] text-slate-500">
+                          <div className="text-[11.5px] text-slate-500">
                             {arrivalInfo.clock}
                           </div>
                         )}
@@ -2397,7 +2397,7 @@ export default function ErPage({
                             <div className="font-bold text-slate-900 text-[11.5px] whitespace-nowrap">
                               {v.assigned_doctor_name.replace(/\s*\(.*\)/, "")}
                             </div>
-                            <div className="text-[10.5px] text-slate-500 whitespace-nowrap">
+                            <div className="text-[11.5px] text-slate-500 whitespace-nowrap">
                               {v.assigned_specialty ||
                                 v.assigned_doctor_name.match(/\((.*)\)/)?.[1] ||
                                 "Emergency Medicine"}
@@ -2425,7 +2425,7 @@ export default function ErPage({
                         ) : (
                           <div className="leading-tight">
                             <span className="text-slate-400 font-bold">{v.status === "bed_requested" ? "Awaiting bed" : "—"}</span>
-                            {bed && <div className="text-[10.5px] text-slate-400 font-normal">ER bay: {bed}</div>}
+                            {bed && <div className="text-[11.5px] text-slate-400 font-normal">ER bay: {bed}</div>}
                           </div>
                         )}
                       </td>
@@ -2436,7 +2436,7 @@ export default function ErPage({
                           {v.status !== "closed" && !v.assigned_doctor_name && (
                             <span
                               title="No doctor assigned yet -- open to run AI Triage"
-                              className="px-2.5 py-1 text-[10.5px] font-bold text-purple-700 bg-purple-50 border border-purple-200/80 rounded-lg whitespace-nowrap shadow-2xs flex items-center gap-1"
+                              className="px-2.5 py-1 text-[11.5px] font-bold text-purple-700 bg-purple-50 border border-purple-200/80 rounded-lg whitespace-nowrap shadow-2xs flex items-center gap-1"
                             >
                               🤖 AI Triage
                             </span>
@@ -2484,7 +2484,7 @@ export default function ErPage({
                     </div>
                     <div className="text-right shrink-0">
                       <div className="text-[12px] font-bold text-slate-800">{arrivalInfo.elapsed}</div>
-                      {arrivalInfo.clock && <div className="text-[10.5px] text-slate-500">{arrivalInfo.clock}</div>}
+                      {arrivalInfo.clock && <div className="text-[11.5px] text-slate-500">{arrivalInfo.clock}</div>}
                     </div>
                   </div>
 
@@ -2506,11 +2506,11 @@ export default function ErPage({
 
                   <dl className="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1 text-[12px]">
                     <div>
-                      <dt className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Doctor</dt>
+                      <dt className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Doctor</dt>
                       <dd className="font-semibold text-slate-800 truncate">{doctor || "Not assigned"}</dd>
                     </div>
                     <div>
-                      <dt className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Ward bed</dt>
+                      <dt className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Ward bed</dt>
                       <dd className="font-semibold text-slate-800 truncate">
                         {allocatedBed || (v.status === "bed_requested" ? "Awaiting bed" : "—")}
                       </dd>
@@ -3029,7 +3029,7 @@ function NewPatientIntakePanel({
               {detectedExistingPatient.patient.name}{" "}
               {detectedExistingPatient.patient.last_name}
             </span>
-            <span className="px-2 py-0.5 rounded text-[10.5px] font-bold bg-amber-200 text-amber-900 border border-amber-300 font-mono">
+            <span className="px-2 py-0.5 rounded text-[11.5px] font-bold bg-amber-200 text-amber-900 border border-amber-300 font-mono">
               UHID: {detectedExistingPatient.patient.patient_id}
             </span>
           </div>
@@ -3178,7 +3178,7 @@ function NewPatientIntakePanel({
             />
             {/* Quick-select allergy tags */}
             <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
-              <span className="text-[10.5px] text-slate-500 font-medium mr-1">
+              <span className="text-[11.5px] text-slate-500 font-medium mr-1">
                 Quick Select:
               </span>
               {[
@@ -3212,7 +3212,7 @@ function NewPatientIntakePanel({
                       }
                     }
                   }}
-                  className="px-2 py-0.5 rounded text-[10.5px] font-medium bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 transition-colors cursor-pointer"
+                  className="px-2 py-0.5 rounded text-[11.5px] font-medium bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 transition-colors cursor-pointer"
                 >
                   + {tag.label}
                 </button>
@@ -3585,7 +3585,7 @@ function NewPatientIntakePanel({
                   <span>🔴</span> Red Zone (B1)
                 </span>
                 <span
-                  className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                  className={`text-[11px] px-1.5 py-0.5 rounded font-bold ${
                     triageCategory === "B1"
                       ? "bg-red-700 text-white"
                       : "bg-red-100 text-red-700"
@@ -3613,7 +3613,7 @@ function NewPatientIntakePanel({
                   <span>🟡</span> Yellow Zone (B2)
                 </span>
                 <span
-                  className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                  className={`text-[11px] px-1.5 py-0.5 rounded font-bold ${
                     triageCategory === "B2"
                       ? "bg-amber-600 text-white"
                       : "bg-amber-100 text-amber-800"
@@ -3641,7 +3641,7 @@ function NewPatientIntakePanel({
                   <span>🟢</span> Green Zone (B3)
                 </span>
                 <span
-                  className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                  className={`text-[11px] px-1.5 py-0.5 rounded font-bold ${
                     triageCategory === "B3"
                       ? "bg-emerald-700 text-white"
                       : "bg-emerald-100 text-emerald-700"
@@ -3669,7 +3669,7 @@ function NewPatientIntakePanel({
                   <span>⚫</span> Black Zone
                 </span>
                 <span
-                  className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                  className={`text-[11px] px-1.5 py-0.5 rounded font-bold ${
                     triageCategory === "Black"
                       ? "bg-slate-800 text-slate-200"
                       : "bg-slate-200 text-slate-700"
@@ -3750,7 +3750,7 @@ function NewPatientIntakePanel({
                       else if (b.val.includes("Comfort"))
                         setTriageCategory("Black")
                     }}
-                    className="px-2 py-1 rounded text-[10.5px] font-medium bg-slate-50 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 transition-colors cursor-pointer"
+                    className="px-2 py-1 rounded text-[11.5px] font-medium bg-slate-50 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 transition-colors cursor-pointer"
                   >
                     {b.label}
                   </button>
@@ -4358,7 +4358,7 @@ function UnidentifiedPatientIntakePanel({
                   <span>🔴</span> Red Zone (B1)
                 </span>
                 <span
-                  className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                  className={`text-[11px] px-1.5 py-0.5 rounded font-bold ${
                     triageCategory === "B1"
                       ? "bg-red-700 text-white"
                       : "bg-red-100 text-red-700"
@@ -4386,7 +4386,7 @@ function UnidentifiedPatientIntakePanel({
                   <span>🟡</span> Yellow Zone (B2)
                 </span>
                 <span
-                  className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                  className={`text-[11px] px-1.5 py-0.5 rounded font-bold ${
                     triageCategory === "B2"
                       ? "bg-amber-600 text-white"
                       : "bg-amber-100 text-amber-800"
@@ -4414,7 +4414,7 @@ function UnidentifiedPatientIntakePanel({
                   <span>🟢</span> Green Zone (B3)
                 </span>
                 <span
-                  className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                  className={`text-[11px] px-1.5 py-0.5 rounded font-bold ${
                     triageCategory === "B3"
                       ? "bg-emerald-700 text-white"
                       : "bg-emerald-100 text-emerald-700"
@@ -4442,7 +4442,7 @@ function UnidentifiedPatientIntakePanel({
                   <span>⚫</span> Black Zone
                 </span>
                 <span
-                  className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                  className={`text-[11px] px-1.5 py-0.5 rounded font-bold ${
                     triageCategory === "Black"
                       ? "bg-slate-800 text-slate-200"
                       : "bg-slate-200 text-slate-700"
@@ -4523,7 +4523,7 @@ function UnidentifiedPatientIntakePanel({
                       else if (b.val.includes("Comfort"))
                         setTriageCategory("Black")
                     }}
-                    className="px-2 py-1 rounded text-[10.5px] font-medium bg-slate-50 hover:bg-red-50 text-slate-700 hover:text-red-700 border border-slate-200 transition-colors cursor-pointer"
+                    className="px-2 py-1 rounded text-[11.5px] font-medium bg-slate-50 hover:bg-red-50 text-slate-700 hover:text-red-700 border border-slate-200 transition-colors cursor-pointer"
                   >
                     {b.label}
                   </button>
@@ -5148,7 +5148,7 @@ function ExistingPatientIntakePanel({
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
               <div className="bg-white p-2 rounded-lg border border-slate-200">
-                <span className="text-[10.5px] text-slate-500 font-medium block">
+                <span className="text-[11.5px] text-slate-500 font-medium block">
                   Prior ER Visits
                 </span>
                 <span className="text-sm font-bold text-slate-900">
@@ -5156,7 +5156,7 @@ function ExistingPatientIntakePanel({
                 </span>
               </div>
               <div className="bg-white p-2 rounded-lg border border-slate-200">
-                <span className="text-[10.5px] text-slate-500 font-medium block">
+                <span className="text-[11.5px] text-slate-500 font-medium block">
                   Prior OP Visits
                 </span>
                 <span className="text-sm font-bold text-slate-900">
@@ -5164,7 +5164,7 @@ function ExistingPatientIntakePanel({
                 </span>
               </div>
               <div className="bg-white p-2 rounded-lg border border-slate-200">
-                <span className="text-[10.5px] text-slate-500 font-medium block">
+                <span className="text-[11.5px] text-slate-500 font-medium block">
                   Blood Group
                 </span>
                 <span className="text-sm font-bold text-slate-900">
@@ -5172,7 +5172,7 @@ function ExistingPatientIntakePanel({
                 </span>
               </div>
               <div className="bg-white p-2 rounded-lg border border-slate-200">
-                <span className="text-[10.5px] text-slate-500 font-medium block">
+                <span className="text-[11.5px] text-slate-500 font-medium block">
                   Known Allergies
                 </span>
                 <span className="text-xs font-bold text-red-600 truncate block">
@@ -5203,7 +5203,7 @@ function ExistingPatientIntakePanel({
                             <span className="text-[11px] text-slate-500">
                               {formatDateTimeIST(v.arrival_at)}
                             </span>
-                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700">
+                            <span className="px-1.5 py-0.5 rounded text-[11px] font-bold bg-slate-100 text-slate-700">
                               {(v.status || "ACTIVE").toUpperCase()}
                             </span>
                           </div>
@@ -5267,7 +5267,7 @@ function ExistingPatientIntakePanel({
                                 "Consultation completed"}
                             </div>
                           </div>
-                          <span className="text-slate-500 text-[10.5px] whitespace-nowrap">
+                          <span className="text-slate-500 text-[11.5px] whitespace-nowrap">
                             {e.registrationTime
                               ? new Date(
                                   e.registrationTime,
@@ -5519,7 +5519,7 @@ function ExistingPatientIntakePanel({
                   <span>🔴</span> Red Zone (B1)
                 </span>
                 <span
-                  className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                  className={`text-[11px] px-1.5 py-0.5 rounded font-bold ${
                     triageCategory === "B1"
                       ? "bg-red-700 text-white"
                       : "bg-red-100 text-red-700"
@@ -5547,7 +5547,7 @@ function ExistingPatientIntakePanel({
                   <span>🟡</span> Yellow Zone (B2)
                 </span>
                 <span
-                  className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                  className={`text-[11px] px-1.5 py-0.5 rounded font-bold ${
                     triageCategory === "B2"
                       ? "bg-amber-600 text-white"
                       : "bg-amber-100 text-amber-800"
@@ -5575,7 +5575,7 @@ function ExistingPatientIntakePanel({
                   <span>🟢</span> Green Zone (B3)
                 </span>
                 <span
-                  className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                  className={`text-[11px] px-1.5 py-0.5 rounded font-bold ${
                     triageCategory === "B3"
                       ? "bg-emerald-700 text-white"
                       : "bg-emerald-100 text-emerald-700"
@@ -5603,7 +5603,7 @@ function ExistingPatientIntakePanel({
                   <span>⚫</span> Black Zone
                 </span>
                 <span
-                  className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                  className={`text-[11px] px-1.5 py-0.5 rounded font-bold ${
                     triageCategory === "Black"
                       ? "bg-slate-800 text-slate-200"
                       : "bg-slate-200 text-slate-700"
@@ -5684,7 +5684,7 @@ function ExistingPatientIntakePanel({
                       else if (b.val.includes("Comfort"))
                         setTriageCategory("Black")
                     }}
-                    className="px-2 py-1 rounded text-[10.5px] font-medium bg-slate-50 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 transition-colors cursor-pointer"
+                    className="px-2 py-1 rounded text-[11.5px] font-medium bg-slate-50 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 transition-colors cursor-pointer"
                   >
                     {b.label}
                   </button>
@@ -6470,33 +6470,32 @@ function AddTimelineEventModal({
 
   // Auto-captured metadata
 
-  const loggedBy = "Staff Nurse Jessica Carter, RN"
+  const loggedBy = ""
 
   const currentTimestamp = new Date().toISOString()
 
-  const currentBed = detail.triage_bed_label || "ER Red Zone (Bay 01)"
+  const currentBed = detail.triage_bed_label || ""
 
   // 0. Patient Arrived form state
 
   const [arrivalForm, setArrivalForm] = useState({
-    arrivalMode: detail.arrival_mode || "108_ambulance",
+    arrivalMode: detail.arrival_mode || "",
 
-    condition: detail.condition_at_arrival || "Acute Presentation",
+    condition: detail.condition_at_arrival || "",
 
-    accompanying: "Family / Relative",
+    accompanying: "",
 
-    notes: "Patient arrived at ER, emergency triage initiated.",
+    notes: "",
   })
 
   // 00. ER Bed Assigned form state
 
   const [bedAssignedForm, setBedAssignedForm] = useState({
-    zone: "Red Zone (Resuscitation)",
+    zone: "",
 
-    bedLabel: detail.triage_bed_label || "ER-Bay-01",
+    bedLabel: detail.triage_bed_label || "",
 
-    notes:
-      "Allocated to emergency bay for continuous monitoring and intervention.",
+    notes: "",
   })
 
   // 1. Vitals form state
@@ -6521,9 +6520,9 @@ function AddTimelineEventModal({
 
     glucose: latestV?.blood_glucose ? String(latestV.blood_glucose) : "",
 
-    pain: latestV?.pain_score != null ? String(latestV.pain_score) : "0",
+    pain: latestV?.pain_score != null ? String(latestV.pain_score) : "",
 
-    gcs: latestV?.gcs ? String(latestV.gcs) : "15",
+    gcs: latestV?.gcs ? String(latestV.gcs) : "",
 
     notes: "",
   })
@@ -6531,36 +6530,35 @@ function AddTimelineEventModal({
   // 2. Medication form state
 
   const [medForm, setMedForm] = useState({
-    drugName: "Aspirin (Dispersible)",
+    drugName: "",
 
-    dosage: "300 mg",
+    dosage: "",
 
-    route: "Oral (PO)",
+    route: "",
 
-    response: "Tolerated well, no acute distress",
+    response: "",
 
-    notes: "STAT loading dose per emergency chest pain protocol",
+    notes: "",
   })
 
   // 2b. Diagnostic Investigation form state
 
   const [investigationForm, setInvestigationForm] = useState({
-    testName: "12-Lead ECG",
+    testName: "",
 
-    priority: "STAT",
+    priority: "Routine",
 
-    notes: "STAT emergency diagnostic workup",
+    notes: "",
   })
 
   // 3. Intervention form state
 
   const [interventionForm, setInterventionForm] = useState({
-    type: "18G IV Cannulation (Left Forearm)",
+    type: "",
 
-    details:
-      "18-gauge cannula inserted under aseptic precautions, flushed with 5mL normal saline. Flow patent.",
+    details: "",
 
-    response: "Procedure tolerated well without extravasation",
+    response: "",
 
     notes: "",
   })
@@ -6568,10 +6566,9 @@ function AddTimelineEventModal({
   // 4. Stabilization form state
 
   const [stabilizationForm, setStabilizationForm] = useState({
-    status: "Hemodynamically Stable",
+    status: "",
 
-    notes:
-      "BP and heart rate stabilized post-analgesia and oxygen therapy. Patient resting comfortably.",
+    notes: "",
   })
 
   // 5. Doctor Assigned form state
@@ -6586,9 +6583,9 @@ function AddTimelineEventModal({
     specialty: detail.assigned_specialty || suggestedSpec,
 
     method:
-      "AI Recommended & Nurse Confirmed" as "Manual by Nurse" | "AI Recommended & Nurse Confirmed",
+      "Manual by Nurse" as "Manual by Nurse" | "AI Recommended & Nurse Confirmed",
 
-    notes: "Assigned per acute triage symptom match.",
+    notes: "",
   })
 
   // 6. Doctor Arrived form state
@@ -6596,9 +6593,9 @@ function AddTimelineEventModal({
   const [doctorArrivedForm, setDoctorArrivedForm] = useState({
     doctorName: detail.assigned_doctor_name || suggestedDoc,
 
-    acuteCondition: "Conscious, diaphoretic, acute substernal pain 7/10",
+    acuteCondition: "",
 
-    notes: "Attending doctor arrived at bedside for physical examination.",
+    notes: "",
   })
 
   // 7. Doctor Assessment form state
@@ -6606,23 +6603,22 @@ function AddTimelineEventModal({
   const [doctorAssessmentForm, setDoctorAssessmentForm] = useState({
     doctorName: detail.assigned_doctor_name || suggestedDoc,
 
-    impression: "Acute Anterior Wall STEMI / Coronary Syndrome",
+    impression: "",
 
-    plan: "Initiate dual antiplatelets, STAT coronary angiography & Cath Lab activation",
+    plan: "",
   })
 
   // 8. Destination Assigned form state
 
   const [destinationForm, setDestinationForm] = useState({
     destination:
-      "ICU" as "Ward" | "ICU" | "HDU" | "Specialty Ward" | "Observation" | "Operating Theatre" | "Discharge",
+      "Observation" as "Ward" | "ICU" | "HDU" | "Specialty Ward" | "Observation" | "Operating Theatre" | "Discharge",
 
-    reason:
-      "Requires continuous 24/7 telemetry monitoring and post-angioplasty care",
+    reason: "",
 
     doctorName: detail.assigned_doctor_name || suggestedDoc,
 
-    aiNotes: "AI Recommendation: Intensive Care Unit (CCU / Cardiac ICU)",
+    aiNotes: "",
   })
 
   // Synchronize doctor forms when detail changes
@@ -6650,11 +6646,11 @@ function AddTimelineEventModal({
   // 9. Destination Bed Assigned form state
 
   const [destinationBedForm, setDestinationBedForm] = useState({
-    department: "Medical ICU (Floor 2)",
+    department: "",
 
-    bedId: "ICU-BED-04",
+    bedId: "",
 
-    allocatedBy: "Bed Management & Triage Coordinator",
+    allocatedBy: "",
   })
 
   // 10. Patient Transferred form state
@@ -6662,16 +6658,15 @@ function AddTimelineEventModal({
   const [transferForm, setTransferForm] = useState({
     sourceLocation: currentBed,
 
-    targetDestination: "Medical Intensive Care Unit (ICU)",
+    targetDestination: "",
 
-    targetBed: "ICU-BED-04",
+    targetBed: "",
 
-    transferStatus: "Transfer Completed" as "Transfer Completed" | "In Transit",
+    transferStatus: "In Transit" as "Transfer Completed" | "In Transit",
 
     escortingStaff: loggedBy,
 
-    notes:
-      "Handover completed with receiving ICU Staff Nurse. Monitors and IV lines transferred successfully.",
+    notes: "",
   })
 
   // 11. Generic Notes form state
@@ -7058,7 +7053,7 @@ function AddTimelineEventModal({
         {/* Auto-Captured Metadata Banner */}
         <div className="bg-[#F8FAFC] border border-[#DDE2EC] rounded p-3 text-[11.5px] text-gray-700 grid grid-cols-2 sm:grid-cols-4 gap-2">
           <div>
-            <span className="text-[#64748B] block text-[10px] uppercase font-bold">
+            <span className="text-[#64748B] block text-[11px] uppercase font-bold">
               Logged-In Nurse
             </span>
             <strong className="text-[#1B4FD8] truncate block">
@@ -7066,7 +7061,7 @@ function AddTimelineEventModal({
             </strong>
           </div>
           <div>
-            <span className="text-[#64748B] block text-[10px] uppercase font-bold">
+            <span className="text-[#64748B] block text-[11px] uppercase font-bold">
               Recorded Time
             </span>
             <span className="font-mono text-gray-900 font-semibold">
@@ -7074,7 +7069,7 @@ function AddTimelineEventModal({
             </span>
           </div>
           <div>
-            <span className="text-[#64748B] block text-[10px] uppercase font-bold">
+            <span className="text-[#64748B] block text-[11px] uppercase font-bold">
               ER Encounter
             </span>
             <span className="font-mono text-gray-900 font-semibold">
@@ -7082,7 +7077,7 @@ function AddTimelineEventModal({
             </span>
           </div>
           <div>
-            <span className="text-[#64748B] block text-[10px] uppercase font-bold">
+            <span className="text-[#64748B] block text-[11px] uppercase font-bold">
               Current Location
             </span>
             <span className="font-semibold text-gray-900 truncate block">
@@ -7990,7 +7985,7 @@ function AddTimelineEventModal({
                       balance due (Receipt: {erClearance.receiptNo || "Paid"}).
                     </span>
                   </div>
-                  <span className="px-2 py-0.5 bg-emerald-600 text-white rounded text-[10px] font-bold uppercase">
+                  <span className="px-2 py-0.5 bg-emerald-600 text-white rounded text-[11px] font-bold uppercase">
                     Ready
                   </span>
                 </div>
@@ -8007,7 +8002,7 @@ function AddTimelineEventModal({
                       . Settle before discharge/handover.
                     </span>
                   </div>
-                  <span className="px-2 py-0.5 bg-amber-600 text-white rounded text-[10px] font-bold uppercase">
+                  <span className="px-2 py-0.5 bg-amber-600 text-white rounded text-[11px] font-bold uppercase">
                     Payment Pending
                   </span>
                 </div>
@@ -8100,7 +8095,7 @@ function AddTimelineEventModal({
                       </div>
                     </div>
                   </div>
-                  <span className="px-2 py-0.5 bg-emerald-600 text-white rounded text-[10px] font-bold uppercase">
+                  <span className="px-2 py-0.5 bg-emerald-600 text-white rounded text-[11px] font-bold uppercase">
                     Paid &amp; Cleared
                   </span>
                 </div>
@@ -8340,7 +8335,7 @@ function ErDischargeModal({
                   (Receipt: {erClearance.receiptNo || "Paid"}).
                 </span>
               </div>
-              <span className="px-2 py-0.5 bg-emerald-600 text-white rounded text-[10px] font-bold uppercase">
+              <span className="px-2 py-0.5 bg-emerald-600 text-white rounded text-[11px] font-bold uppercase">
                 Ready
               </span>
             </div>
@@ -8581,7 +8576,7 @@ function ErWardBedModal({
                   (Receipt: {erClearance.receiptNo || "Paid"}).
                 </span>
               </div>
-              <span className="px-2 py-0.5 bg-emerald-600 text-white rounded text-[10px] font-bold uppercase">
+              <span className="px-2 py-0.5 bg-emerald-600 text-white rounded text-[11px] font-bold uppercase">
                 Cleared
               </span>
             </div>
@@ -8766,7 +8761,7 @@ function ErIcuBedModal({
                   (Receipt: {erClearance.receiptNo || "Paid"}).
                 </span>
               </div>
-              <span className="px-2 py-0.5 bg-emerald-600 text-white rounded text-[10px] font-bold uppercase">
+              <span className="px-2 py-0.5 bg-emerald-600 text-white rounded text-[11px] font-bold uppercase">
                 Cleared
               </span>
             </div>
@@ -9118,7 +9113,7 @@ function PatientHistoryArchiveModal({
           {/* Demographic & Clinical Summary Bar */}
           <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 pt-3 mt-3 border-t border-slate-100 text-xs">
             <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200">
-              <span className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider block">
+              <span className="text-[11.5px] font-bold text-slate-500 uppercase tracking-wider block">
                 Patient UHID
               </span>
               <span className="font-mono font-bold text-slate-900 text-xs">
@@ -9126,7 +9121,7 @@ function PatientHistoryArchiveModal({
               </span>
             </div>
             <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200">
-              <span className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider block">
+              <span className="text-[11.5px] font-bold text-slate-500 uppercase tracking-wider block">
                 Age &amp; Gender
               </span>
               <span className="font-bold text-slate-900 text-xs">
@@ -9134,7 +9129,7 @@ function PatientHistoryArchiveModal({
               </span>
             </div>
             <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200">
-              <span className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider block">
+              <span className="text-[11.5px] font-bold text-slate-500 uppercase tracking-wider block">
                 Blood Group
               </span>
               <span className="font-black text-blue-700 text-sm">
@@ -9142,7 +9137,7 @@ function PatientHistoryArchiveModal({
               </span>
             </div>
             <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200">
-              <span className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider block">
+              <span className="text-[11.5px] font-bold text-slate-500 uppercase tracking-wider block">
                 Critical Allergies
               </span>
               <span
@@ -9153,7 +9148,7 @@ function PatientHistoryArchiveModal({
               </span>
             </div>
             <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200">
-              <span className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider block">
+              <span className="text-[11.5px] font-bold text-slate-500 uppercase tracking-wider block">
                 Prior ER Visits
               </span>
               <span className="font-black text-slate-900 text-sm">
@@ -9161,7 +9156,7 @@ function PatientHistoryArchiveModal({
               </span>
             </div>
             <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200">
-              <span className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider block">
+              <span className="text-[11.5px] font-bold text-slate-500 uppercase tracking-wider block">
                 OP Consultations
               </span>
               <span className="font-black text-slate-900 text-sm">
@@ -9212,7 +9207,7 @@ function PatientHistoryArchiveModal({
                   <span>{tab.label}</span>
                   {tab.count !== undefined && (
                     <span
-                      className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
+                      className={`px-1.5 py-0.2 rounded-full text-[11px] font-bold ${
                         activeSubTab === tab.id
                           ? "bg-white/20 text-white"
                           : "bg-slate-200 text-slate-700"
@@ -9294,7 +9289,7 @@ function PatientHistoryArchiveModal({
               {/* Past Surgeries & Family Medical Background */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100 text-xs">
                 <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1">
-                  <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500 block">
+                  <span className="text-[11.5px] font-bold uppercase tracking-wider text-slate-500 block">
                     Past Surgical History
                   </span>
                   <p className="text-slate-800 font-medium">
@@ -9303,7 +9298,7 @@ function PatientHistoryArchiveModal({
                   </p>
                 </div>
                 <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1">
-                  <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500 block">
+                  <span className="text-[11.5px] font-bold uppercase tracking-wider text-slate-500 block">
                     Family Medical History
                   </span>
                   <p className="text-slate-800 font-medium">
@@ -9349,7 +9344,7 @@ function PatientHistoryArchiveModal({
                       <div>
                         <div className="font-bold text-emerald-950 flex items-center gap-2">
                           <span>{med.name}</span>
-                          <span className="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 text-[10.5px] font-bold border border-emerald-300">
+                          <span className="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 text-[11.5px] font-bold border border-emerald-300">
                             {med.dosage}
                           </span>
                         </div>
@@ -9477,7 +9472,7 @@ function PatientHistoryArchiveModal({
                         {/* Complaint & Attending Doctor */}
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                           <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1">
-                            <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500 block">
+                            <span className="text-[11.5px] font-bold uppercase tracking-wider text-slate-500 block">
                               Chief Complaint at That Visit
                             </span>
                             <p className="font-semibold text-gray-900 text-xs">
@@ -9492,7 +9487,7 @@ function PatientHistoryArchiveModal({
                           </div>
 
                           <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1">
-                            <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500 block">
+                            <span className="text-[11.5px] font-bold uppercase tracking-wider text-slate-500 block">
                               Attending Emergency Team
                             </span>
                             <p className="font-semibold text-gray-900 text-xs">
@@ -9514,7 +9509,7 @@ function PatientHistoryArchiveModal({
                             </span>
                             <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
                               <div className="p-2 bg-slate-50 rounded border border-slate-200">
-                                <span className="text-[10px] text-slate-500 font-medium block">
+                                <span className="text-[11px] text-slate-500 font-medium block">
                                   Heart Rate
                                 </span>
                                 <span className="text-xs font-bold text-gray-900">
@@ -9524,7 +9519,7 @@ function PatientHistoryArchiveModal({
                                 </span>
                               </div>
                               <div className="p-2 bg-slate-50 rounded border border-slate-200">
-                                <span className="text-[10px] text-slate-500 font-medium block">
+                                <span className="text-[11px] text-slate-500 font-medium block">
                                   Blood Pressure
                                 </span>
                                 <span className="text-xs font-bold text-gray-900">
@@ -9535,7 +9530,7 @@ function PatientHistoryArchiveModal({
                                 </span>
                               </div>
                               <div className="p-2 bg-slate-50 rounded border border-slate-200">
-                                <span className="text-[10px] text-slate-500 font-medium block">
+                                <span className="text-[11px] text-slate-500 font-medium block">
                                   SpO2
                                 </span>
                                 <span className="text-xs font-bold text-gray-900">
@@ -9545,7 +9540,7 @@ function PatientHistoryArchiveModal({
                                 </span>
                               </div>
                               <div className="p-2 bg-slate-50 rounded border border-slate-200">
-                                <span className="text-[10px] text-slate-500 font-medium block">
+                                <span className="text-[11px] text-slate-500 font-medium block">
                                   Temp
                                 </span>
                                 <span className="text-xs font-bold text-gray-900">
@@ -9555,7 +9550,7 @@ function PatientHistoryArchiveModal({
                                 </span>
                               </div>
                               <div className="p-2 bg-slate-50 rounded border border-slate-200">
-                                <span className="text-[10px] text-slate-500 font-medium block">
+                                <span className="text-[11px] text-slate-500 font-medium block">
                                   Resp Rate
                                 </span>
                                 <span className="text-xs font-bold text-gray-900">
@@ -9565,7 +9560,7 @@ function PatientHistoryArchiveModal({
                                 </span>
                               </div>
                               <div className="p-2 bg-slate-50 rounded border border-slate-200">
-                                <span className="text-[10px] text-slate-500 font-medium block">
+                                <span className="text-[11px] text-slate-500 font-medium block">
                                   GCS / Pain
                                 </span>
                                 <span className="text-xs font-bold text-gray-900">
@@ -9629,7 +9624,7 @@ function PatientHistoryArchiveModal({
                                       </span>
                                     )}
                                   </div>
-                                  <span className="text-[10.5px] text-slate-500">
+                                  <span className="text-[11.5px] text-slate-500">
                                     {t.administered_by || "Staff Nurse"}
                                   </span>
                                 </div>
@@ -9645,7 +9640,7 @@ function PatientHistoryArchiveModal({
                               <span className="text-[11px] uppercase tracking-wider">
                                 Historical Discharge / Transfer Outcome
                               </span>
-                              <span className="px-2 py-0.5 rounded text-[10.5px] font-bold bg-blue-100 text-blue-800 border border-blue-300">
+                              <span className="px-2 py-0.5 rounded text-[11.5px] font-bold bg-blue-100 text-blue-800 border border-blue-300">
                                 {formatOutcomeLabel(v.disposition.outcome)}
                               </span>
                             </div>
@@ -9725,7 +9720,7 @@ function PatientHistoryArchiveModal({
                                 "Consultant"}
                             </strong>
                           </span>
-                          <span className="px-2 py-0.2 rounded text-[10.5px] font-bold bg-green-100 text-green-800 border border-green-200">
+                          <span className="px-2 py-0.2 rounded text-[11.5px] font-bold bg-green-100 text-green-800 border border-green-200">
                             {enc.status || "Completed"}
                           </span>
                         </div>
@@ -9755,7 +9750,7 @@ function PatientHistoryArchiveModal({
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                         <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg space-y-1">
-                          <span className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider block">
+                          <span className="text-[11.5px] font-bold text-slate-500 uppercase tracking-wider block">
                             Chief Complaint &amp; Diagnosis
                           </span>
                           <p className="font-semibold text-gray-900">
@@ -9771,7 +9766,7 @@ function PatientHistoryArchiveModal({
                         </div>
 
                         <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg space-y-1">
-                          <span className="text-[10.5px] font-bold text-slate-500 uppercase tracking-wider block">
+                          <span className="text-[11.5px] font-bold text-slate-500 uppercase tracking-wider block">
                             Prescriptions &amp; Orders
                           </span>
                           {enc.prescription && enc.prescription.length > 0 ? (
@@ -11826,7 +11821,7 @@ export function VisitDetailPanel({
                       Existing Patient — History{" "}
                       {priorCount > 0 ? `(${priorCount})` : ""}
                     </span>
-                    <span className="text-[10.5px] text-amber-700 underline font-semibold ml-0.5">
+                    <span className="text-[11.5px] text-amber-700 underline font-semibold ml-0.5">
                       Check History ➔
                     </span>
                   </button>
@@ -12078,7 +12073,7 @@ export function VisitDetailPanel({
               <span>{tab.label}</span>
               {tab.badge !== undefined && (
                 <span
-                  className={`px-1.5 py-0.2 rounded-none text-[10px] font-bold border ${
+                  className={`px-1.5 py-0.2 rounded-none text-[11px] font-bold border ${
                     activeTab === tab.id
                       ? "bg-blue-100 text-blue-800 border-blue-200"
                       : "bg-slate-200 text-slate-700 border-slate-300"
@@ -12143,7 +12138,7 @@ export function VisitDetailPanel({
 
                 <div className="space-y-3 pt-3 text-xs">
                   <div>
-                    <span className="text-slate-500 block text-[10.5px]">
+                    <span className="text-slate-500 block text-[11.5px]">
                       Chief Complaint
                     </span>
                     <strong className="text-slate-900 font-bold">
@@ -12152,7 +12147,7 @@ export function VisitDetailPanel({
                   </div>
 
                   <div>
-                    <span className="text-slate-500 block text-[10.5px]">
+                    <span className="text-slate-500 block text-[11.5px]">
                       Onset
                     </span>
                     <span className="text-slate-800 font-medium">{onsetText}</span>
@@ -12160,7 +12155,7 @@ export function VisitDetailPanel({
 
                   <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100">
                     <div>
-                      <span className="text-slate-500 block text-[10.5px]">
+                      <span className="text-slate-500 block text-[11.5px]">
                         Current Location
                       </span>
                       <strong className="text-slate-900 font-bold text-[11.5px] flex items-center gap-1 mt-0.5">
@@ -12169,48 +12164,48 @@ export function VisitDetailPanel({
                     </div>
 
                     <div>
-                      <span className="text-slate-500 block text-[10.5px]">
+                      <span className="text-slate-500 block text-[11.5px]">
                         Attending Doctor
                       </span>
                       <strong className="text-slate-900 font-bold text-[11.5px] flex items-center gap-1 mt-0.5">
                         <span className="text-xs">👨‍⚕️</span> {doctorName}
                       </strong>
-                      <span className="text-slate-500 block text-[10px] truncate">
+                      <span className="text-slate-500 block text-[11px] truncate">
                         {doctorSpecialty}
                       </span>
                     </div>
                   </div>
 
                   <div className="border-t border-slate-100 pt-2">
-                    <span className="text-slate-500 block text-[10.5px] mb-1.5">
+                    <span className="text-slate-500 block text-[11.5px] mb-1.5">
                       Vitals (Latest)
                     </span>
                     {latestVitals ? (
                       <div className="flex flex-wrap gap-1.5">
                         {latestVitals.bp_systolic &&
                           latestVitals.bp_diastolic && (
-                            <span className="px-2 py-0.5 rounded-none text-[10.5px] font-bold bg-red-50 text-red-700 border border-red-200">
+                            <span className="px-2 py-0.5 rounded-none text-[11.5px] font-bold bg-red-50 text-red-700 border border-red-200">
                               BP {latestVitals.bp_systolic}/
                               {latestVitals.bp_diastolic} mmHg
                             </span>
                           )}
                         {latestVitals.heart_rate && (
-                          <span className="px-2 py-0.5 rounded-none text-[10.5px] font-bold bg-red-50 text-red-700 border border-red-200">
+                          <span className="px-2 py-0.5 rounded-none text-[11.5px] font-bold bg-red-50 text-red-700 border border-red-200">
                             HR {latestVitals.heart_rate} bpm
                           </span>
                         )}
                         {latestVitals.spo2 && (
-                          <span className="px-2 py-0.5 rounded-none text-[10.5px] font-bold bg-red-50 text-red-700 border border-red-200">
+                          <span className="px-2 py-0.5 rounded-none text-[11.5px] font-bold bg-red-50 text-red-700 border border-red-200">
                             SpO₂ {latestVitals.spo2}%
                           </span>
                         )}
                         {latestVitals.respiratory_rate && (
-                          <span className="px-2 py-0.5 rounded-none text-[10.5px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                          <span className="px-2 py-0.5 rounded-none text-[11.5px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
                             RR {latestVitals.respiratory_rate}/min
                           </span>
                         )}
                         {latestVitals.temperature && (
-                          <span className="px-2 py-0.5 rounded-none text-[10.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          <span className="px-2 py-0.5 rounded-none text-[11.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                             Temp {latestVitals.temperature}°F
                           </span>
                         )}
@@ -12222,7 +12217,7 @@ export function VisitDetailPanel({
                         </span>
                         <button
                           onClick={() => setShowAddVitalsModal(true)}
-                          className="px-2 py-0.5 bg-blue-50 hover:bg-blue-100 text-[#1B4FD8] font-bold rounded-none cursor-pointer text-[10.5px] transition-colors border border-blue-200"
+                          className="px-2 py-0.5 bg-blue-50 hover:bg-blue-100 text-[#1B4FD8] font-bold rounded-none cursor-pointer text-[11.5px] transition-colors border border-blue-200"
                         >
                           + Add Vitals
                         </button>
@@ -12231,7 +12226,7 @@ export function VisitDetailPanel({
                   </div>
 
                   <div className="border-t border-slate-100 pt-2.5">
-                    <span className="text-[#64748B] block text-[10.5px] mb-1">
+                    <span className="text-[#64748B] block text-[11.5px] mb-1">
                       Initial Triage
                     </span>
                     <span
@@ -12254,13 +12249,13 @@ export function VisitDetailPanel({
 
                   <div>
                     <div className="flex items-center justify-between">
-                      <span className="text-[#64748B] block text-[10.5px]">
+                      <span className="text-[#64748B] block text-[11.5px]">
                         Allergies
                       </span>
                       <button
                         type="button"
                         onClick={() => setShowEditPatientModal(true)}
-                        className="text-[10.5px] text-[#1B4FD8] hover:underline font-semibold cursor-pointer"
+                        className="text-[11.5px] text-[#1B4FD8] hover:underline font-semibold cursor-pointer"
                       >
                         Edit
                       </button>
@@ -12280,7 +12275,7 @@ export function VisitDetailPanel({
                   </div>
 
                   <div>
-                    <span className="text-[#64748B] block text-[10.5px]">
+                    <span className="text-[#64748B] block text-[11.5px]">
                       History / Case Category
                     </span>
                     <span className="text-gray-800">
@@ -12293,7 +12288,7 @@ export function VisitDetailPanel({
                   </div>
 
                   <div>
-                    <span className="text-[#64748B] block text-[10.5px]">
+                    <span className="text-[#64748B] block text-[11.5px]">
                       Medications Given
                     </span>
                     <span className="text-gray-800">
@@ -12307,7 +12302,7 @@ export function VisitDetailPanel({
                 </div>
               </div>
 
-              <div className="pt-2 border-t border-slate-100 text-[10.5px] text-[#64748B]">
+              <div className="pt-2 border-t border-slate-100 text-[11.5px] text-[#64748B]">
                 Last Updated:{" "}
                 {latestVitals
                   ? formatTimeStr(latestVitals.recorded_at || detail.arrival_at)
@@ -12324,7 +12319,7 @@ export function VisitDetailPanel({
                       TIMELINE
                     </span>
                     {activeTimelineEvents.length > 0 && (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-[#1B4FD8] border border-blue-100">
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-[#1B4FD8] border border-blue-100">
                         {activeTimelineEvents.length}
                       </span>
                     )}
@@ -12401,13 +12396,13 @@ export function VisitDetailPanel({
                               <span>{ev.event_name || def.label}</span>
                             </strong>
                             <div className="flex items-center gap-1.5 shrink-0">
-                              <span className="text-[10.5px] text-[#475569] font-mono font-semibold bg-white px-2 py-0.5 rounded border border-slate-200 shadow-2xs">
+                              <span className="text-[11.5px] text-[#475569] font-mono font-semibold bg-white px-2 py-0.5 rounded border border-slate-200 shadow-2xs">
                                 {formatTimeStr(ev.timestamp)}
                               </span>
                               <button
                                 type="button"
                                 onClick={() => handleDeleteTimelineEvent(ev.id)}
-                                className="opacity-0 group-hover/ev:opacity-100 text-slate-400 hover:text-red-600 hover:bg-red-50 p-0.5 rounded cursor-pointer text-[10px] leading-none transition-all ml-0.5"
+                                className="opacity-0 group-hover/ev:opacity-100 text-slate-400 hover:text-red-600 hover:bg-red-50 p-0.5 rounded cursor-pointer text-[11px] leading-none transition-all ml-0.5"
                                 title="Delete this timeline event"
                               >
                                 ✕
@@ -12424,33 +12419,33 @@ export function VisitDetailPanel({
                               <div className="flex flex-wrap gap-1.5 mt-1">
                                 {ev.vitals_data.bp_systolic &&
                                   ev.vitals_data.bp_diastolic && (
-                                    <span className="px-2 py-0.5 rounded text-[10.5px] font-bold bg-[#FEE2E2] text-[#DC2626] border border-red-200">
+                                    <span className="px-2 py-0.5 rounded text-[11.5px] font-bold bg-[#FEE2E2] text-[#DC2626] border border-red-200">
                                       BP {ev.vitals_data.bp_systolic}/
                                       {ev.vitals_data.bp_diastolic}
                                     </span>
                                   )}
                                 {ev.vitals_data.heart_rate && (
-                                  <span className="px-2 py-0.5 rounded text-[10.5px] font-bold bg-[#FEE2E2] text-[#DC2626] border border-red-200">
+                                  <span className="px-2 py-0.5 rounded text-[11.5px] font-bold bg-[#FEE2E2] text-[#DC2626] border border-red-200">
                                     HR {ev.vitals_data.heart_rate} bpm
                                   </span>
                                 )}
                                 {ev.vitals_data.spo2 && (
-                                  <span className="px-2 py-0.5 rounded text-[10.5px] font-bold bg-[#FEE2E2] text-[#DC2626] border border-red-200">
+                                  <span className="px-2 py-0.5 rounded text-[11.5px] font-bold bg-[#FEE2E2] text-[#DC2626] border border-red-200">
                                     SpO₂ {ev.vitals_data.spo2}%
                                   </span>
                                 )}
                                 {ev.vitals_data.respiratory_rate && (
-                                  <span className="px-2 py-0.5 rounded text-[10.5px] font-bold bg-[#FFEDD5] text-[#EA580C] border border-orange-200">
+                                  <span className="px-2 py-0.5 rounded text-[11.5px] font-bold bg-[#FFEDD5] text-[#EA580C] border border-orange-200">
                                     RR {ev.vitals_data.respiratory_rate}/min
                                   </span>
                                 )}
                                 {ev.vitals_data.temperature && (
-                                  <span className="px-2 py-0.5 rounded text-[10.5px] font-bold bg-[#DCFCE7] text-[#16A34A] border border-green-200">
+                                  <span className="px-2 py-0.5 rounded text-[11.5px] font-bold bg-[#DCFCE7] text-[#16A34A] border border-green-200">
                                     Temp {ev.vitals_data.temperature}°F
                                   </span>
                                 )}
                                 {ev.vitals_data.pain_score != null && (
-                                  <span className="px-2 py-0.5 rounded text-[10.5px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                  <span className="px-2 py-0.5 rounded text-[11.5px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
                                     Pain {ev.vitals_data.pain_score}/10
                                   </span>
                                 )}
@@ -12500,7 +12495,7 @@ export function VisitDetailPanel({
                           </div>
 
                           {/* Event Meta Footer */}
-                          <div className="flex items-center justify-between text-[10.5px] text-[#64748B] mt-2 pt-1.5 border-t border-slate-200/50">
+                          <div className="flex items-center justify-between text-[11.5px] text-[#64748B] mt-2 pt-1.5 border-t border-slate-200/50">
                             <span className="flex items-center gap-1 font-medium text-slate-600">
                               <span>👤</span>{" "}
                               {ev.logged_by
@@ -12518,7 +12513,7 @@ export function VisitDetailPanel({
                 </div>
               </div>
 
-              <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[10.5px] text-[#64748B]">
+              <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11.5px] text-[#64748B]">
                 <span>Nurse Managed Journey</span>
                 <button
                   type="button"
@@ -12566,7 +12561,7 @@ export function VisitDetailPanel({
                     {/* Vitals Trend Chart */}
                     <div className="pt-2">
                       {/* Legend */}
-                      <div className="flex items-center justify-center gap-3 text-[10.5px] font-semibold text-[#64748B] mb-2">
+                      <div className="flex items-center justify-center gap-3 text-[11.5px] font-semibold text-[#64748B] mb-2">
                         <span className="flex items-center gap-1 text-[#DC2626]">
                           <span className="w-2.5 h-0.5 bg-[#DC2626]"></span> BP
                           (mmHg)
@@ -12681,7 +12676,7 @@ export function VisitDetailPanel({
                           ))}
                         </svg>
 
-                        <div className="flex justify-between text-[9px] text-[#94A3B8] px-3 font-mono">
+                        <div className="flex justify-between text-[11px] text-[#94A3B8] px-3 font-mono">
                           {vitalsChartData.timeLabels.map((lbl, i) => (
                             <span key={i}>{lbl}</span>
                           ))}
@@ -12691,7 +12686,7 @@ export function VisitDetailPanel({
 
                     {/* Latest Vitals Table */}
                     <div className="pt-3 mt-2 border-t border-slate-100">
-                      <span className="text-[10.5px] font-bold text-[#64748B] uppercase block mb-2">
+                      <span className="text-[11.5px] font-bold text-[#64748B] uppercase block mb-2">
                         Latest Vitals (
                         {formatTimeStr(
                           latestVitals.recorded_at || detail.arrival_at,
@@ -12934,18 +12929,18 @@ export function VisitDetailPanel({
               <div>
                 <div className="flex items-center justify-between border-b border-[#F1F5F9] pb-1.5">
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#64748B]">
+                    <span className="text-[11.5px] font-bold uppercase tracking-wider text-[#64748B]">
                       MEDICATIONS &amp; TREATMENTS
                     </span>
                     {detail.treatments && detail.treatments.length > 0 && (
-                      <span className="px-1.5 py-0.2 rounded-full text-[9.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-100">
+                      <span className="px-1.5 py-0.2 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-100">
                         {detail.treatments.length}
                       </span>
                     )}
                   </div>
                   <button
                     onClick={() => setActiveTab("medications")}
-                    className="text-[10.5px] font-bold text-[#1B4FD8] hover:underline cursor-pointer"
+                    className="text-[11.5px] font-bold text-[#1B4FD8] hover:underline cursor-pointer"
                   >
                     View All
                   </button>
@@ -12965,22 +12960,22 @@ export function VisitDetailPanel({
                               {t.intervention_type}
                             </span>
                           </strong>
-                          <span className="text-[9.5px] font-mono font-semibold text-slate-700 bg-white px-1.5 py-0.2 rounded border border-slate-200 shrink-0">
+                          <span className="text-[11px] font-mono font-semibold text-slate-700 bg-white px-1.5 py-0.2 rounded border border-slate-200 shrink-0">
                             {formatTimeStr(t.performed_at)}
                           </span>
                         </div>
 
                         {t.description && (
-                          <p className="text-[10.5px] text-slate-600 leading-tight truncate">
+                          <p className="text-[11.5px] text-slate-600 leading-tight truncate">
                             {t.description}
                           </p>
                         )}
 
-                        <div className="flex items-center justify-between text-[9.5px] text-[#64748B] pt-1 border-t border-slate-200/50">
+                        <div className="flex items-center justify-between text-[11px] text-[#64748B] pt-1 border-t border-slate-200/50">
                           <span className="truncate">
                             👤 {t.administered_by || "Staff RN"}
                           </span>
-                          <span className="px-1 py-0.2 rounded text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                          <span className="px-1 py-0.2 rounded text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
                             Administered
                           </span>
                         </div>
@@ -12994,7 +12989,7 @@ export function VisitDetailPanel({
                       </p>
                       <button
                         onClick={() => setShowAddMedicationModal(true)}
-                        className="mt-0.5 px-2.5 py-0.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded text-[10px] font-bold cursor-pointer transition-colors"
+                        className="mt-0.5 px-2.5 py-0.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded text-[11px] font-bold cursor-pointer transition-colors"
                       >
                         + Give Medication
                       </button>
@@ -13003,7 +12998,7 @@ export function VisitDetailPanel({
                 </div>
               </div>
 
-              <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[10px] text-[#64748B]">
+              <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-[#64748B]">
                 <span>Administration</span>
                 <div className="flex gap-2">
                   <button
@@ -13029,19 +13024,19 @@ export function VisitDetailPanel({
               <div>
                 <div className="flex items-center justify-between border-b border-[#F1F5F9] pb-1.5">
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#64748B]">
+                    <span className="text-[11.5px] font-bold uppercase tracking-wider text-[#64748B]">
                       RECENT INVESTIGATIONS
                     </span>
                     {detail.investigations &&
                       detail.investigations.length > 0 && (
-                        <span className="px-1.5 py-0.2 rounded-full text-[9.5px] font-bold bg-blue-50 text-[#1B4FD8] border border-blue-100">
+                        <span className="px-1.5 py-0.2 rounded-full text-[11px] font-bold bg-blue-50 text-[#1B4FD8] border border-blue-100">
                           {detail.investigations.length}
                         </span>
                       )}
                   </div>
                   <button
                     onClick={() => setActiveTab("investigations")}
-                    className="text-[10.5px] font-bold text-[#1B4FD8] hover:underline cursor-pointer"
+                    className="text-[11.5px] font-bold text-[#1B4FD8] hover:underline cursor-pointer"
                   >
                     View All
                   </button>
@@ -13059,12 +13054,12 @@ export function VisitDetailPanel({
                             <span className="text-xs shrink-0">🔬</span>
                             <span className="truncate">{inv.test_name}</span>
                           </strong>
-                          <span className="text-[9.5px] font-mono font-semibold text-slate-700 bg-white px-1.5 py-0.2 rounded border border-slate-200 shrink-0">
+                          <span className="text-[11px] font-mono font-semibold text-slate-700 bg-white px-1.5 py-0.2 rounded border border-slate-200 shrink-0">
                             {formatTimeStr(inv.ordered_at)}
                           </span>
                         </div>
 
-                        <div className="text-[10.5px] text-slate-700 leading-tight truncate">
+                        <div className="text-[11.5px] text-slate-700 leading-tight truncate">
                           {inv.result || (
                             <span className="text-slate-500 italic">
                               Dispatched • Awaiting results
@@ -13072,9 +13067,9 @@ export function VisitDetailPanel({
                           )}
                         </div>
 
-                        <div className="flex items-center justify-between text-[9.5px] text-[#64748B] pt-1 border-t border-slate-200/50">
+                        <div className="flex items-center justify-between text-[11px] text-[#64748B] pt-1 border-t border-slate-200/50">
                           <span
-                            className={`px-1 py-0.2 rounded text-[9px] font-bold ${
+                            className={`px-1 py-0.2 rounded text-[11px] font-bold ${
                               inv.status === "Completed"
                                 ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                                 : inv.status === "In Progress"
@@ -13103,7 +13098,7 @@ export function VisitDetailPanel({
                       </p>
                       <button
                         onClick={() => setShowInvestigationModal(true)}
-                        className="mt-0.5 px-2.5 py-0.5 bg-blue-50 hover:bg-blue-100 text-[#1B4FD8] rounded text-[10px] font-bold cursor-pointer transition-colors"
+                        className="mt-0.5 px-2.5 py-0.5 bg-blue-50 hover:bg-blue-100 text-[#1B4FD8] rounded text-[11px] font-bold cursor-pointer transition-colors"
                       >
                         + Order STAT Investigation
                       </button>
@@ -13112,7 +13107,7 @@ export function VisitDetailPanel({
                 </div>
               </div>
 
-              <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[10px] text-[#64748B]">
+              <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-[#64748B]">
                 <span>Diagnostics</span>
                 <button
                   type="button"
@@ -13129,19 +13124,19 @@ export function VisitDetailPanel({
               <div>
                 <div className="flex items-center justify-between border-b border-[#F1F5F9] pb-1.5">
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#64748B]">
+                    <span className="text-[11.5px] font-bold uppercase tracking-wider text-[#64748B]">
                       CLINICAL &amp; PHYSICIAN NOTES
                     </span>
                     {detail.clinical_notes &&
                       detail.clinical_notes.length > 0 && (
-                        <span className="px-1.5 py-0.2 rounded-full text-[9.5px] font-bold bg-purple-50 text-purple-700 border border-purple-100">
+                        <span className="px-1.5 py-0.2 rounded-full text-[11px] font-bold bg-purple-50 text-purple-700 border border-purple-100">
                           {detail.clinical_notes.length}
                         </span>
                       )}
                   </div>
                   <button
                     onClick={() => setActiveTab("notes")}
-                    className="text-[10.5px] font-bold text-[#1B4FD8] hover:underline cursor-pointer"
+                    className="text-[11.5px] font-bold text-[#1B4FD8] hover:underline cursor-pointer"
                   >
                     View All
                   </button>
@@ -13161,17 +13156,17 @@ export function VisitDetailPanel({
                               {n.author || doctorName}
                             </span>
                           </strong>
-                          <span className="text-[9.5px] font-mono font-semibold text-slate-700 bg-white px-1.5 py-0.2 rounded border border-slate-200 shrink-0">
+                          <span className="text-[11px] font-mono font-semibold text-slate-700 bg-white px-1.5 py-0.2 rounded border border-slate-200 shrink-0">
                             {formatTimeStr(n.created_at)}
                           </span>
                         </div>
 
-                        <p className="text-[10.5px] text-slate-700 leading-snug line-clamp-2">
+                        <p className="text-[11.5px] text-slate-700 leading-snug line-clamp-2">
                           {n.content}
                         </p>
 
-                        <div className="flex items-center justify-between text-[9.5px] text-[#64748B] pt-1 border-t border-slate-200/50">
-                          <span className="px-1 py-0.2 rounded text-[9px] font-semibold bg-purple-50 text-purple-700 border border-purple-200">
+                        <div className="flex items-center justify-between text-[11px] text-[#64748B] pt-1 border-t border-slate-200/50">
+                          <span className="px-1 py-0.2 rounded text-[11px] font-semibold bg-purple-50 text-purple-700 border border-purple-200">
                             Physician Note
                           </span>
                           <span className="text-slate-500">Verified</span>
@@ -13186,7 +13181,7 @@ export function VisitDetailPanel({
                       </p>
                       <button
                         onClick={() => setShowAddNoteModal(true)}
-                        className="mt-0.5 px-2.5 py-0.5 bg-purple-50 hover:bg-purple-100 text-purple-700 rounded text-[10px] font-bold cursor-pointer transition-colors"
+                        className="mt-0.5 px-2.5 py-0.5 bg-purple-50 hover:bg-purple-100 text-purple-700 rounded text-[11px] font-bold cursor-pointer transition-colors"
                       >
                         + Add Progress Note
                       </button>
@@ -13195,7 +13190,7 @@ export function VisitDetailPanel({
                 </div>
               </div>
 
-              <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[10px] text-[#64748B]">
+              <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-[#64748B]">
                 <span>Documentation</span>
                 <button
                   type="button"
@@ -13376,12 +13371,12 @@ export function VisitDetailPanel({
                       <span className="font-bold text-gray-900 text-[13.5px]">
                         {inv.test_name}
                       </span>
-                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-200 text-slate-700">
+                      <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-slate-200 text-slate-700">
                         {inv.category || "Emergency Diagnostic"}
                       </span>
                       {inv.priority && (
                         <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                          className={`px-2 py-0.5 rounded text-[11px] font-bold ${
                             inv.priority === "STAT"
                               ? "bg-red-100 text-red-700 border border-red-200"
                               : "bg-amber-100 text-amber-700"
@@ -13464,150 +13459,6 @@ export function VisitDetailPanel({
         </div>
       )}
 
-      {/* Bed & Charges Tab */}
-      {activeTab === "charges" && (
-        <div className="bg-white border border-[#E2E8F0] rounded-xl p-6 shadow-2xs space-y-6">
-          <div className="flex items-center justify-between border-b border-[#F1F5F9] pb-3">
-            <h3 className="font-bold text-gray-900 text-base flex items-center gap-2">
-              <span>💳</span> ER Bed &amp; Clinical Charges
-            </h3>
-            {!erClearance.isCleared && (
-              <span className="px-3 py-1 bg-amber-100 text-amber-900 border border-amber-300 rounded-full text-xs font-bold flex items-center gap-1.5">
-                <span>🔒</span> Central Billing: Due ₹
-                {erClearance.balanceDue.toLocaleString("en-IN")}
-              </span>
-            )}
-          </div>
-
-          {/* Hospital Policy: Pre-Discharge / Pre-Transfer Financial Settlement Gate */}
-          <div
-            className={`p-4 rounded-xl border ${
-              erClearance.isCleared
-                ? "bg-emerald-50/70 border-emerald-200 text-emerald-950"
-                : "bg-amber-50/80 border-amber-200 text-amber-950"
-            }`}
-          >
-            <div className="flex items-start justify-between gap-4">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 font-bold text-sm">
-                  <span>{erClearance.isCleared ? "✅" : "⚠️"}</span>
-                  <span>
-                    Hospital Protocol: Central Billing Financial Clearance Gate
-                  </span>
-                </div>
-                <p className="text-xs opacity-90 leading-relaxed">
-                  {erClearance.isCleared
-                    ? `Patient ER account has zero balance due. Payment receipt ${erClearance.receiptNo || "verified"}. Transfer to Inpatient Ward / ICU or Discharge Home is authorized.`
-                    : `Patient has an unsettled ER bill of ₹${erClearance.balanceDue.toLocaleString("en-IN")}. Patient or attendant must visit the Central Billing Cashier desk to clear dues prior to physical handover, bed transfer, or discharge.`}
-                </p>
-              </div>
-              <div className="text-right shrink-0">
-                <span className="text-[10.5px] uppercase font-bold block opacity-75">
-                  Settlement Gate
-                </span>
-                <span
-                  className={`text-sm font-black ${
-                    erClearance.isCleared
-                      ? "text-emerald-700"
-                      : "text-amber-700"
-                  }`}
-                >
-                  {erClearance.isCleared
-                    ? "CLEARED"
-                    : `PENDING (₹${erClearance.balanceDue.toLocaleString("en-IN")})`}
-                </span>
-              </div>
-            </div>
-          </div>
-          {detail.disposition ? (
-            <div className="p-5 bg-blue-50/80 border border-blue-200 rounded-xl space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="font-bold text-[#1B4FD8] text-base">
-                  {formatOutcomeLabel(detail.disposition.outcome)}
-                </span>
-                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-100 text-blue-800">
-                  {detail.disposition.priority || "High"} Priority
-                </span>
-              </div>
-              <p className="text-gray-800 font-medium text-[13px]">
-                {detail.disposition.clinical_reason}
-              </p>
-              <div className="flex flex-wrap gap-4 text-xs text-[#64748B] pt-2 border-t border-blue-200/60">
-                <span>
-                  Specialty:{" "}
-                  {detail.disposition.required_specialty || doctorSpecialty}
-                </span>
-                <span>
-                  Decided By: {detail.disposition.decided_by || doctorName}
-                </span>
-                <span>
-                  Decided At: {formatDateTimeIST(detail.disposition.decided_at)}
-                </span>
-              </div>
-            </div>
-          ) : (
-            <DispositionForm
-              visitId={detail.id}
-              patientId={detail.patient_id || detail.patient?.patient_id || null}
-              patientName={displayName}
-              visitNo={detail.visit_no}
-              decidedBy={detail.assigned_doctor_name}
-              bedNeed={
-                aiPrefills?.bedRecommendation
-                  ? {
-                      levelOfCare: aiPrefills.bedRecommendation.levelOfCare,
-                      specialty: detail.assigned_specialty || null,
-                      reason: aiPrefills.bedRecommendation.reason,
-                    }
-                  : suggestBedNeed(
-                      detail.triage_category,
-                      detail.assigned_specialty,
-                      categories,
-                    )
-              }
-              setNotice={setNotice}
-              onSaved={onRefresh}
-            />
-          )}
-
-          {/* Bed Requests Status */}
-          {detail.bed_requests && detail.bed_requests.length > 0 && (
-            <div className="space-y-3 pt-2">
-              <h4 className="font-bold text-gray-900 text-sm">
-                Bed Requests & Transfer Track
-              </h4>
-              {detail.bed_requests.map((b) => (
-                <div
-                  key={b.id}
-                  className="p-4 bg-slate-50 border border-slate-200 rounded-none flex items-center justify-between"
-                >
-                  <div>
-                    <strong className="text-gray-900 block text-[13px]">
-                      {b.requested_level_of_care}
-                    </strong>
-                    <span className="text-xs text-[#64748B]">
-                      Specialty: {b.requested_specialty} • Requested at{" "}
-                      {formatDateTimeIST(b.requested_at)}
-                    </span>
-                  </div>
-                  <span
-                    className={`px-2.5 py-1 rounded-full text-xs font-bold ${
-                      b.status === "allocated"
-                        ? "bg-green-100 text-green-800"
-                        : "bg-purple-100 text-purple-800"
-                    }`}
-                  >
-                    {b.status === "allocated"
-                      ? `Bed #${b.allocated_bed_id} Allocated`
-                      : "Bed Allocation Pending"}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
       {/* Documents Tab */}
       {activeTab === "documents" && (
         <div className="bg-white border border-[#E2E8F0] rounded-xl p-6 shadow-2xs space-y-6">
@@ -13642,7 +13493,7 @@ export function VisitDetailPanel({
                     presentation at emergency bay.
                   </p>
                 </div>
-                <span className="shrink-0 px-2 py-0.5 rounded text-[10px] font-bold bg-[#DCFCE7] text-[#16A34A] border border-green-200">
+                <span className="shrink-0 px-2 py-0.5 rounded text-[11px] font-bold bg-[#DCFCE7] text-[#16A34A] border border-green-200">
                   Signed & Active
                 </span>
               </div>
@@ -13665,7 +13516,7 @@ export function VisitDetailPanel({
                     insertions, and specialty transfers.
                   </p>
                 </div>
-                <span className="shrink-0 px-2 py-0.5 rounded text-[10px] font-bold bg-[#FEF3C7] text-[#B45309] border border-amber-200">
+                <span className="shrink-0 px-2 py-0.5 rounded text-[11px] font-bold bg-[#FEF3C7] text-[#B45309] border border-amber-200">
                   {detail.treatments && detail.treatments.length > 0
                     ? "Documented in EMR"
                     : "Pending Signature"}
@@ -13729,7 +13580,7 @@ export function VisitDetailPanel({
                 <span className="text-lg font-black text-gray-900">
                   {patientHistory.erVisits.length}
                 </span>
-                <span className="text-[10.5px] text-[#64748B] block mt-0.5">
+                <span className="text-[11.5px] text-[#64748B] block mt-0.5">
                   Archived ER episodes
                 </span>
               </div>
@@ -13740,7 +13591,7 @@ export function VisitDetailPanel({
                 <span className="text-lg font-black text-gray-900">
                   {patientHistory.opEncounters.length}
                 </span>
-                <span className="text-[10.5px] text-[#64748B] block mt-0.5">
+                <span className="text-[11.5px] text-[#64748B] block mt-0.5">
                   Clinic consultations
                 </span>
               </div>
@@ -13751,7 +13602,7 @@ export function VisitDetailPanel({
                 <span className="text-lg font-black text-blue-700">
                   {curBloodGroup}
                 </span>
-                <span className="text-[10.5px] text-[#64748B] block mt-0.5">
+                <span className="text-[11.5px] text-[#64748B] block mt-0.5">
                   Verified on file
                 </span>
               </div>
@@ -13762,7 +13613,7 @@ export function VisitDetailPanel({
                 <span className="text-xs font-bold text-red-600 truncate block mt-1">
                   {curAllergies}
                 </span>
-                <span className="text-[10.5px] text-[#64748B] block mt-0.5">
+                <span className="text-[11.5px] text-[#64748B] block mt-0.5">
                   Critical warning
                 </span>
               </div>
@@ -13773,7 +13624,7 @@ export function VisitDetailPanel({
                 <span className="text-sm font-black text-emerald-900 font-mono block mt-0.5">
                   {detail.visit_no}
                 </span>
-                <span className="text-[10.5px] text-emerald-700 font-semibold block mt-0.5">
+                <span className="text-[11.5px] text-emerald-700 font-semibold block mt-0.5">
                   Clean / Fresh Encounter
                 </span>
               </div>
@@ -13823,7 +13674,7 @@ export function VisitDetailPanel({
               {/* Past Medical & Surgical History */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100 text-xs">
                 <div className="p-3 bg-slate-50 border border-slate-200 rounded space-y-1">
-                  <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#64748B] block">
+                  <span className="text-[11.5px] font-bold uppercase tracking-wider text-[#64748B] block">
                     Past Surgical History
                   </span>
                   <p className="text-slate-800 font-medium">
@@ -13832,7 +13683,7 @@ export function VisitDetailPanel({
                   </p>
                 </div>
                 <div className="p-3 bg-slate-50 border border-slate-200 rounded space-y-1">
-                  <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#64748B] block">
+                  <span className="text-[11.5px] font-bold uppercase tracking-wider text-[#64748B] block">
                     Family Medical History
                   </span>
                   <p className="text-slate-800 font-medium">
@@ -13904,7 +13755,7 @@ export function VisitDetailPanel({
                         <div>
                           <div className="font-bold text-emerald-950 flex items-center gap-2">
                             <span>{med.name}</span>
-                            <span className="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 text-[10.5px] font-semibold border border-emerald-300">
+                            <span className="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 text-[11.5px] font-semibold border border-emerald-300">
                               {med.dosage}
                             </span>
                           </div>
@@ -14055,7 +13906,7 @@ export function VisitDetailPanel({
                           </span>
                           <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
                             <div className="p-2 bg-slate-50 rounded border border-slate-200">
-                              <span className="text-[10px] text-slate-500 font-medium block">
+                              <span className="text-[11px] text-slate-500 font-medium block">
                                 Heart Rate
                               </span>
                               <span className="text-xs font-bold text-gray-900">
@@ -14065,7 +13916,7 @@ export function VisitDetailPanel({
                               </span>
                             </div>
                             <div className="p-2 bg-slate-50 rounded border border-slate-200">
-                              <span className="text-[10px] text-slate-500 font-medium block">
+                              <span className="text-[11px] text-slate-500 font-medium block">
                                 Blood Pressure
                               </span>
                               <span className="text-xs font-bold text-gray-900">
@@ -14076,7 +13927,7 @@ export function VisitDetailPanel({
                               </span>
                             </div>
                             <div className="p-2 bg-slate-50 rounded border border-slate-200">
-                              <span className="text-[10px] text-slate-500 font-medium block">
+                              <span className="text-[11px] text-slate-500 font-medium block">
                                 SpO2
                               </span>
                               <span className="text-xs font-bold text-gray-900">
@@ -14084,7 +13935,7 @@ export function VisitDetailPanel({
                               </span>
                             </div>
                             <div className="p-2 bg-slate-50 rounded border border-slate-200">
-                              <span className="text-[10px] text-slate-500 font-medium block">
+                              <span className="text-[11px] text-slate-500 font-medium block">
                                 Temp
                               </span>
                               <span className="text-xs font-bold text-gray-900">
@@ -14094,7 +13945,7 @@ export function VisitDetailPanel({
                               </span>
                             </div>
                             <div className="p-2 bg-slate-50 rounded border border-slate-200">
-                              <span className="text-[10px] text-slate-500 font-medium block">
+                              <span className="text-[11px] text-slate-500 font-medium block">
                                 Resp Rate
                               </span>
                               <span className="text-xs font-bold text-gray-900">
@@ -14104,7 +13955,7 @@ export function VisitDetailPanel({
                               </span>
                             </div>
                             <div className="p-2 bg-slate-50 rounded border border-slate-200">
-                              <span className="text-[10px] text-slate-500 font-medium block">
+                              <span className="text-[11px] text-slate-500 font-medium block">
                                 GCS
                               </span>
                               <span className="text-xs font-bold text-gray-900">
@@ -14167,7 +14018,7 @@ export function VisitDetailPanel({
                                     </span>
                                   )}
                                 </div>
-                                <span className="text-[10.5px] text-[#64748B]">
+                                <span className="text-[11.5px] text-[#64748B]">
                                   {t.administered_by || "Staff Nurse"}
                                 </span>
                               </div>
@@ -14183,7 +14034,7 @@ export function VisitDetailPanel({
                             <span className="text-[11px] uppercase tracking-wider">
                               Historical Discharge / Transfer Outcome
                             </span>
-                            <span className="px-2 py-0.5 rounded text-[10.5px] font-bold bg-blue-100 text-blue-800 border border-blue-300">
+                            <span className="px-2 py-0.5 rounded text-[11.5px] font-bold bg-blue-100 text-blue-800 border border-blue-300">
                               {formatOutcomeLabel(v.disposition.outcome)}
                             </span>
                           </div>
@@ -14261,7 +14112,7 @@ export function VisitDetailPanel({
                             {enc.assignedDoctor || enc.aiDoctor || "Consultant"}
                           </strong>
                         </span>
-                        <span className="px-2 py-0.2 rounded text-[10.5px] font-semibold bg-green-100 text-green-800 border border-green-200">
+                        <span className="px-2 py-0.2 rounded text-[11.5px] font-semibold bg-green-100 text-green-800 border border-green-200">
                           {enc.status || "Completed"}
                         </span>
                       </div>
@@ -14300,7 +14151,7 @@ export function VisitDetailPanel({
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                       <div className="p-2.5 bg-slate-50 border border-slate-200 rounded space-y-1">
-                        <span className="text-[10.5px] font-bold text-[#64748B] uppercase tracking-wider block">
+                        <span className="text-[11.5px] font-bold text-[#64748B] uppercase tracking-wider block">
                           Chief Complaint &amp; Diagnosis
                         </span>
                         <p className="font-semibold text-gray-900">
@@ -14310,14 +14161,14 @@ export function VisitDetailPanel({
                             "Outpatient clinical consultation"}
                         </p>
                         {enc.icd10 && (
-                          <span className="text-[10.5px] text-[#64748B] block font-mono">
+                          <span className="text-[11.5px] text-[#64748B] block font-mono">
                             ICD-10: {enc.icd10}
                           </span>
                         )}
                       </div>
 
                       <div className="p-2.5 bg-slate-50 border border-slate-200 rounded space-y-1">
-                        <span className="text-[10.5px] font-bold text-[#64748B] uppercase tracking-wider block">
+                        <span className="text-[11.5px] font-bold text-[#64748B] uppercase tracking-wider block">
                           Prescriptions / Treatment Advised
                         </span>
                         {enc.prescription && enc.prescription.length > 0 ? (
@@ -14342,7 +14193,7 @@ export function VisitDetailPanel({
                           </p>
                         )}
                         {enc.advice && (
-                          <p className="text-[10.5px] text-slate-700 pt-1 border-t border-slate-200 mt-1">
+                          <p className="text-[11.5px] text-slate-700 pt-1 border-t border-slate-200 mt-1">
                             <strong>Advice:</strong> {enc.advice}
                           </p>
                         )}
@@ -14702,7 +14553,7 @@ export function VisitDetailPanel({
                   <span className="font-semibold">
                     💊 Pharmacy price ₹{hit.price.toLocaleString("en-IN")} × {qty} = <span className="font-bold">₹{(hit.price * qty).toLocaleString("en-IN")}</span> added to the ER bill
                   </span>
-                  <span className={`text-[10.5px] px-2 py-0.5 rounded font-bold border ${hit.stock >= qty ? "bg-emerald-100 text-emerald-800 border-emerald-300" : "bg-rose-100 text-rose-800 border-rose-300"}`}>
+                  <span className={`text-[11.5px] px-2 py-0.5 rounded font-bold border ${hit.stock >= qty ? "bg-emerald-100 text-emerald-800 border-emerald-300" : "bg-rose-100 text-rose-800 border-rose-300"}`}>
                     {hit.stock} in stock
                   </span>
                 </div>
@@ -14966,7 +14817,7 @@ export function VisitDetailPanel({
               return pr.unitPrice > 0 ? (
                 <div className="bg-amber-50 border border-amber-200 rounded p-2.5 text-[11.5px] flex items-center justify-between text-amber-950">
                   <span className="font-semibold">🔬 Tariff price <span className="font-bold">₹{pr.unitPrice.toLocaleString("en-IN")}</span> added to the ER bill</span>
-                  <span className="text-[10.5px] bg-amber-100 text-amber-800 px-2 py-0.5 rounded font-bold border border-amber-300">{pr.category}</span>
+                  <span className="text-[11.5px] bg-amber-100 text-amber-800 px-2 py-0.5 rounded font-bold border border-amber-300">{pr.category}</span>
                 </div>
               ) : (
                 <div className="bg-slate-50 border border-slate-200 rounded p-2.5 text-[11.5px] text-slate-700">
@@ -15053,7 +14904,7 @@ export function VisitDetailPanel({
                     </span>
                   </div>
                 </div>
-                <span className="px-2 py-0.5 bg-emerald-600 text-white rounded text-[10px] font-bold uppercase">
+                <span className="px-2 py-0.5 bg-emerald-600 text-white rounded text-[11px] font-bold uppercase">
                   Cleared
                 </span>
               </div>
@@ -15388,7 +15239,7 @@ export function VisitDetailPanel({
                   <label className="block text-[11.5px] font-bold text-red-800 flex items-center gap-1.5">
                     <span>⚠️</span> Drug, Food &amp; Environmental Allergies
                   </label>
-                  <span className="text-[10.5px] text-red-600 font-medium">
+                  <span className="text-[11.5px] text-red-600 font-medium">
                     Critical Safety Alert
                   </span>
                 </div>
@@ -15405,7 +15256,7 @@ export function VisitDetailPanel({
                   className="w-full rounded border border-red-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-red-600 focus:ring-1 focus:ring-red-500 focus:outline-none"
                 />
                 <div className="flex items-center gap-1.5 flex-wrap pt-1">
-                  <span className="text-[10px] text-slate-500 font-semibold">
+                  <span className="text-[11px] text-slate-500 font-semibold">
                     Quick Tags:
                   </span>
                   {[
@@ -15450,7 +15301,7 @@ export function VisitDetailPanel({
                           }
                         }
                       }}
-                      className="px-2 py-0.5 rounded text-[10px] font-medium bg-white hover:bg-red-100 text-slate-700 hover:text-red-800 border border-slate-200 transition-colors cursor-pointer shadow-2xs"
+                      className="px-2 py-0.5 rounded text-[11px] font-medium bg-white hover:bg-red-100 text-slate-700 hover:text-red-800 border border-slate-200 transition-colors cursor-pointer shadow-2xs"
                     >
                       + {tag.label}
                     </button>
@@ -15742,7 +15593,7 @@ function ErTimelineView({
               <div key={ev.id} className="relative group">
                 {/* Timeline Node Dot */}
                 <span
-                  className={`absolute -left-[19px] top-3.5 w-3.5 h-3.5 rounded-full ${def.dotColor} ring-4 ring-white shadow-xs flex items-center justify-center text-[8px] text-white font-bold`}
+                  className={`absolute -left-[19px] top-3.5 w-3.5 h-3.5 rounded-full ${def.dotColor} ring-4 ring-white shadow-xs flex items-center justify-center text-[11px] text-white font-bold`}
                 >
                   ✓
                 </span>
@@ -15757,7 +15608,7 @@ function ErTimelineView({
                         {ev.event_name || def.label}
                       </strong>
                       <span
-                        className="px-2 py-0.5 rounded text-[10px] font-bold"
+                        className="px-2 py-0.5 rounded text-[11px] font-bold"
                         style={{
                           backgroundColor: def.badgeBg,
                           color: def.badgeText,
@@ -15794,7 +15645,7 @@ function ErTimelineView({
                           {ev.vitals_data.bp_systolic &&
                             ev.vitals_data.bp_diastolic && (
                               <div>
-                                <span className="text-[#64748B] block text-[10px]">
+                                <span className="text-[#64748B] block text-[11px]">
                                   Blood Pressure
                                 </span>
                                 <strong className="font-mono text-red-600 font-bold">
@@ -15805,7 +15656,7 @@ function ErTimelineView({
                             )}
                           {ev.vitals_data.heart_rate && (
                             <div>
-                              <span className="text-[#64748B] block text-[10px]">
+                              <span className="text-[#64748B] block text-[11px]">
                                 Heart Rate
                               </span>
                               <strong className="font-mono text-red-600 font-bold">
@@ -15815,7 +15666,7 @@ function ErTimelineView({
                           )}
                           {ev.vitals_data.spo2 && (
                             <div>
-                              <span className="text-[#64748B] block text-[10px]">
+                              <span className="text-[#64748B] block text-[11px]">
                                 SpO₂
                               </span>
                               <strong className="font-mono text-blue-700 font-bold">
@@ -15825,7 +15676,7 @@ function ErTimelineView({
                           )}
                           {ev.vitals_data.respiratory_rate && (
                             <div>
-                              <span className="text-[#64748B] block text-[10px]">
+                              <span className="text-[#64748B] block text-[11px]">
                                 Resp Rate
                               </span>
                               <strong className="font-mono text-orange-700 font-bold">
@@ -15835,7 +15686,7 @@ function ErTimelineView({
                           )}
                           {ev.vitals_data.temperature && (
                             <div>
-                              <span className="text-[#64748B] block text-[10px]">
+                              <span className="text-[#64748B] block text-[11px]">
                                 Temperature
                               </span>
                               <strong className="font-mono text-gray-800 font-bold">
@@ -15845,7 +15696,7 @@ function ErTimelineView({
                           )}
                           {ev.vitals_data.blood_glucose && (
                             <div>
-                              <span className="text-[#64748B] block text-[10px]">
+                              <span className="text-[#64748B] block text-[11px]">
                                 Blood Glucose
                               </span>
                               <strong className="font-mono text-gray-800 font-bold">
@@ -15855,7 +15706,7 @@ function ErTimelineView({
                           )}
                           {ev.vitals_data.pain_score != null && (
                             <div>
-                              <span className="text-[#64748B] block text-[10px]">
+                              <span className="text-[#64748B] block text-[11px]">
                                 Pain Score
                               </span>
                               <strong className="font-mono text-red-600 font-bold">
@@ -15865,7 +15716,7 @@ function ErTimelineView({
                           )}
                           {ev.vitals_data.gcs != null && (
                             <div>
-                              <span className="text-[#64748B] block text-[10px]">
+                              <span className="text-[#64748B] block text-[11px]">
                                 GCS Score
                               </span>
                               <strong className="font-mono text-purple-700 font-bold">
@@ -15885,12 +15736,12 @@ function ErTimelineView({
                               💊 {ev.medication_data.drug_name}
                             </strong>
                             {ev.medication_data.dosage && (
-                              <span className="px-2 py-0.5 rounded bg-green-100 text-green-800 font-bold text-[10.5px]">
+                              <span className="px-2 py-0.5 rounded bg-green-100 text-green-800 font-bold text-[11.5px]">
                                 {ev.medication_data.dosage}
                               </span>
                             )}
                             {ev.medication_data.route && (
-                              <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold text-[10.5px]">
+                              <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold text-[11.5px]">
                                 Route: {ev.medication_data.route}
                               </span>
                             )}
@@ -15957,7 +15808,7 @@ function ErTimelineView({
                             ({ev.doctor_data.specialty})
                           </span>
                         </div>
-                        <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 text-[10px] font-bold">
+                        <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 text-[11px] font-bold">
                           {ev.doctor_data.assignment_method}
                         </span>
                       </div>
@@ -16056,7 +15907,7 @@ function ErTimelineView({
                   </div>
 
                   {/* Card Footer Metadata */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-[10.5px] text-[#64748B]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-[11.5px] text-[#64748B]">
                     <div className="flex items-center gap-2">
                       <span>👤 {ev.logged_by || "Staff RN"}</span>
                       <span>•</span>

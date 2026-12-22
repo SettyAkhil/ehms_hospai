@@ -195,12 +195,15 @@ def finalize_ocr_job(self, _page_task_results, job_id: str):
             parts = [f"---\n### {lbl}\n\n{txt}" for lbl, txt in all_pages_text]
             combined = "\n\n".join(parts)
 
+        conf_vals = [float(p["confidence"]) for p in all_preds if isinstance(p, dict) and p.get("confidence") is not None]
+        avg_conf = round(sum(conf_vals) / len(conf_vals), 2) if conf_vals else None
+
         vault_id = archive_document(
             user_id=job.user_id,
             filename=document.filename,
             category=job.blueprint or "Universal OCR (Any Text)",
             markdown=combined,
-            confidence=99.0,
+            confidence=avg_conf,
             metadata={
                 "predictions": all_preds,
                 "pages": [{"label": lbl, "text": txt} for lbl, txt in all_pages_text],
@@ -325,7 +328,7 @@ def run_summary_job(self, job_id: str):
             filename=document.filename,
             category="PDF Summary",
             markdown=result["summary_md"],
-            confidence=99.0,
+            confidence=None,
             metadata={
                 "page_texts": {str(k): v for k, v in result["page_texts"].items()},
                 "patient_meta": {"name": name, "ip_no": ip_no, "doctor": doctor, "nurse": nurse},

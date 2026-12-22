@@ -108,6 +108,43 @@ def login_specialties():
     })
 
 
+def _issue_login_session_response(user: dict, extra_body: dict | None = None):
+    g.current_user = user
+    log_audit_event("login", "auth", str(user["id"]), {"result": "success"})
+    session_token, _expires_at = create_session(
+        user_id=user["id"],
+        hospital_id=user["hospital_id"],
+        ip_address=request.headers.get("X-Forwarded-For", request.remote_addr),
+        user_agent=request.headers.get("User-Agent"),
+    )
+
+    try:
+        from services.doctor_availability_service import (
+            get_doctor_record,
+            get_doctor_availability,
+            notify_doctor_became_available,
+        )
+        doc = get_doctor_record(user.get("username"), hospital_id=user.get("hospital_id"))
+        if doc:
+            avail = get_doctor_availability(doc["id"], hospital_id=user.get("hospital_id"))
+            if avail and avail.get("is_eligible"):
+                notify_doctor_became_available(
+                    doc["doctor_name"], doc["department"], hospital_id=user.get("hospital_id")
+                )
+    except Exception:
+        pass
+
+    body = {"user": {k: v for k, v in user.items() if k != "id"}}
+    if extra_body:
+        body.update(extra_body)
+    response = jsonify(body)
+    response.headers["Cache-Control"] = "no-store"
+    response.set_cookie(
+        SESSION_COOKIE_NAME, session_token, **_session_cookie_settings()
+    )
+    return response
+
+
 @auth_bp.route("/api/auth/login", methods=["POST", "OPTIONS"])
 @limiter.limit("20 per minute")
 def login():
@@ -150,38 +187,21 @@ def login():
             "maintenance_mode": True,
         }), 503
 
-    g.current_user = user
-    log_audit_event("login", "auth", str(user["id"]), {"result": "success"})
-    session_token, _expires_at = create_session(
-        user_id=user["id"],
-        hospital_id=user["hospital_id"],
-        ip_address=request.headers.get("X-Forwarded-For", request.remote_addr),
-        user_agent=request.headers.get("User-Agent"),
-    )
+    from core.mfa import create_mfa_token, is_mfa_enabled, role_requires_mfa
 
-    # Doctor availability login hook
-    try:
-        from services.doctor_availability_service import (
-            get_doctor_record,
-            get_doctor_availability,
-            notify_doctor_became_available,
-        )
-        doc = get_doctor_record(user.get("username"), hospital_id=user.get("hospital_id"))
-        if doc:
-            avail = get_doctor_availability(doc["id"], hospital_id=user.get("hospital_id"))
-            if avail and avail.get("is_eligible"):
-                notify_doctor_became_available(
-                    doc["doctor_name"], doc["department"], hospital_id=user.get("hospital_id")
-                )
-    except Exception:
-        pass
+    uhosp = user.get("hospital_id") or hospital_id
+    if is_mfa_enabled(uhosp, user["id"]):
+        return jsonify({
+            "mfa_required": True,
+            "mfa_token": create_mfa_token(user, "challenge"),
+        })
+    if role_requires_mfa(user):
+        return jsonify({
+            "mfa_enroll_required": True,
+            "mfa_token": create_mfa_token(user, "enroll"),
+        })
 
-    response = jsonify({"user": {k: v for k, v in user.items() if k != "id"}})
-    response.headers["Cache-Control"] = "no-store"
-    response.set_cookie(
-        SESSION_COOKIE_NAME, session_token, **_session_cookie_settings()
-    )
-    return response
+    return _issue_login_session_response(user)
 
 
 @auth_bp.get("/api/auth/check-username")
@@ -539,4 +559,107 @@ def reset_admin_credentials():
             "phone": new_phone,
         }
     })
+
+
+def _load_user_by_id(hospital_id: int, user_id: int) -> dict | None:
+    with get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            _to_sql_params(
+                "SELECT id, hospital_id, username, role, role_key, access_role, user_type, "
+                "module_access, job_role, full_name, email, phone, employee_id, status "
+                "FROM users WHERE id = ? AND (hospital_id = ? OR hospital_id IS NULL)"
+            ),
+            (user_id, hospital_id),
+        )
+        row = cur.fetchone()
+        return dict(row) if row else None
+
+
+def _resolve_mfa_actor(payload: dict, expected_purpose: str | None = None) -> tuple[dict | None, bool]:
+    """Return (user_dict, from_mfa_token) from active session or mfa_token."""
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    if token:
+        u = get_session_user(token)
+        if u:
+            return u, False
+    mfa_token = (payload.get("mfa_token") or "").strip()
+    if mfa_token:
+        from core.mfa import verify_mfa_token
+        claims = verify_mfa_token(mfa_token, expected_purpose=expected_purpose)
+        if claims:
+            u = _load_user_by_id(claims["hid"], claims["uid"])
+            if u:
+                return u, True
+    return None, False
+
+
+@auth_bp.post("/api/auth/mfa/enroll")
+@limiter.limit("10 per minute")
+def mfa_enroll():
+    payload = request.get_json(silent=True) or {}
+    user, _ = _resolve_mfa_actor(payload, expected_purpose="enroll")
+    if not user:
+        return jsonify({"error": "Authentication required"}), 401
+    from core.mfa import enroll_totp
+    result = enroll_totp(user["hospital_id"], user["id"], user.get("username") or str(user["id"]))
+    g.current_user = user
+    log_audit_event("mfa_enroll_started", "auth", str(user["id"]), {})
+    return jsonify(result)
+
+
+@auth_bp.post("/api/auth/mfa/verify-enable")
+@limiter.limit("10 per minute")
+def mfa_verify_enable():
+    payload = request.get_json(silent=True) or {}
+    user, from_token = _resolve_mfa_actor(payload, expected_purpose="enroll")
+    if not user:
+        return jsonify({"error": "Authentication required"}), 401
+    code = payload.get("code", "")
+    from core.mfa import verify_and_enable_totp
+    recovery_codes = verify_and_enable_totp(user["hospital_id"], user["id"], code)
+    if recovery_codes is None:
+        return jsonify({"error": "Invalid verification code"}), 400
+    g.current_user = user
+    log_audit_event("mfa_enabled", "auth", str(user["id"]), {})
+    if from_token:
+        return _issue_login_session_response(user, {"enabled": True, "recovery_codes": recovery_codes})
+    return jsonify({"enabled": True, "recovery_codes": recovery_codes})
+
+
+@auth_bp.post("/api/auth/mfa/challenge")
+@limiter.limit("10 per minute")
+def mfa_challenge():
+    payload = request.get_json(silent=True) or {}
+    mfa_token = (payload.get("mfa_token") or "").strip()
+    code = payload.get("code", "")
+    from core.mfa import verify_mfa_challenge, verify_mfa_token
+    claims = verify_mfa_token(mfa_token, expected_purpose="challenge")
+    if not claims:
+        return jsonify({"error": "Invalid or expired MFA token"}), 401
+    user = _load_user_by_id(claims["hid"], claims["uid"])
+    if not user:
+        return jsonify({"error": "Invalid or expired MFA token"}), 401
+    ok, method = verify_mfa_challenge(user["hospital_id"], user["id"], code)
+    if not ok:
+        g.current_user = user
+        log_audit_event("mfa_challenge_failed", "auth", str(user["id"]), {"reason": method})
+        return jsonify({"error": "Invalid MFA code"}), 401
+    g.current_user = user
+    log_audit_event("mfa_challenge_passed", "auth", str(user["id"]), {"method": method})
+    return _issue_login_session_response(user)
+
+
+@auth_bp.post("/api/auth/mfa/disable")
+@require_permissions("admin.settings.write")
+def mfa_disable():
+    payload = request.get_json(silent=True) or {}
+    target_uid = payload.get("user_id")
+    if not target_uid:
+        return jsonify({"error": "user_id is required"}), 400
+    from core.mfa import disable_mfa
+    hospital_id = request_hospital_id()
+    disabled = disable_mfa(hospital_id, int(target_uid))
+    log_audit_event("mfa_disabled", "auth", str(target_uid), {"disabled": disabled})
+    return jsonify({"disabled": disabled})
 

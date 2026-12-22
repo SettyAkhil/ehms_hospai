@@ -2,11 +2,13 @@
 
 import base64
 import io
+import ipaddress
 import json
 import logging
 import os
 import threading
 import time
+from urllib.parse import urlparse
 
 import requests
 
@@ -33,6 +35,7 @@ VLLM_BASE_URL = os.getenv(
 VLLM_MODEL = os.getenv("VLLM_MODEL", "")
 VLLM_API_KEY = os.getenv("VLLM_API_KEY", "")
 VLLM_TIMEOUT_SECONDS = int(os.getenv("VLLM_TIMEOUT_SECONDS", "240"))
+VLLM_CONNECT_TIMEOUT_SECONDS = float(os.getenv("VLLM_CONNECT_TIMEOUT_SECONDS", "5"))
 
 # Scanned PDFs are OCR'd page by page as images; a prescription is one or two
 # pages, and each page costs ~4k image tokens of the model's context.
@@ -49,8 +52,24 @@ def _headers():
     return headers
 
 
+def _proxies_for(url: str):
+    """Bypass HTTP_PROXY/HTTPS_PROXY for private/LAN vLLM hosts (e.g. 192.168.x.x, 127.0.0.1)."""
+    host = (urlparse(url).hostname or "").lower()
+    try:
+        address = ipaddress.ip_address(host)
+        local = address.is_private or address.is_loopback
+    except ValueError:                       # a name, not an address
+        local = host == "localhost"
+    return {"http": None, "https": None} if local else None
+
+
+def _timeouts(total):
+    """(connect, read): an unreachable host fails fast, and a short review budget is not overrun just connecting."""
+    return (min(VLLM_CONNECT_TIMEOUT_SECONDS, total), total)
+
+
 def _served_models(timeout=5):
-    response = requests.get(f"{VLLM_BASE_URL}/models", headers=_headers(), timeout=timeout)
+    response = requests.get(f"{VLLM_BASE_URL}/models", headers=_headers(), proxies=_proxies_for(VLLM_BASE_URL), timeout=_timeouts(timeout))
     response.raise_for_status()
     return [m.get("id") for m in response.json().get("data") or [] if m.get("id")]
 
@@ -91,7 +110,8 @@ def _chat_completion(messages, temperature=0.1, max_tokens=2048, json_mode=False
             f"{VLLM_BASE_URL}/chat/completions",
             json=payload,
             headers=_headers(),
-            timeout=timeout or VLLM_TIMEOUT_SECONDS,
+            proxies=_proxies_for(VLLM_BASE_URL),
+            timeout=_timeouts(timeout or VLLM_TIMEOUT_SECONDS),
         )
         # 404 = the model was swapped out since we resolved it; re-ask once.
         if response.status_code == 404 and attempt == 0:

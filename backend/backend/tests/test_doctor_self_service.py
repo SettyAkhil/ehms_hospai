@@ -38,7 +38,7 @@ ALL_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", 
 
 
 def _hospital_now():
-    """Build test times and dates in the same timezone as the availability service."""
+    """Slots are read in the hospital's time (IST), whatever timezone the test machine is in."""
     from services.doctor_availability_service import get_hospital_now
 
     return get_hospital_now()

@@ -5,6 +5,7 @@ from core.limiter import limiter
 from shared.session_auth import require_permissions
 from shared.audit import log_audit_event
 from shared.responses import (
+    paginate_collection,
     rows_to_dicts,
     validate_required_fields,
 )
@@ -67,19 +68,16 @@ def billing_invoices():
         grouped = list_invoice_items_for([inv["id"] for inv in invoices])
         for inv in invoices:
             inv["items"] = grouped.get(inv["id"], [])
-    return jsonify({"invoices": invoices})
+    return paginate_collection(invoices, "invoices")
 
 
 @billing_bp.get("/api/billing/payments")
 @require_permissions("billing.read")
 def billing_payments():
-    return jsonify(
-        {
-            "payments": rows_to_dicts(
-                list_all_invoice_payments(hospital_id=current_hospital_id())
-            )
-        }
+    payments = rows_to_dicts(
+        list_all_invoice_payments(hospital_id=current_hospital_id())
     )
+    return paginate_collection(payments, "payments")
 
 
 # The app names a bill's department in words ("Outpatient", "Emergency", "Laboratory"...);

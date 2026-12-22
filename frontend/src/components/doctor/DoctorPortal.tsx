@@ -36,13 +36,20 @@ import {
   DispatchResult,
   DispatchTargets,
 } from "../../services/consultationDispatch"
+import SafetyTimeline from "./smartrx/SafetyTimeline"
+import { listOrderSets, removeOrderSet, saveOrderSet } from "../../services/doctorOrderSets"
+import { stockStatusFor, type StockKind } from "../../services/stockStatus"
+import { detectInterventions, matchesDrug, snapshotAlerted, type TrackedAlert } from "../../services/interventionTracker"
 import { LabOrderDatabase, priceForTest } from "../../services/labOrdersDb"
-import { calculateMedicineQuantity } from "../../utils/prescriptionQuantity"
+import { RadiologyWorkflowDb } from "../../services/radiologyWorkflowDb"
+import { screenRecords } from "../../lib/reviewRecords"
+import { calculateMedicineQuantity, planSupplyLocal } from "../../utils/prescriptionQuantity"
 import {
   checkPrescriptionAiStatus,
   splitPrescriptionFile,
   splitPrescriptionText,
   localSplit,
+  mergeRefinedLabTests,
   PrescriptionSplit,
 } from "../../lib/prescriptionAI"
 import { cleanDictation } from "../../services/dictation"
@@ -58,6 +65,7 @@ import {
   buildTurn,
   ConsultationNoteSummary,
   diarizeTranscript,
+  parsePastedConsultation,
   formatTranscript,
   setTurnSpeaker,
   Speaker,
@@ -66,6 +74,15 @@ import {
   transcribeAudioWithWhisper,
   WHISPER_LANGUAGES,
 } from "../../lib/medicalVoiceAI"
+import { missingInfo } from "../../lib/missingInfo"
+import { buildFacts, effectiveLabel, FACT_STATE, locateTurns, unresolvedSpeakers, type ClinicalFact, type FactReviews, type FactVerdict } from "../../lib/clinicalFactsView"
+import ContextReconciliation from "./ContextReconciliation"
+import MedicineSupply, { useSupplyPlans } from "./MedicineSupply"
+import UnifiedTimeline from "./UnifiedTimeline"
+import { authorise, type Authorisation } from "../../lib/orderAuthorisation"
+import { effectiveValue, unresolved as unresolvedOf, type ContextResolution, type ContextResolutions } from "../../lib/contextReconcile"
+import { allergyView, contextIndicator, readVital, STATUS_LABEL } from "../../lib/dataStatus"
+import { contextConflicts, describeReaction } from "../../lib/clinicalFacts"
 import { formatElapsed, useLiveClinic } from "../../hooks/useLiveClinic"
 import { isRadiologyTest } from "../../utils/testClassifier"
 import {
@@ -89,6 +106,8 @@ import { TONE, gradient } from "./doctorTheme"
 
 import PrescriptionWhiteboard from "./PrescriptionWhiteboard"
 import SmartRxPanel from "./SmartRxPanel"
+import FollowUpPanel from "./FollowUpPanel"
+import AiCaseReview from "./AiCaseReview"
 import SmartRxClinicalReport from "./smartrx/SmartRxClinicalReport"
 import GuidelineReference from "./GuidelineReference"
 import { useBaselineConditions } from "../../hooks/useBaselineConditions"
@@ -97,15 +116,21 @@ import { useSmartRx, type SmartRxState } from "../../hooks/useSmartRx"
 import {
   addAllergy,
   allergyTexts,
+  NO_KNOWN_ALLERGY,
   loadAllergies,
   loadOverrides,
+  recordIntervention,
+  screenSuggestions,
+  type SuggestionScreen,
   recordOverride,
+  requestClearance,
   removeAllergy,
   unacknowledgedCriticals,
   type Acknowledgements,
   type AllergyEntry,
   type AllergySeverity,
   type PatientDetails,
+  type CaseReviewInput,
   type SmartRxAlert,
   type SmartRxPatient,
 } from "../../services/smartrx"
@@ -253,7 +278,7 @@ export default function DoctorPortal({
         if (cancelled) return
         const list = Array.isArray(res?.visits) ? res.visits : []
         const count = list.filter(
-          (v) => matchesDoctorVisit(v.assigned_doctor_name, doctor.name) && !ipCases.some((c) => c.erVisitId === v.id)
+          (v) => matchesDoctorVisit(v.assigned_doctor_name, doctor.name) && !ipCases.some((c) => String((c as { erVisitId?: string | number }).erVisitId ?? "") === String(v.id))
         ).length
         setErAssignedCount(count)
       })
@@ -294,6 +319,20 @@ export default function DoctorPortal({
   const [split, setSplit] = useState<PrescriptionSplit | null>(null)
   const [medications, setMedications] = useState<ParsedMedication[]>([])
   const [labTests, setLabTests] = useState<ParsedLabTest[]>([])
+  const removedLabNamesRef = useRef<Set<string>>(new Set())
+  const handleLabTestsChange = useCallback((next: ParsedLabTest[]) => {
+    setLabTests((prev) => {
+      const nextKeys = new Set(next.map((t) => t.name.trim().toLowerCase()).filter(Boolean))
+      for (const old of prev) {
+        const k = old.name.trim().toLowerCase()
+        if (k && !nextKeys.has(k)) removedLabNamesRef.current.add(k)
+      }
+      for (const k of nextKeys) {
+        removedLabNamesRef.current.delete(k)
+      }
+      return next
+    })
+  }, [])
   const [diagnosis, setDiagnosis] = useState("")
   const [advice, setAdvice] = useState("")
   const [splitting, setSplitting] = useState(false)
@@ -307,6 +346,7 @@ export default function DoctorPortal({
   })
   const [timelineEvents, setTimelineEvents] = useState<VisitTimelineEvent[]>([])
   const [timelineLoading, setTimelineLoading] = useState(false)
+  const [timelineKey, setTimelineKey] = useState(0)
 
   useEffect(() => {
     void DoctorPortalDatabase.migrateLocalConsultationsToServer()
@@ -356,9 +396,10 @@ export default function DoctorPortal({
 
     // 1. Instant local split (0ms synchronous preview)
     const instant = localSplit(sheetText)
-    setSplit(instant)
+    const filteredInstantLabs = mergeRefinedLabTests([], instant.labTests, sheetText, removedLabNamesRef.current)
+    setSplit({ ...instant, labTests: filteredInstantLabs })
     setMedications(instant.medications)
-    setLabTests(instant.labTests)
+    setLabTests(filteredInstantLabs)
     if (instant.diagnosis) setDiagnosis(instant.diagnosis)
     if (instant.advice) setAdvice(instant.advice)
 
@@ -375,14 +416,23 @@ export default function DoctorPortal({
       })
     }
 
-    // 2. Debounced backend AI refinement if reachable (500ms)
+    // 2. Debounced backend AI refinement if reachable (500ms); never discard locally parsed meds/labs
+    let cancelled = false
     const timer = setTimeout(async () => {
       try {
         const refined = await splitPrescriptionText(sheetText)
+        if (cancelled) return
         if (refined && (refined.medications.length > 0 || refined.labTests.length > 0)) {
-          setSplit(refined)
-          setMedications(refined.medications)
-          setLabTests(refined.labTests)
+          const mergedMeds = refined.medications.length > 0 ? refined.medications : instant.medications
+          const mergedLabs = mergeRefinedLabTests(
+            refined.labTests,
+            instant.labTests,
+            sheetText,
+            removedLabNamesRef.current,
+          )
+          setSplit({ ...refined, medications: mergedMeds, labTests: mergedLabs })
+          setMedications(mergedMeds)
+          setLabTests(mergedLabs)
           if (refined.diagnosis) setDiagnosis(refined.diagnosis)
           if (refined.advice) setAdvice(refined.advice)
         }
@@ -391,8 +441,11 @@ export default function DoctorPortal({
       }
     }, 500)
 
-    return () => clearTimeout(timer)
-  }, [sheetText, sheetMode])
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [sheetText, sheetMode, selectedEncounterId])
 
   const notifications = useMemo(
     () => DoctorPortalDatabase.getNotifications(doctor.id),
@@ -459,6 +512,10 @@ export default function DoctorPortal({
     [selected, revision],
   )
 
+  // Work that finishes later (reading a sheet, transcribing, checking, sending) must not land on whichever patient is open by then.
+  const visitRef = useRef<string | undefined>(undefined)
+  visitRef.current = selected?.encounterId
+
   const consultation: ConsultationRecord | undefined = useMemo(
     () =>
       selected
@@ -515,11 +572,12 @@ export default function DoctorPortal({
   const handleTranscript = useCallback(
     (turns: TranscriptTurn[], durationSeconds?: number) => {
       const seconds = durationSeconds ?? voiceDuration
+      persistVoice(turns, seconds)   // always saved to the visit it was recorded for
+      if (visitRef.current !== selected?.encounterId) return
       setTranscript(turns)
       if (durationSeconds !== undefined) setVoiceDuration(durationSeconds)
-      persistVoice(turns, seconds)
     },
-    [persistVoice, voiceDuration],
+    [persistVoice, voiceDuration, selected?.encounterId],
   )
 
   // Recomputed on data changes and at most twice a minute, not on every clock
@@ -542,6 +600,7 @@ export default function DoctorPortal({
     setSplit(null)
     setMedications([])
     setLabTests([])
+    removedLabNamesRef.current.clear()
     setDiagnosis("")
     setAdvice("")
     setError(null)
@@ -710,6 +769,7 @@ export default function DoctorPortal({
     setError(null)
     setSheetMode("upload")
 
+    const visit = selected?.encounterId
     let attachment: UploadedRx
     try {
       const { dataUrl, kind } = await readPrescriptionFile(file)
@@ -721,6 +781,7 @@ export default function DoctorPortal({
         kind,
       }
     } catch (err) {
+      if (visitRef.current !== visit) return
       setError(
         err instanceof Error
           ? `${file.name} could not be read: ${err.message}`
@@ -729,7 +790,8 @@ export default function DoctorPortal({
       return
     }
 
-    setUploadedRx(attachment)
+    const stillOpen = visitRef.current === visit
+    if (stillOpen) setUploadedRx(attachment)
     if (consultation) {
       DoctorPortalDatabase.updateConsultation(consultation.id, {
         uploadedPrescription: {
@@ -738,7 +800,7 @@ export default function DoctorPortal({
         },
       })
     }
-    await runSplitOn({ source: "upload", attachment })
+    if (stillOpen) await runSplitOn({ source: "upload", attachment })
   }
 
   const handleWhiteboardCommit = useCallback(
@@ -772,7 +834,6 @@ const SHORT_FORM_MEDICINES: Record<string, string> = {
   dolo: "Paracetamol (Dolo)",
   cet: "Cetirizine",
   cetz: "Cetirizine",
-  az: "Azithromycin",
   azi: "Azithromycin",
   azithro: "Azithromycin",
   amox: "Amoxicillin",
@@ -784,12 +845,9 @@ const SHORT_FORM_MEDICINES: Record<string, string> = {
   omep: "Omeprazole",
   ibu: "Ibuprofen",
   diclo: "Diclofenac",
-  met: "Metformin",
   ator: "Atorvastatin",
   atorva: "Atorvastatin",
   mont: "Montelukast",
-  levo: "Levocetirizine",
-  cip: "Ciprofloxacin",
   cipro: "Ciprofloxacin",
 }
 
@@ -828,12 +886,13 @@ function rescueShortFormMedications(
     rescued.push({
       name: resolvedName,
       strength: match.prescribedStrength || match.matchedMedicine?.strength || "",
-      dosage: "1 Tab",
-      frequency: "OD",
-      duration: "5 days",
+      // What the doctor did not write is left blank for them to fill in: the pharmacy never receives a dose, frequency or duration nobody wrote.
+      dosage: "",
+      frequency: "",
+      duration: "",
       route: "Oral",
       instructions: "",
-      quantity: 5,
+      quantity: EMPTY_MEDICATION.quantity,
     })
   }
   return rescued
@@ -895,12 +954,16 @@ function rescueShortFormMedications(
         result = { ...result, medications: mergedMedications }
       }
 
-      setSplit(result)
-      setMedications(result.medications)
-      setLabTests(result.labTests)
-      if (result.diagnosis) setDiagnosis(result.diagnosis)
-      if (result.advice) setAdvice(result.advice)
-      if (result.ocrText && !sheetText.trim()) setSheetText(result.ocrText)
+      // Saved to the visit the sheet belongs to; shown only if that visit is still open.
+      const stillOpen = visitRef.current === selected.encounterId
+      if (stillOpen) {
+        setSplit(result)
+        setMedications(result.medications)
+        setLabTests(result.labTests)
+        if (result.diagnosis) setDiagnosis(result.diagnosis)
+        if (result.advice) setAdvice(result.advice)
+        if (result.ocrText && !sheetText.trim()) setSheetText(result.ocrText)
+      }
 
       DoctorPortalDatabase.updateConsultation(consultation.id, {
         rawText: result.ocrText || sheetText,
@@ -912,6 +975,7 @@ function rescueShortFormMedications(
         labTests: result.labTests,
         unclassified: result.unclassified,
       })
+      if (!stillOpen) return null
 
       if (result.degradedReason) setError(result.degradedReason)
       // A split that read nothing leaves the doctor on the sheet, where the fix
@@ -924,6 +988,7 @@ function rescueShortFormMedications(
       }
       return result
     } catch (err) {
+      if (visitRef.current !== selected.encounterId) return null
       setError(
         err instanceof Error
           ? err.message
@@ -963,8 +1028,8 @@ function rescueShortFormMedications(
   }, [consultation, medications, labTests, uploadedRx, whiteboardImage])
 
   // ── Medication safety check (SmartRx) ───────────────────────────────────────
-  // Decision support: it never signs or blocks by itself. A critical alert has to be acknowledged, with a reason that is
-  // written to the audit trail, before the prescription is sent. If the check cannot run, sending is NOT blocked: the
+  // A critical alert has to be acknowledged, with a reason that is
+  // written to the audit trail, before the prescription is sent. If the check cannot run, medicines are blocked unless a reason is audited (investigations still go): the
   // panel says plainly that it did not run.
   // Allergies as shown on this screen: the record's, plus anything entered now (also used when it could not be saved).
   const [allergies, setAllergies] = useState<AllergyEntry[]>([])
@@ -973,6 +1038,37 @@ function rescueShortFormMedications(
   const [allergyError, setAllergyError] = useState<string | null>(null)
   // Pregnancy, weight and kidney values typed for this visit: nothing is assumed when they are blank.
   const [details, setDetails] = useState<PatientDetails>({})
+  // Reactions the patient described in the conversation: suspected until the doctor confirms or dismisses them. Dismissed ones are remembered per visit.
+  const [dismissedReactions, setDismissedReactions] = useState<string[]>([])
+  const [contextResolutions, setContextResolutions] = useState<ContextResolutions>({})
+  const [ctxDrawer, setCtxDrawer] = useState(false)
+  // The doctor's verdicts on facts read from the conversation. The transcript itself is never edited.
+  const [factReviews, setFactReviews] = useState<FactReviews>({})
+  useEffect(() => {
+    setDismissedReactions([])
+    setContextResolutions({})
+    setCtxDrawer(false)
+    setFactReviews({})
+  }, [selected?.encounterId])
+  const reportedReactions = useMemo(
+    () => (voiceSummary?.drugReactions ?? []).filter((r) => !dismissedReactions.includes(r.drug.toLowerCase())),
+    [voiceSummary, dismissedReactions],
+  )
+  const conflicts = useMemo(
+    () =>
+      selected && voiceSummary
+        ? contextConflicts(
+            { age: Number.isFinite(selected.age) ? selected.age : undefined, weightKg: weightFromVitals(selected.vitals?.weight) },
+            voiceSummary.claimed ?? {},
+          )
+        : [],
+    [selected?.age, selected?.vitals, voiceSummary], // eslint-disable-line react-hooks/exhaustive-deps
+  )
+  const unresolvedConflicts = unresolvedOf(conflicts, contextResolutions)
+  const contextConfirmed = conflicts.length > 0 && unresolvedConflicts.length === 0
+  // The checks use the record's value unless the doctor chose otherwise; the patient's record itself is never rewritten here.
+  const ctxAge = effectiveValue(conflicts.find((c) => c.field === "age"), contextResolutions.age)
+  const ctxWeight = effectiveValue(conflicts.find((c) => c.field === "weight"), contextResolutions.weight)
 
   const smartRxPatient: SmartRxPatient | null = useMemo(
     () =>
@@ -981,16 +1077,78 @@ function rescueShortFormMedications(
             patientId: selected.umr,
             encounterId: selected.encounterId,
             diagnosis: diagnosis || selected.chiefComplaint || undefined,
-            age: Number.isFinite(selected.age) ? selected.age : undefined,
+            age: ctxAge ?? (Number.isFinite(selected.age) ? selected.age : undefined),
             sex: selected.sex,
-            allergies: allergyTexts(allergies, noKnownAllergy),
+            // A reaction said in the conversation counts as a suspected allergy even when "no known allergy" is ticked.
+            allergies: (() => {
+              const base = allergyTexts(allergies, false)
+              const said = reportedReactions.map((r) => r.drug).filter((d) => !base.some((b) => b.toLowerCase().includes(d.toLowerCase())))
+              const all = [...base, ...said]
+              return all.length ? all : noKnownAllergy ? [NO_KNOWN_ALLERGY] : []
+            })(),
+            // What the nurse recorded at the station goes to the safety check without retyping. A weight typed on the check panel wins.
+            vitals: selected.vitals,
             ...details,
+            weightKg: ctxWeight ?? details.weightKg ?? weightFromVitals(selected.vitals?.weight),
           }
         : null,
-    [selected?.umr, selected?.encounterId, selected?.age, selected?.sex, diagnosis, allergies, noKnownAllergy, details], // eslint-disable-line react-hooks/exhaustive-deps
+    [selected?.umr, selected?.encounterId, selected?.age, selected?.sex, selected?.vitals, diagnosis, allergies, noKnownAllergy, details, reportedReactions, ctxAge, ctxWeight], // eslint-disable-line react-hooks/exhaustive-deps
   )
   const smartRx = useSmartRx(smartRxPatient, medications)
+  // What the check panel shows is what was sent to the check: the nurse's weight counts even when the doctor has typed nothing.
+  const effectiveDetails: PatientDetails = useMemo(
+    () => ({ ...details, weightKg: smartRxPatient?.weightKg ?? details.weightKg }),
+    [details, smartRxPatient?.weightKg],
+  )
+  const stillMissing = useMemo(
+    () =>
+      smartRxPatient
+        ? missingInfo({
+            age: smartRxPatient.age,
+            sex: smartRxPatient.sex,
+            allergies: smartRxPatient.allergies,
+            weightKg: smartRxPatient.weightKg,
+            creatinineMgDl: smartRxPatient.creatinineMgDl,
+            pregnant: smartRxPatient.pregnant,
+            vitals: selected?.vitals as never,
+            symptoms: (voiceSummary?.symptoms ?? []).map((x) => x.term),
+            diagnosis: smartRxPatient.diagnosis,
+            medicines: medications.map((m) => m.name),
+          })
+        : [],
+    [smartRxPatient, selected?.vitals, voiceSummary, medications],
+  )
   const baselineConditions = useBaselineConditions()
+
+  // What the prescriber did about an alert (removed, swapped or re-dosed the medicine) goes to the audit trail.
+  const trackedAlerts = useRef<TrackedAlert[]>([])
+  useEffect(() => {
+    trackedAlerts.current = []
+  }, [smartRxPatient?.patientId, smartRxPatient?.encounterId])
+  useEffect(() => {
+    if (!smartRxPatient) return
+    const st = smartRx.state
+    const outcome = st.outcome
+    const ready = st.status === "ready" && smartRx.isCurrent && outcome?.kind === "ok"
+    const emptied = !medications.some((m) => m.name.trim())
+    if (!ready && !emptied) return
+    if (trackedAlerts.current.length) {
+      const version = outcome?.kind === "ok" ? outcome.result.rule_set_version : undefined
+      for (const found of detectInterventions(trackedAlerts.current, medications)) {
+        void recordIntervention(smartRxPatient, found.action, {
+          drugName: found.drugName,
+          replacementDrug: found.replacementDrug,
+          alert: found.alert,
+          ruleSetVersion: version,
+        })
+      }
+    }
+    trackedAlerts.current = ready && outcome?.kind === "ok" ? snapshotAlerted(outcome.result.alerts, medications) : []
+  }, [smartRx.state, smartRx.isCurrent, medications]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleRemoveMedicine = (alert: SmartRxAlert) => {
+    setMedications((prev) => prev.filter((m) => !matchesDrug(m.name, alert.drug_name)))
+  }
   const [acks, setAcks] = useState<Acknowledgements>({})
   const [ackBusy, setAckBusy] = useState<string | null>(null)
   const [ackError, setAckError] = useState<string | null>(null)
@@ -1008,6 +1166,23 @@ function rescueShortFormMedications(
     }
   }, [smartRxPatient?.patientId, smartRxPatient?.encounterId]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The safety check's "symptoms" field follows the consultation note: only symptoms the patient HAS (a denied or unmentioned symptom is
+  // not sent). What the doctor typed themselves is never overwritten.
+  const autoSymptomsRef = useRef("")
+  useEffect(() => {
+    autoSymptomsRef.current = ""
+  }, [selectedEncounterId])
+  useEffect(() => {
+    const fromNote = (voiceSummary?.symptoms ?? []).map((s) => s.term).join(", ")
+    setDetails((prev) => {
+      const current = (prev.reportedSymptoms ?? "").trim()
+      if (current && current !== autoSymptomsRef.current) return prev   // the doctor's own text
+      if (current === fromNote) return prev
+      autoSymptomsRef.current = fromNote
+      return { ...prev, reportedSymptoms: fromNote || undefined }
+    })
+  }, [voiceSummary])
+
   useEffect(() => {
     setAllergies([])
     setNoKnownAllergy(false)
@@ -1023,12 +1198,17 @@ function rescueShortFormMedications(
     }
   }, [selected?.umr, selected?.encounterId]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  const selectedUmrRef = useRef<string | null>(null)
+  selectedUmrRef.current = selected?.umr ?? null
+
   const handleAddAllergy = async (text: string, severity: AllergySeverity) => {
     if (!selected) return
+    const targetUmr = selected.umr
     setAllergyBusy(true)
     setAllergyError(null)
-    const entry = await addAllergy(selected.umr, text, severity)
+    const entry = await addAllergy(targetUmr, text, severity)
     setAllergyBusy(false)
+    if (selectedUmrRef.current !== targetUmr) return
     setNoKnownAllergy(false)
     setAllergies((prev) => (prev.some((e) => e.text.toLowerCase() === entry.text.toLowerCase()) ? prev : [...prev, entry]))
   }
@@ -1036,7 +1216,9 @@ function rescueShortFormMedications(
   const handleRemoveAllergy = async (entry: AllergyEntry) => {
     if (!selected) return
     setAllergyError(null)
-    if (!(await removeAllergy(selected.umr, entry))) {
+    const targetUmr = selected.umr
+    if (!(await removeAllergy(targetUmr, entry))) {
+      if (selectedUmrRef.current !== targetUmr) return
       setAllergyError(`${entry.text} could not be removed from the record. Try again.`)
       return
     }
@@ -1051,6 +1233,7 @@ function rescueShortFormMedications(
     // The acknowledgement counts only once the audit trail has it.
     const saved = await recordOverride(smartRxPatient, alert, { reasonCode, reasonText }, version)
     setAckBusy(null)
+    if (visitRef.current !== smartRxPatient.encounterId) return   // alert ids repeat between patients
     if (!saved.ok) {
       setAckError(`The acknowledgement could not be saved (${saved.message}). Try again.`)
       return
@@ -1058,24 +1241,132 @@ function rescueShortFormMedications(
     setAcks((prev) => ({ ...prev, [alert.id]: { reasonCode, reasonText, at: new Date().toISOString(), by: doctor.name } }))
   }
 
+  // One send at a time: a double click, or a second button, must not create two prescriptions.
+  const [dispatchBusy, setDispatchBusy] = useState(false)
+  const dispatchLock = useRef(false)
+  const clearanceTokenRef = useRef<string | undefined>(undefined)
+  // Shown when the safety check could not run: medicines go only with a written reason, which is audited.
+  const [engineDown, setEngineDown] = useState<null | {
+    visit: string   // the dialog and its medicines belong to this visit only
+    message: string
+    targets: DispatchTargets
+    override?: { medications: typeof medications; labTests: typeof labTests }
+  }>(null)
+  const [engineReason, setEngineReason] = useState("")
+
   const guardedDispatch = async (
     targets: DispatchTargets = {},
     override?: { medications: typeof medications; labTests: typeof labTests },
+    engineUnavailableReason?: string,
   ) => {
-    const onlyInvestigations = targets.lab === true && !targets.pharmacy
-    if (smartRxPatient && !onlyInvestigations) {
-      const outcome = await smartRx.evaluateNow(smartRxPatient, override?.medications ?? medications)
-      const waiting = unacknowledgedCriticals(outcome ?? undefined, acks)
-      if (waiting.length) {
-        setRefDrawer("safety")
+    if (dispatchLock.current) return
+    dispatchLock.current = true
+    setDispatchBusy(true)
+    try {
+      clearanceTokenRef.current = undefined
+      const onlyInvestigations = targets.lab === true && !targets.pharmacy
+      const meds = (override?.medications ?? medications).filter((m) => m.name.trim())
+      if (unresolvedConflicts.length) {
         setError(
-          `Acknowledge the ${waiting.length} critical medication safety alert${waiting.length > 1 ? "s" : ""} (with a reason) before sending. They are in the Clinical Safety Check panel.`,
+          `The consultation does not match this patient's record (${unresolvedConflicts.map((c) => c.field).join(", ")}). Verify the patient before sending any order.`,
         )
+        setCtxDrawer(true)
         return
       }
+      if (!onlyInvestigations && meds.length) {
+        const unreadable = meds.filter((m) => planSupplyLocal(m.dosage, m.frequency, m.duration).status === "needs_frequency")
+        if (unreadable.length) {
+          setError(`The frequency of ${unreadable.map((m) => m.name).join(", ")} cannot be read. Choose a frequency before sending medicines.`)
+          return
+        }
+      }
+      if (smartRxPatient && !onlyInvestigations && meds.length) {
+        const movedOn = () => {
+          if (visitRef.current === smartRxPatient.encounterId) return false
+          toast.error(`Nothing was sent for ${selected?.patientName}: another patient was opened while the safety check ran.`)
+          return true
+        }
+        const outcome = await smartRx.evaluateNow(smartRxPatient, override?.medications ?? medications)
+        if (movedOn()) return
+        const waiting = unacknowledgedCriticals(outcome ?? undefined, acks)
+        if (waiting.length) {
+          setRefDrawer("safety")
+          setError(
+            `Acknowledge the ${waiting.length} critical medication safety alert${waiting.length > 1 ? "s" : ""} (with a reason) before sending. They are in the Clinical Safety Check panel.`,
+          )
+          return
+        }
+        // The server checks again on its own and signs the clearance the pharmacy API requires.
+        const clearance = await requestClearance(smartRxPatient, override?.medications ?? medications, engineUnavailableReason)
+        if (movedOn()) return
+        if (clearance.kind === "blocked") {
+          setRefDrawer("safety")
+          setError("The server found critical medication safety alerts that are not acknowledged. Open the Clinical Safety Check panel.")
+          return
+        }
+        if (clearance.kind === "engine_unavailable" || clearance.kind === "error") {
+          setEngineReason("")
+          setEngineDown({ visit: smartRxPatient.encounterId ?? "", message: clearance.message, targets, override })
+          return
+        }
+        clearanceTokenRef.current = clearance.token
+      }
+      await handleDispatch(targets, override)
+    } finally {
+      clearanceTokenRef.current = undefined
+      dispatchLock.current = false
+      setDispatchBusy(false)
     }
-    await handleDispatch(targets, override)
   }
+
+  const engineDownDialog = engineDown && engineDown.visit === (selected?.encounterId ?? "") && (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4" role="dialog" aria-label="Safety check did not run">
+      <div className="w-full max-w-[460px] rounded-xl bg-white p-4 shadow-2xl space-y-3">
+        <h3 className="text-[14px] font-bold text-[#991B1B]">The medication safety check did not run</h3>
+        <p className="text-[12.5px] text-[#334155]">
+          {engineDown.message} Medicines are not sent unchecked. You can send the investigations now, or send the medicines with a written
+          reason; the reason is kept in the audit trail.
+        </p>
+        <textarea
+          value={engineReason}
+          onChange={(e) => setEngineReason(e.target.value)}
+          rows={3}
+          placeholder="Reason for sending without the safety check (at least 5 characters)"
+          className="w-full rounded-lg border border-[#CBD5E1] p-2 text-[12.5px]"
+        />
+        <div className="flex flex-wrap justify-end gap-2">
+          <button type="button" onClick={() => setEngineDown(null)} className="rounded-lg border border-[#E2E8F0] px-3 py-1.5 text-[12px] font-semibold cursor-pointer">
+            Cancel
+          </button>
+          {engineDown.targets.lab && (
+            <button
+              type="button"
+              onClick={() => {
+                const d = engineDown
+                setEngineDown(null)
+                void guardedDispatch({ lab: true }, d.override)
+              }}
+              className="rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-1.5 text-[12px] font-semibold text-[#1E3A8A] cursor-pointer"
+            >
+              Send investigations only
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={engineReason.trim().length < 5}
+            onClick={() => {
+              const d = engineDown
+              setEngineDown(null)
+              void guardedDispatch(d.targets, d.override, engineReason)
+            }}
+            className="rounded-lg bg-[#DC2626] px-3 py-1.5 text-[12px] font-bold text-white disabled:opacity-40 cursor-pointer"
+          >
+            Send medicines with reason
+          </button>
+        </div>
+      </div>
+    </div>
+  )
 
   // The clinical safety check and the national guidelines live in a side drawer the doctor opens when they want them,
   // instead of filling the prescription page. A launcher bar with the alert count stays on the page, and a blocked
@@ -1088,6 +1379,7 @@ function rescueShortFormMedications(
       state={smartRx.state}
       acks={acks}
       onAcknowledge={handleAcknowledge}
+      onRemoveMedicine={handleRemoveMedicine}
       busyAlertId={ackBusy}
       error={ackError}
       stale={smartRx.state.status === "ready" && !smartRx.isCurrent}
@@ -1097,11 +1389,11 @@ function rescueShortFormMedications(
         selected
           ? {
               patientId: selected.umr,
-              patientName: selected.name,
+              patientName: selected.patientName,
               age: Number.isFinite(selected.age) ? selected.age : undefined,
               sex: selected.sex,
               diagnosis: diagnosis || undefined,
-              weightKg: details.weightKg,
+              weightKg: smartRxPatient?.weightKg ?? details.weightKg,
               allergies: allergies.map((a) => a.text),
               creatinineMgDl: details.creatinineMgDl,
               liverStatus: details.liverDisease ? details.liverDisease : undefined,
@@ -1132,6 +1424,17 @@ function rescueShortFormMedications(
   const smartRxOutcome = smartRx.state.outcome
   const alertCount = smartRxOutcome?.kind === "ok" ? smartRxOutcome.result.alerts.length : 0
   const criticalWaiting = unacknowledgedCriticals(smartRxOutcome ?? undefined, acks).length
+  const authorisation: Authorisation = authorise({
+    checkStatus: smartRx.state.status,
+    engineRan: smartRxOutcome?.kind === "ok",
+    unacknowledgedCriticals: criticalWaiting,
+    unresolvedContextConflicts: unresolvedConflicts.length,
+    linesWithUnreadableFrequency: medications.filter((m) => m.name.trim() && planSupplyLocal(m.dosage, m.frequency, m.duration).status === "needs_frequency").length,
+    medicineCount: medications.filter((m) => m.name.trim()).length,
+    investigationCount: labTests.length,
+    hasDiagnosis: !!diagnosis.trim(),
+    allergyRecorded: (smartRxPatient?.allergies ?? []).length > 0,
+  })
   const checkLabel =
     smartRx.state.status === "loading"
       ? { text: "Checking…", cls: "bg-[#DBEAFE] text-[#1E40AF]" }
@@ -1145,7 +1448,126 @@ function rescueShortFormMedications(
               ? { text: "No alerts", cls: "bg-[#DCFCE7] text-[#166534]" }
               : { text: "Add medicines", cls: "bg-[#F1F5F9] text-[#475569]" }
 
+  // What the AI case review may read: the same facts the safety check has, plus the consultation. Only what was entered or said.
+  // Lab results and radiology reports already on this screen's data; they go to the review labelled with that source.
+  const reviewRecords = useMemo(() => {
+    const id = String(smartRxPatient?.patientId ?? "").toUpperCase()
+    if (!id) return undefined
+    try {
+      const mine = (v?: string) => String(v ?? "").toUpperCase() === id
+      return screenRecords(LabOrderDatabase.getOrdersForPatient(id), RadiologyWorkflowDb.getStudies().filter((st) => mine(st.umr) || mine(st.mrn)))
+    } catch {
+      return undefined
+    }
+  }, [smartRxPatient?.patientId, medications])
+
+  const caseReviewInput = useMemo<CaseReviewInput | null>(
+    () =>
+      smartRxPatient
+        ? {
+            records: reviewRecords,
+            patient: { ...smartRxPatient, diagnosis: diagnosis || smartRxPatient.diagnosis },
+            symptomsPresent: (voiceSummary?.symptoms ?? []).map((s) => s.term).filter((t) => factReviews[`symptom:${factSlug(t)}`]?.verdict !== "rejected"),
+            symptomsDenied: (voiceSummary?.deniedSymptoms ?? []).filter((t) => factReviews[`symptom:${factSlug(t)}`]?.verdict !== "rejected"),
+            history: voiceSummary?.historyOfPresentIllness,
+            examination: voiceSummary?.doctorObservations?.join(" "),
+            vitals: vitalsText(selected?.vitals),
+            investigations: labTests.map((t) => t.name),
+            prescriptionText: sheetText,
+            medicines: medications,
+          }
+        : null,
+    [smartRxPatient, diagnosis, voiceSummary, sheetText, medications, reviewRecords, labTests, selected?.vitals, factReviews],
+  )
+
+
+  const aiReview = <AiCaseReview input={caseReviewInput} turns={transcript} onTurns={handleTranscript} />
+
+  const reviewFact = (id: string, v: FactVerdict | null) => {
+    setFactReviews((prev) => { const next = { ...prev }; if (v) next[id] = v; else delete next[id]; return next })
+    if (!v || !smartRxPatient || !voiceSummary) return
+    const fact = buildFacts(voiceSummary, transcript).find((f) => f.id === id)
+    if (!fact) return
+    const action = v.verdict === "verified" ? "FACT_VERIFIED" : v.verdict === "rejected" ? "FACT_REJECTED" : "FACT_EDITED"
+    const text = `${fact.kind}: ${fact.label}${v.verdict === "edited" && v.edited ? ` -> ${v.edited}` : ""}`
+    void recordIntervention(smartRxPatient, action, { drugName: "(consultation fact)", reasonText: text.slice(0, 480) })
+  }
+  const refreshTimeline = async () => {
+    if (!selected) return
+    const enc = db.getEncounters().find((e) => e.id === selected.encounterId)
+    setTimelineLoading(true)
+    const events = await DoctorPortalDatabase.fetchVisitTimeline((enc as any)?.dbAppointmentId)
+    if (visitRef.current !== selected.encounterId) return
+    setTimelineEvents(events)
+    setTimelineKey((k) => k + 1)
+    setTimelineLoading(false)
+  }
+  useEffect(() => {
+    if (tab === "timeline") void refreshTimeline()
+  }, [tab, selected?.encounterId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const recordReaction = async (r: { drug: string; saidAs: string }) => {
+    if (!selected) return
+    if (smartRxPatient) void recordIntervention(smartRxPatient, "ALLERGY_FROM_CONSULT", { drugName: r.drug, reasonText: r.saidAs.slice(0, 480) })
+    await handleAddAllergy(r.drug, "unknown")
+    setDismissedReactions((d) => [...d, r.drug.toLowerCase()])
+  }
+  const dismissReaction = (r: { drug: string; saidAs: string }) => {
+    if (smartRxPatient) void recordIntervention(smartRxPatient, "REACTION_DISMISSED", { drugName: r.drug, reasonText: r.saidAs.slice(0, 480) })
+    setDismissedReactions((d) => [...d, r.drug.toLowerCase()])
+  }
+  const resolveContext = (field: "age" | "weight", resolution: ContextResolution) => {
+    setContextResolutions((prev) => ({ ...prev, [field]: resolution }))
+    const c = conflicts.find((x) => x.field === field)
+    if (!smartRxPatient || !c) return
+    const action =
+      resolution.choice === "uncertain" ? "CONTEXT_UNCERTAIN" : resolution.choice === "use_consultation" || resolution.choice === "new_value" ? "CONTEXT_CORRECTED" : "CONTEXT_CONFIRMED"
+    const text = `${field}: record ${c.registeredValue}, consultation ${c.saidValue}; ${resolution.choice}${resolution.value ? ` ${resolution.value}` : ""}`
+    void recordIntervention(smartRxPatient, action, { drugName: "(patient context)", reasonText: text.slice(0, 480) })
+  }
+
   const safetyPanel = (
+    <>
+    {(reportedReactions.length > 0 || unresolvedConflicts.length > 0) && (
+      <div className="mb-2 space-y-2 rounded-xl border border-[#FCA5A5] bg-[#FEF2F2] px-3.5 py-2.5 text-[12px] text-[#7F1D1D]" role="alert">
+        {unresolvedConflicts.map((c) => (
+          <div key={c.field} className="flex flex-wrap items-center gap-2">
+            <span className="font-bold">Record and conversation disagree:</span> {c.message}
+            <button type="button" onClick={() => setCtxDrawer(true)} className="rounded border border-[#DC2626] px-2 py-0.5 font-bold cursor-pointer">
+              Verify the patient…
+            </button>
+          </div>
+        ))}
+        {reportedReactions.map((r) => (
+          <div key={r.drug} className="flex flex-wrap items-center gap-2">
+            <span>{describeReaction(r)}</span>
+            <button
+              type="button"
+              onClick={() => void recordReaction(r)}
+              className="rounded border border-[#DC2626] px-2 py-0.5 font-bold cursor-pointer"
+            >
+              Record as allergy
+            </button>
+            <button type="button" onClick={() => dismissReaction(r)} className="rounded border border-[#94A3B8] px-2 py-0.5 cursor-pointer">
+              Not an allergy
+            </button>
+          </div>
+        ))}
+      </div>
+    )}
+    {stillMissing.length > 0 && medications.some((m) => m.name.trim()) && (
+      <div className="mb-2 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-2.5 text-[12px] text-[#78350F]">
+        <div className="mb-1 font-bold">Still unknown</div>
+        <ul className="space-y-0.5">
+          {stillMissing.map((m) => (
+            <li key={m.id}>
+              <span className={`mr-1.5 rounded px-1.5 py-0.5 text-[10.5px] font-extrabold uppercase ${m.tier === "critical" ? "bg-[#FEE2E2] text-[#991B1B]" : m.tier === "relevant" ? "bg-[#FEF3C7] text-[#92400E]" : "bg-[#F1F5F9] text-[#475569]"}`}>{m.tier}</span>
+              {m.text} {m.because}
+            </li>
+          ))}
+        </ul>
+      </div>
+    )}
     <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5">
       <button
         type="button"
@@ -1153,7 +1575,7 @@ function rescueShortFormMedications(
         className="inline-flex items-center gap-2 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-1.5 text-[12px] font-bold text-[#1E3A8A] hover:bg-[#DBEAFE] cursor-pointer"
       >
         Clinical Safety Check
-        <span className={`rounded-full px-2 py-0.5 text-[10.5px] font-bold ${checkLabel.cls}`}>{checkLabel.text}</span>
+        <span className={`rounded-full px-2 py-0.5 text-[11.5px] font-bold ${checkLabel.cls}`}>{checkLabel.text}</span>
       </button>
       <button
         type="button"
@@ -1163,6 +1585,7 @@ function rescueShortFormMedications(
         National Guidelines
       </button>
     </div>
+    </>
   )
 
   const referenceDrawer = refDrawer && (
@@ -1176,7 +1599,7 @@ function rescueShortFormMedications(
                 key={key}
                 type="button"
                 onClick={() => setRefDrawer(key)}
-                className={`rounded-md px-3 py-1.5 text-[12px] font-semibold cursor-pointer ${refDrawer === key ? "bg-white text-[#0F172A] shadow-sm" : "text-[#64748B]"}`}
+                className={`rounded-md px-3 py-1.5 text-[12px] font-semibold cursor-pointer ${refDrawer === key ? "bg-white text-[#0F172A] shadow-sm" : "text-[#526276]"}`}
               >
                 {label}
               </button>
@@ -1184,7 +1607,12 @@ function rescueShortFormMedications(
           </div>
           <button type="button" onClick={() => setRefDrawer(null)} className="text-[13px] font-semibold text-[#475569] hover:text-[#0F172A] cursor-pointer">Close ✕</button>
         </header>
-        <div className="flex-1 overflow-y-auto p-4">{refDrawer === "safety" ? safetyCheck : guidelines}</div>
+        <div className="flex-1 overflow-y-auto p-4">
+          {refDrawer === "safety" ? safetyCheck : guidelines}
+          {refDrawer === "safety" && smartRxPatient && (
+            <SafetyTimeline patient={smartRxPatient} refreshKey={`${Object.keys(acks).length}:${smartRx.state.signature}`} />
+          )}
+        </div>
       </aside>
     </div>
   )
@@ -1223,7 +1651,7 @@ function rescueShortFormMedications(
           ...m,
           name: match.matchedMedicine.medicineName || match.matchedMedicine.brandName || m.name,
           strength: m.strength || match.prescribedStrength || match.matchedMedicine.strength || "",
-          dosage: m.dosage || "1 Tab",
+          dosage: m.dosage || "",
           route: m.route || "Oral",
           medicineId: match.matchedMedicine.id,
         }
@@ -1257,7 +1685,10 @@ function rescueShortFormMedications(
     })
 
     const currentEnc = db.getEncounters().find((e) => e.id === selected.encounterId)
-    const serverSyncRes = await DoctorPortalDatabase.syncConsultationToServer(saved, currentEnc, {
+    const serverSyncRes = await DoctorPortalDatabase.syncConsultationToServer(
+      saved,
+      currentEnc ? { dbAppointmentId: currentEnc.dbAppointmentId != null ? Number(currentEnc.dbAppointmentId) || undefined : undefined, chiefComplaint: currentEnc.chiefComplaint } : undefined,
+      {
       soap: {
         subjective: selected.chiefComplaint || "",
         objective: selected.vitals ? JSON.stringify(selected.vitals) : "",
@@ -1268,8 +1699,10 @@ function rescueShortFormMedications(
       smartrxAcks: acks,
       disposition,
     })
+    const stillOpen = () => visitRef.current === selected.encounterId
+    const fail = (message: string) => (stillOpen() ? setError(message) : toast.error(`${selected.patientName}: ${message}`))
     if (!serverSyncRes.ok) {
-      setError(serverSyncRes.error || "The server did not accept the consultation.")
+      fail(serverSyncRes.error || "The server did not accept the consultation.")
       return
     }
     if ((currentEnc as any)?.dbAppointmentId != null) {
@@ -1278,15 +1711,15 @@ function rescueShortFormMedications(
         disposition,
       )
       if (!dispRes.ok) {
-        setError(dispRes.error || "The server did not accept the disposition.")
+        fail(dispRes.error || "The server did not accept the disposition.")
         return
       }
     }
 
-    const result = dispatchConsultation(saved, doctor, targets)
-    setDispatchResult(result)
+    const result = dispatchConsultation(saved, doctor, targets, clearanceTokenRef.current)
+    if (stillOpen()) setDispatchResult(result)
     if (result.errors.length) {
-      setError(result.errors.join(" "))
+      fail(result.errors.join(" "))
     } else {
       // Ensure consultation is cleanly marked complete and moves patient out of active queue
       try {
@@ -1300,6 +1733,7 @@ function rescueShortFormMedications(
         duration: 4000,
         id: `consultation-done-${selected.encounterId}`,
       })
+      if (!stillOpen()) return
       resetSheet()
       setSelectedEncounterId(null)
       leaveBoard()
@@ -1341,10 +1775,20 @@ function rescueShortFormMedications(
   return (
     <div className="flex-1 flex flex-col lg:h-full bg-[#F0F2F5] lg:overflow-hidden">
       {referenceDrawer}
+      {ctxDrawer && (
+        <ContextReconciliation
+          conflicts={conflicts}
+          resolutions={contextResolutions}
+          patientLabel={`${selected?.patientName ?? "Patient"} · ${selected?.umr ?? ""}`}
+          onResolve={resolveContext}
+          onClose={() => setCtxDrawer(false)}
+        />
+      )}
+      {engineDownDialog}
       {isSuperAdmin && onBackToOverview && (
         <div className="bg-[#0F172A] text-white px-4 lg:px-6 py-2 flex items-center justify-between border-b border-slate-700 shrink-0">
           <div className="flex items-center gap-2.5">
-            <span className="px-2 py-0.5 rounded bg-blue-600 text-white font-bold text-[10.5px] uppercase tracking-wider">
+            <span className="px-2 py-0.5 rounded bg-blue-600 text-white font-bold text-[11.5px] uppercase tracking-wider">
               Super Admin Mode
             </span>
             <span className="text-[12px] text-slate-300">
@@ -1485,12 +1929,12 @@ function rescueShortFormMedications(
                         }`}
                       >
                         <span
-                          className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold ${
+                          className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold ${
                             isActive
                               ? "bg-white/20 text-white"
                               : isPast
                                 ? "bg-[#DBEAFE] text-[#1D4ED8]"
-                                : "bg-[#F1F5F9] text-[#94A3B8]"
+                                : "bg-[#F1F5F9] text-[#526276]"
                           }`}
                         >
                           {isPast ? "✓" : t.stepNum}
@@ -1501,7 +1945,7 @@ function rescueShortFormMedications(
                         </span>
                         {badge > 0 && (
                           <span
-                            className={`text-[10px] font-bold font-mono px-1.5 rounded-full ${
+                            className={`text-[11px] font-bold font-mono px-1.5 rounded-full ${
                               isActive
                                 ? "bg-white text-[#1B4FD8]"
                                 : "bg-[#EFF6FF] text-[#1B4FD8]"
@@ -1536,6 +1980,13 @@ function rescueShortFormMedications(
                     notification={selected}
                     context={context}
                     labOrders={patientLabOrders}
+                    recordedAllergies={allergyTexts(allergies, false)}
+                    noKnownAllergy={noKnownAllergy}
+                    reportedAllergies={reportedReactions.map((r) => r.drug)}
+                    conflictCount={conflicts.length}
+                    contextConfirmed={contextConfirmed}
+                    onOpenContext={conflicts.length ? () => setCtxDrawer(true) : undefined}
+                    hasConsultation={!!voiceSummary}
                     onProceed={startConsultation}
                     onOpenPrescription={() => {
                       setPatientsBarOpen(false)
@@ -1552,6 +2003,14 @@ function rescueShortFormMedications(
                     turns={transcript}
                     durationSeconds={voiceDuration}
                     summary={voiceSummary}
+                    factReviews={factReviews}
+                    onFactReview={reviewFact}
+                    conflicts={conflicts}
+                    contextConfirmed={contextConfirmed}
+                    onConfirmContext={() => setCtxDrawer(true)}
+                    reportedReactions={reportedReactions}
+                    onRecordReaction={recordReaction}
+                    onDismissReaction={dismissReaction}
                     historySummary={{
                       diagnoses: Array.from(
                         new Set(
@@ -1598,7 +2057,10 @@ function rescueShortFormMedications(
                     diagnosis={diagnosis}
                     onDiagnosis={setDiagnosis}
                     safetyPanel={safetyPanel}
+                    smartRxPatient={smartRxPatient}
                     voiceSummary={voiceSummary}
+                    transcript={transcript}
+                    onTranscript={handleTranscript}
                     aiStatus={aiStatus}
                     sheetMode={sheetMode}
                     onSheetMode={setSheetMode}
@@ -1642,6 +2104,7 @@ function rescueShortFormMedications(
                     splitting={splitting}
                     split={split}
                     medications={medications}
+                    onMedications={setMedications}
                     labTests={labTests}
                     onRunSplit={runSplit}
                     onDigitiseAndSend={handleDigitiseAndSend}
@@ -1789,21 +2252,24 @@ function rescueShortFormMedications(
                     medications={medications}
                     labTests={labTests}
                     onMedications={setMedications}
-                    onLabTests={setLabTests}
+                    onLabTests={handleLabTestsChange}
                     voiceSummary={voiceSummary}
                     consultation={consultation}
                     canDispatch={canDispatch}
                     pending={pending}
                     dispatchResult={dispatchResult}
                     onDispatch={guardedDispatch}
+                    dispatchBusy={dispatchBusy}
                     safetyPanel={safetyPanel}
-                    patientName={selected.name}
+                    aiReview={aiReview}
+                    authorisation={authorisation}
+                    patientName={selected.patientName}
                     patientAge={Number.isFinite(selected.age) ? selected.age : undefined}
                     patientSex={selected.sex}
                     smartRxState={smartRx.state}
                     allergies={allergies}
                     noKnownAllergy={noKnownAllergy}
-                    details={details}
+                    details={effectiveDetails}
                     onAddAllergy={handleAddAllergy}
                     onSetNoKnownAllergy={setNoKnownAllergy}
                     onUpdateDetails={(patch) => setDetails((prev) => ({ ...prev, ...patch }))}
@@ -1826,51 +2292,13 @@ function rescueShortFormMedications(
                 )}
 
                 {tab === "timeline" && (
-                  <div className="bg-white border border-[#E2E8F0] p-5 rounded-sm space-y-4">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <h3 className="text-[14px] font-bold text-[#0F172A]">
-                          Unified Visit Timeline
-                        </h3>
-                        <p className="text-[12px] text-[#64748B]">
-                          Server-recorded milestones from registration through consultation & disposition.
-                        </p>
-                      </div>
-                      <Btn
-                        size="sm"
-                        variant="secondary"
-                        onClick={async () => {
-                          const enc = db.getEncounters().find((e) => e.id === selected.encounterId)
-                          setTimelineLoading(true)
-                          const events = await DoctorPortalDatabase.fetchVisitTimeline((enc as any)?.dbAppointmentId)
-                          setTimelineEvents(events)
-                          setTimelineLoading(false)
-                        }}
-                      >
-                        {timelineLoading ? "Loading..." : "Refresh Timeline"}
-                      </Btn>
-                    </div>
-                    {timelineEvents.length === 0 ? (
-                      <div className="text-[12.5px] text-[#64748B] py-4 border border-dashed border-[#CBD5E1] px-4">
-                        {timelineLoading
-                          ? "Fetching server timeline..."
-                          : "Click Refresh Timeline (or open a server-linked visit) to load server events."}
-                      </div>
-                    ) : (
-                      <ol className="space-y-2.5 border-l-2 border-[#CBD5E1] pl-4">
-                        {timelineEvents.map((ev) => (
-                          <li key={String(ev.id)} className="text-[12.5px]">
-                            <div className="font-semibold text-[#0F172A]">{ev.event_type}</div>
-                            <div className="text-[#475569]">{ev.description}</div>
-                            <div className="text-[11px] text-[#94A3B8]">
-                              {ev.actor ? `${ev.actor} • ` : ""}
-                              {ev.created_at}
-                            </div>
-                          </li>
-                        ))}
-                      </ol>
-                    )}
-                  </div>
+                  <UnifiedTimeline
+                    visitEvents={timelineEvents}
+                    patient={{ patientId: selected.umr, encounterId: selected.encounterId }}
+                    refreshKey={`${timelineKey}:${factReviews ? Object.keys(factReviews).length : 0}`}
+                    loading={timelineLoading}
+                    onRefresh={refreshTimeline}
+                  />
                 )}
               </div>
             </>
@@ -1950,7 +2378,7 @@ function PortalHeader({
         <div className="min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
             <h1 className="text-[15.5px] font-bold text-[#0F172A] leading-tight truncate">{doctor.name}</h1>
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] text-[10.5px] font-bold bg-[#EEF2FF] text-[#4338CA] border border-[#C7D2FE]">
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] text-[11.5px] font-bold bg-[#EEF2FF] text-[#4338CA] border border-[#C7D2FE]">
               <span className="w-1.5 h-1.5 rounded-full bg-[#4F46E5]" />
               {roleTitle ? `Individual ${roleTitle} Workspace` : "Individual Doctor Workspace"}
             </span>
@@ -1965,7 +2393,7 @@ function PortalHeader({
         {stats.map((st) => (
           <div key={st.label} className="px-3 py-1.5 text-center min-w-[70px]">
             <div className={`text-[16px] font-bold leading-none tabular-nums ${st.tone}`}>{st.value}</div>
-            <div className="text-[10.5px] text-[#64748B] mt-1">{st.label}</div>
+            <div className="text-[11.5px] text-[#64748B] mt-1">{st.label}</div>
           </div>
         ))}
       </div>
@@ -1987,13 +2415,13 @@ function PortalHeader({
               className={`h-8 px-3 text-[12.5px] font-semibold rounded-none transition-colors flex items-center gap-1.5 cursor-pointer ${
                 view === option.key
                   ? "bg-white text-[#1B4FD8] shadow-[0_1px_2px_rgba(15,23,42,0.08)]"
-                  : "text-[#64748B] hover:text-[#334155]"
+                  : "text-[#526276] hover:text-[#334155]"
               }`}
             >
               {option.key === "live" && <span className="w-1.5 h-1.5 rounded-full bg-[#16A34A] animate-pulse" />}
               {option.label}
               {option.badge > 0 && (
-                <span className={`text-[10px] font-bold px-1.5 rounded-full ${"neutral" in option && option.neutral ? "bg-[#DBEAFE] text-[#1E40AF]" : "bg-[#FEE2E2] text-[#B91C1C]"}`}>{option.badge}</span>
+                <span className={`text-[11px] font-bold px-1.5 rounded-full ${"neutral" in option && option.neutral ? "bg-[#DBEAFE] text-[#1E40AF]" : "bg-[#FEE2E2] text-[#B91C1C]"}`}>{option.badge}</span>
               )}
             </button>
           ))}
@@ -2015,7 +2443,7 @@ function PortalHeader({
           <div className="text-[13px] font-semibold text-[#0F172A] tabular-nums leading-tight">
             {new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
           </div>
-          <div className="text-[10.5px] text-[#94A3B8]">
+          <div className="text-[11.5px] text-[#526276]">
             {new Date(now).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}
           </div>
         </div>
@@ -2187,7 +2615,7 @@ function PatientInbox({
             <h2 className="text-[14px] font-bold text-[#0F172A] whitespace-nowrap">
               Patient Queue ({notifications.length})
             </h2>
-            <span className="inline-flex items-center gap-1 rounded-full bg-[#DCFCE7] px-2 py-0.5 text-[10.5px] font-semibold text-[#15803D] flex-shrink-0">
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#DCFCE7] px-2 py-0.5 text-[11.5px] font-semibold text-[#15803D] flex-shrink-0">
               <span className="w-1.5 h-1.5 rounded-full bg-[#16A34A]" /> Live
             </span>
           </div>
@@ -2215,7 +2643,7 @@ function PatientInbox({
           </div>
         </div>
         <div className="relative">
-          <Icon.Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#94A3B8]" />
+          <Icon.Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#526276]" />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -2275,7 +2703,7 @@ function PatientInbox({
           <div className="px-5 py-10 text-center">
             <Users size={24} className="mx-auto text-[#CBD5E1]" />
             <p className="text-[12.5px] font-semibold text-[#334155] mt-2">{q ? `No match for "${query.trim()}"` : empty[tab].title}</p>
-            <p className="text-[11.5px] text-[#94A3B8] mt-1">{q ? "Try a UMR, an OP number or part of the name." : empty[tab].text}</p>
+            <p className="text-[11.5px] text-[#526276] mt-1">{q ? "Try a UMR, an OP number or part of the name." : empty[tab].text}</p>
           </div>
         ) : (
           shown.map((notification) => {
@@ -2315,7 +2743,7 @@ function PatientInbox({
                       )}
                       <span className="font-bold text-[13px] text-[#0F172A] truncate">{notification.patientName}</span>
                       <span
-                        className={`ml-auto text-[10px] font-semibold px-1.5 py-[1px] rounded-none border shrink-0 ${
+                        className={`ml-auto text-[11px] font-semibold px-1.5 py-[1px] rounded-none border shrink-0 ${
                           notification.isNewPatient ? "bg-[#DCFCE7] text-[#15803D] border-[#BBF7D0]" : "bg-[#EEF2FF] text-[#4338CA] border-[#C7D2FE]"
                         }`}
                       >
@@ -2328,24 +2756,24 @@ function PatientInbox({
                     <p className="text-[12px] text-[#334155] mt-1 line-clamp-2">{notification.chiefComplaint || "No chief complaint recorded"}</p>
                     <div className="flex items-center gap-1.5 mt-2 flex-wrap">
                       {inRoom ? (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#DBEAFE] text-[#1D4ED8] border border-[#BFDBFE] animate-pulse">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#DBEAFE] text-[#1D4ED8] border border-[#BFDBFE] animate-pulse">
                           <span className="w-1.5 h-1.5 rounded-full bg-[#2563EB]" />
                           In Room
                         </span>
                       ) : state ? (
-                        <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${state.className}`}>
+                        <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${state.className}`}>
                           {state.label}
                         </span>
                       ) : null}
 
                       {tab === "finished" && (
-                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#DCFCE7] text-[#15803D] border border-[#BBF7D0]">
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#DCFCE7] text-[#15803D] border border-[#BBF7D0]">
                           {notification.status}
                         </span>
                       )}
 
                       <span
-                        className={`ml-auto text-[10.5px] tabular-nums ${
+                        className={`ml-auto text-[11.5px] tabular-nums ${
                           tab === "finished"
                             ? "text-[#64748B] bg-slate-100 px-2 py-0.5 rounded-full"
                             : inRoom
@@ -2407,7 +2835,7 @@ function PatientInbox({
                       {!notification.read && tab === "queue" && <span className="w-2 h-2 rounded-full bg-[#2563EB] shrink-0" aria-label="New" />}
                       <span className="font-bold text-[14px] text-[#0F172A] truncate">{notification.patientName}</span>
                     </div>
-                    <div className="text-[11.5px] text-[#64748B] mt-0.5 truncate">
+                    <div className="text-[11.5px] text-[#475569] mt-0.5 truncate">
                       MRN: {notification.umr} <span className="px-1">|</span> {notification.age || "—"} yrs, {notification.sex || "—"}
                     </div>
                     {notification.chiefComplaint && <div className="text-[11.5px] text-[#475569] mt-0.5 truncate">{notification.chiefComplaint}</div>}
@@ -2419,7 +2847,7 @@ function PatientInbox({
                         : ""}
                     </span>
                     <span
-                      className={`text-[10.5px] font-semibold px-2.5 py-0.5 rounded-full ${
+                      className={`text-[11.5px] font-semibold px-2.5 py-0.5 rounded-full ${
                         tab === "finished"
                           ? "bg-[#DCFCE7] text-[#15803D]"
                           : inRoom
@@ -2432,7 +2860,7 @@ function PatientInbox({
                       {tab === "finished" ? "Completed" : inRoom ? "In Progress" : isOverdue ? `Waiting ${formatElapsed(notification.arrivedAt, now)}` : "Waiting"}
                     </span>
                   </div>
-                  <ChevronRight className="w-4 h-4 text-[#94A3B8] shrink-0" />
+                  <ChevronRight className="w-4 h-4 text-[#526276] shrink-0" />
                 </div>
               </button>
             )
@@ -2505,7 +2933,7 @@ function PatientBanner({
               {notification.patientName}
             </h2>
             <span
-              className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full border ${
+              className={`text-[11.5px] font-bold px-2 py-0.5 rounded-full border ${
                 notification.isNewPatient
                   ? "bg-[#DCFCE7] text-[#15803D] border-[#BBF7D0]"
                   : "bg-[#EEF2FF] text-[#4338CA] border-[#C7D2FE]"
@@ -2527,11 +2955,11 @@ function PatientBanner({
                   {notification.vitals.bp || "--"}
                 </span>
                 <span className="inline-flex items-center gap-1 text-[11px] font-semibold bg-[#FFF1F2] text-[#9F1239] px-2 py-0.5 rounded border border-[#FECDD3]">
-                  <span className="font-bold text-[#E11D48]">Pulse:</span>
+                  <span className="font-bold text-[#BE123C]">Pulse:</span>
                   {notification.vitals.pulse || "--"}
                 </span>
                 <span className="inline-flex items-center gap-1 text-[11px] font-semibold bg-[#ECFDF5] text-[#065F46] px-2 py-0.5 rounded border border-[#A7F3D0]">
-                  <span className="font-bold text-[#059669]">SpO₂:</span>
+                  <span className="font-bold text-[#047857]">SpO₂:</span>
                   {notification.vitals.spo2 || "--"}
                 </span>
               </div>
@@ -2565,6 +2993,13 @@ function PatientContextPanel({
   notification,
   context,
   labOrders,
+  recordedAllergies = [],
+  noKnownAllergy = false,
+  reportedAllergies = [],
+  conflictCount = 0,
+  contextConfirmed = false,
+  onOpenContext,
+  hasConsultation = false,
   onProceed,
   onOpenPrescription,
   hideProceedButton = false,
@@ -2572,6 +3007,13 @@ function PatientContextPanel({
   notification: DoctorNotification
   context: NonNullable<ReturnType<typeof DoctorPortalDatabase.getPatientContext>>
   labOrders: ReturnType<typeof LabOrderDatabase.getOrdersForPatient>
+  recordedAllergies?: string[]
+  noKnownAllergy?: boolean
+  reportedAllergies?: string[]
+  conflictCount?: number
+  contextConfirmed?: boolean
+  onOpenContext?: () => void
+  hasConsultation?: boolean
   onProceed: () => void
   onOpenPrescription?: () => void
   hideProceedButton?: boolean
@@ -2610,6 +3052,18 @@ function PatientContextPanel({
     }
     return "--"
   }
+  const allergy = allergyView({
+    recorded: [...recordedAllergies, ...(allergyText ? [allergyText] : [])],
+    noKnown: noKnownAllergy,
+    reported: reportedAllergies,
+  })
+  const ctx = contextIndicator({ hasConsultation, conflictCount, confirmed: contextConfirmed })
+  const CTX_STYLE: Record<string, string> = {
+    verified: "bg-[#DCFCE7] text-[#166534] border-[#86EFAC]",
+    unchecked: "bg-[#F1F5F9] text-[#475569] border-[#CBD5E1]",
+    conflict: "bg-[#FEE2E2] text-[#991B1B] border-[#FCA5A5]",
+  }
+  const CTX_ICON: Record<string, string> = { verified: "✓", unchecked: "○", conflict: "⚠" }
   const dobLabel = patient?.dob && !Number.isNaN(Date.parse(patient.dob)) ? new Date(patient.dob).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "--"
 
   return (
@@ -2630,6 +3084,9 @@ function PatientContextPanel({
                 >
                   {isNewPatient ? "New patient" : "Revisit"}
                 </span>
+                <button type="button" onClick={onOpenContext} disabled={!onOpenContext} className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${CTX_STYLE[ctx.state]} ${onOpenContext ? "cursor-pointer" : "cursor-default"}`} title="Whether the record matches what was said in the consultation">
+                  {CTX_ICON[ctx.state]} {ctx.label}
+                </button>
               </div>
               <div className="text-[12.5px] text-[#64748B]">
                 MRN: {notification.umr} <span className="px-1.5">|</span> OP: {notification.opNumber}
@@ -2661,10 +3118,13 @@ function PatientContextPanel({
             </div>
           </div>
           <div className="flex items-center gap-3 px-3">
-            <Droplet className={`w-5 h-5 flex-shrink-0 ${allergyText ? "text-[#DC2626]" : "text-[#94A3B8]"}`} />
+            <Droplet className="w-5 h-5 flex-shrink-0 text-[#64748B]" />
             <div className="text-[13px]">
-              <div className={allergyText ? "font-semibold text-[#DC2626]" : "font-semibold text-[#64748B]"}>Allergies</div>
-              <div className={allergyText ? "text-[#DC2626]" : "text-[#64748B]"}>{allergyText ? `(${allergyText})` : "None recorded"}</div>
+              <div className="font-semibold text-[#0F172A]">Allergies</div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className={`rounded border px-1.5 py-0.5 text-[10.5px] font-bold ${STATUS_LABEL[allergy.status].cls}`}>{STATUS_LABEL[allergy.status].icon} {allergy.headline}</span>
+              </div>
+              <div className="text-[11.5px] text-[#475569]">{allergy.detail}</div>
             </div>
           </div>
           <div className="flex items-center gap-3 px-3">
@@ -2752,7 +3212,7 @@ function PatientContextPanel({
                       className="rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] hover:bg-[#DBEAFE] p-3 text-center cursor-pointer transition-colors"
                     >
                       <div className="text-[12.5px] font-bold text-[#1D4ED8]">Start Consultation</div>
-                      <div className="text-[10.5px] text-[#3B82F6] mt-0.5">Begin visit &amp; notes</div>
+                      <div className="text-[11.5px] text-[#1D4ED8] mt-0.5">Begin visit &amp; notes</div>
                     </button>
                     <button
                       type="button"
@@ -2760,7 +3220,7 @@ function PatientContextPanel({
                       className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:border-[#CBD5E1] p-3 text-center cursor-pointer transition-colors"
                     >
                       <div className="text-[12.5px] font-bold text-[#0F172A]">View Patient History</div>
-                      <div className="text-[10.5px] text-[#64748B] mt-0.5">{previousVisits.length} prior visit(s)</div>
+                      <div className="text-[11.5px] text-[#64748B] mt-0.5">{previousVisits.length} prior visit(s)</div>
                     </button>
                     <button
                       type="button"
@@ -2768,7 +3228,7 @@ function PatientContextPanel({
                       className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:border-[#CBD5E1] p-3 text-center cursor-pointer transition-colors"
                     >
                       <div className="text-[12.5px] font-bold text-[#0F172A]">View Reports</div>
-                      <div className="text-[10.5px] text-[#64748B] mt-0.5">{labOrders.length} lab order(s)</div>
+                      <div className="text-[11.5px] text-[#64748B] mt-0.5">{labOrders.length} lab order(s)</div>
                     </button>
                     <button
                       type="button"
@@ -2776,7 +3236,7 @@ function PatientContextPanel({
                       className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:border-[#CBD5E1] p-3 text-center cursor-pointer transition-colors"
                     >
                       <div className="text-[12.5px] font-bold text-[#0F172A]">Add Prescription</div>
-                      <div className="text-[10.5px] text-[#64748B] mt-0.5">Open Rx sheet</div>
+                      <div className="text-[11.5px] text-[#64748B] mt-0.5">Open Rx sheet</div>
                     </button>
                   </div>
                 </div>
@@ -2795,7 +3255,7 @@ function PatientContextPanel({
                     { label: "BP", value: notification.vitals?.bp || "--" },
                   ].map((k) => (
                     <div key={k.label} className="bg-white border border-[#E2E8F0] rounded-lg px-3 py-2">
-                      <div className="text-[10px] font-semibold uppercase tracking-wide text-[#64748B]">{k.label}</div>
+                      <div className="text-[11px] font-semibold uppercase tracking-wide text-[#64748B]">{k.label}</div>
                       <div className="text-[13px] font-bold text-[#0F172A] mt-0.5">{k.value}</div>
                     </div>
                   ))}
@@ -2892,27 +3352,40 @@ function PatientContextPanel({
             <div className="space-y-3">
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
                 {[
-                  { label: "BP", value: notification.vitals?.bp },
-                  { label: "Pulse", value: notification.vitals?.pulse },
-                  { label: "Temp", value: notification.vitals?.temp },
-                  { label: "SpO₂", value: notification.vitals?.spo2 },
-                  { label: "Weight", value: notification.vitals?.weight },
-                ].map((vital) => (
-                  <div key={vital.label} className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3 py-2">
-                    <div className="text-[10px] uppercase tracking-wide text-[#94A3B8] font-bold">{vital.label}</div>
-                    <div className="text-[13px] font-mono font-semibold text-gray-900">{vital.value || "--"}</div>
-                  </div>
-                ))}
+                  { label: "BP", unit: "mmHg", value: notification.vitals?.bp },
+                  { label: "Pulse", unit: "/min", value: notification.vitals?.pulse },
+                  { label: "Temp", unit: "°", value: notification.vitals?.temp },
+                  { label: "SpO₂", unit: "%", value: notification.vitals?.spo2 },
+                  { label: "Weight", unit: "kg", value: notification.vitals?.weight },
+                ].map((vital) => {
+                  const r = readVital(vital.value, notification.vitalsBy, notification.vitalsAt)
+                  const st = STATUS_LABEL[r.status]
+                  return (
+                    <div key={vital.label} className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3 py-2">
+                      <div className="text-[11px] uppercase tracking-wide text-[#64748B] font-bold">{vital.label}</div>
+                      <div className="text-[15px] font-mono font-semibold text-gray-900">
+                        {r.value || "—"} {r.value && !/[a-z°%]/i.test(r.value) ? <span className="text-[11px] text-[#64748B]">{vital.unit}</span> : null}
+                      </div>
+                      <span className={`mt-1 inline-block rounded border px-1.5 py-0.5 text-[10px] font-bold ${st.cls}`}>{st.icon} {st.label}</span>
+                      {r.source && (
+                        <div className="mt-1 text-[10.5px] text-[#64748B]">
+                          {r.source}
+                          {r.at && !Number.isNaN(Date.parse(r.at)) ? ` · ${new Date(r.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
               </div>
               {notification.vitals?.notes?.trim() && (
                 <div className="bg-[#F0F9FF] border border-[#BAE6FD] rounded-lg px-3 py-2">
-                  <div className="text-[10px] uppercase tracking-wide text-[#0369A1] font-bold">Nurse note</div>
+                  <div className="text-[11px] uppercase tracking-wide text-[#0369A1] font-bold">Nurse note</div>
                   <p className="text-[12.5px] text-[#0C4A6E] mt-0.5">{notification.vitals.notes}</p>
                 </div>
               )}
               {notification.aiReasoning && (
                 <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg p-3">
-                  <div className="text-[10.5px] uppercase tracking-wide text-[#94A3B8] font-bold mb-1">
+                  <div className="text-[11.5px] uppercase tracking-wide text-[#526276] font-bold mb-1">
                     Triage reasoning · {notification.aiConfidence}% confidence
                   </div>
                   <p className="text-[12px] text-[#475569]">{notification.aiReasoning}</p>
@@ -2963,7 +3436,7 @@ function PreviousVisitRow({ visit }: { visit: DBOPEncounter }) {
               {visit.diagnosis || "No diagnosis recorded"}
             </span>
             {visit.icd10 && (
-              <span className="text-[10.5px] font-mono bg-[#F1F5F9] text-[#475569] px-1.5 py-0.5 rounded">
+              <span className="text-[11.5px] font-mono bg-[#F1F5F9] text-[#475569] px-1.5 py-0.5 rounded">
                 {visit.icd10}
               </span>
             )}
@@ -2984,7 +3457,7 @@ function PreviousVisitRow({ visit }: { visit: DBOPEncounter }) {
       {open && (
         <div className="mt-3 grid grid-cols-1 md:grid-cols-3 gap-3">
           <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded p-3">
-            <div className="text-[10.5px] uppercase tracking-wide text-[#94A3B8] font-bold mb-1.5">
+            <div className="text-[11.5px] uppercase tracking-wide text-[#526276] font-bold mb-1.5">
               Medication then
             </div>
             {visit.prescription?.length ? (
@@ -3002,12 +3475,12 @@ function PreviousVisitRow({ visit }: { visit: DBOPEncounter }) {
                 ))}
               </ul>
             ) : (
-              <p className="text-[11.5px] text-[#94A3B8]">None recorded</p>
+              <p className="text-[11.5px] text-[#526276]">None recorded</p>
             )}
           </div>
 
           <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded p-3">
-            <div className="text-[10.5px] uppercase tracking-wide text-[#94A3B8] font-bold mb-1.5">
+            <div className="text-[11.5px] uppercase tracking-wide text-[#526276] font-bold mb-1.5">
               Investigations then
             </div>
             {visit.investigations?.length ? (
@@ -3019,12 +3492,12 @@ function PreviousVisitRow({ visit }: { visit: DBOPEncounter }) {
                 ))}
               </ul>
             ) : (
-              <p className="text-[11.5px] text-[#94A3B8]">None recorded</p>
+              <p className="text-[11.5px] text-[#526276]">None recorded</p>
             )}
           </div>
 
           <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded p-3">
-            <div className="text-[10.5px] uppercase tracking-wide text-[#94A3B8] font-bold mb-1.5">
+            <div className="text-[11.5px] uppercase tracking-wide text-[#526276] font-bold mb-1.5">
               Assessment &amp; advice
             </div>
             <p className="text-[11.5px] text-[#334155]">
@@ -3096,6 +3569,14 @@ function ConsultationConversation({
   turns,
   durationSeconds,
   summary,
+  factReviews,
+  onFactReview,
+  conflicts = [],
+  contextConfirmed = false,
+  onConfirmContext,
+  reportedReactions = [],
+  onRecordReaction,
+  onDismissReaction,
   historySummary,
   onApplyDiagnosis,
   onTurns,
@@ -3107,6 +3588,14 @@ function ConsultationConversation({
   turns: TranscriptTurn[]
   durationSeconds: number
   summary: ConsultationNoteSummary | null
+  factReviews: FactReviews
+  onFactReview: (id: string, verdict: FactVerdict | null) => void
+  conflicts?: { field: string; message: string }[]
+  contextConfirmed?: boolean
+  onConfirmContext?: () => void
+  reportedReactions?: { drug: string; reaction: string; saidAs: string; when: string; historical: boolean }[]
+  onRecordReaction?: (r: { drug: string; saidAs: string }) => void
+  onDismissReaction?: (r: { drug: string; saidAs: string }) => void
   historySummary?: { diagnoses: string[]; medications: string[]; allergies: string[] }
   onApplyDiagnosis?: (diag: string) => void
   onTurns: (turns: TranscriptTurn[], durationSeconds?: number) => void
@@ -3142,7 +3631,19 @@ function ConsultationConversation({
   const [micError, setMicError] = useState<string | null>(null)
   const [pasteOpen, setPasteOpen] = useState(false)
   const [pasteText, setPasteText] = useState("")
-  const [noteView, setNoteView] = useState<"note" | "soap">("note")
+  const [noteView, setNoteView] = useState<"note" | "soap" | "meds" | "allergies" | "conflicts">("note")
+  const [selectedFact, setSelectedFact] = useState<string | null>(null)
+  const [editingFact, setEditingFact] = useState("")
+  const [highlight, setHighlight] = useState<string[]>([])
+  const facts = useMemo(() => (summary ? buildFacts(summary, turns) : []), [summary, turns])
+  const unresolved = useMemo(() => unresolvedSpeakers(turns), [turns])
+  const showFact = (fact: ClinicalFact) => {
+    setSelectedFact(fact.id)
+    setEditingFact(factReviews[fact.id]?.edited ?? fact.label)
+    setHighlight(fact.turnIds)
+    const first = fact.turnIds[0]
+    if (first) document.getElementById(`turn-${first}`)?.scrollIntoView({ behavior: "smooth", block: "center" })
+  }
 
   const recognitionRef = useRef<any>(null)
   const interimRef = useRef("")
@@ -3581,7 +4082,7 @@ function ConsultationConversation({
     onTurns(turns.filter((t) => t.id !== turnId))
 
   const importPasted = () => {
-    const parsed = diarizeTranscript(pasteText)
+    const parsed = parsePastedConsultation(pasteText)
     if (!parsed.length) return
     onTurns([...turns, ...parsed])
     setPasteText("")
@@ -3647,7 +4148,7 @@ function ConsultationConversation({
                   Consultation Recording & Notes
                 </h2>
                 {listening && (
-                  <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] px-2 py-0.5 rounded-full">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider bg-[#FEF2F2] text-[#DC2626] border border-[#FECACA] px-2 py-0.5 rounded-full">
                     <span className="w-1.5 h-1.5 rounded-full bg-[#DC2626] animate-pulse" />
                     Live
                   </span>
@@ -3821,7 +4322,7 @@ function ConsultationConversation({
                       ? option.key === "patient"
                         ? "bg-[#16A34A] text-white"
                         : "bg-[#1B4FD8] text-white"
-                      : "text-[#64748B] hover:text-[#334155]"
+                      : "text-[#526276] hover:text-[#334155]"
                   }`}
                 >
                   {option.label}
@@ -3871,7 +4372,7 @@ function ConsultationConversation({
             historySummary.medications.length > 0 ||
             historySummary.allergies.length > 0) && (
             <div className="px-5 py-2.5 bg-[#EFF6FF]/60 border-t border-[#DBEAFE] flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11.5px]">
-              <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#1D4ED8]">
+              <span className="text-[11.5px] font-bold uppercase tracking-wider text-[#1D4ED8]">
                 Past History
               </span>
               {historySummary.allergies.length > 0 && (
@@ -3964,7 +4465,7 @@ function ConsultationConversation({
                   className={`px-2.5 py-1 text-[11px] font-bold rounded-none transition-colors cursor-pointer ${
                     speakerViewFilter === "all"
                       ? "bg-white text-[#0F172A] shadow-2xs"
-                      : "text-[#64748B] hover:text-[#0F172A]"
+                      : "text-[#526276] hover:text-[#0F172A]"
                   }`}
                 >
                   All ({turns.length})
@@ -3975,7 +4476,7 @@ function ConsultationConversation({
                   className={`px-2.5 py-1 text-[11px] font-bold rounded-none transition-colors cursor-pointer ${
                     speakerViewFilter === "doctor"
                       ? "bg-[#1B4FD8] text-white shadow-2xs"
-                      : "text-[#64748B] hover:text-[#0F172A]"
+                      : "text-[#526276] hover:text-[#0F172A]"
                   }`}
                 >
                   Doctor ({turns.filter((t) => t.speaker === "doctor").length})
@@ -3986,7 +4487,7 @@ function ConsultationConversation({
                   className={`px-2.5 py-1 text-[11px] font-bold rounded-none transition-colors cursor-pointer ${
                     speakerViewFilter === "patient"
                       ? "bg-[#16A34A] text-white shadow-2xs"
-                      : "text-[#64748B] hover:text-[#0F172A]"
+                      : "text-[#526276] hover:text-[#0F172A]"
                   }`}
                 >
                   Patient ({turns.filter((t) => t.speaker === "patient").length})
@@ -4012,7 +4513,7 @@ function ConsultationConversation({
                 return (
                   <div className="h-full flex flex-col items-center justify-center text-center py-12 px-6">
                     <div className="w-12 h-12 rounded-full bg-[#F1F5F9] flex items-center justify-center mb-3">
-                      <Icon.Stethoscope className="w-5 h-5 text-[#94A3B8]" />
+                      <Icon.Stethoscope className="w-5 h-5 text-[#526276]" />
                     </div>
                     <p className="text-[13px] font-semibold text-[#334155]">
                       {speakerViewFilter === "doctor"
@@ -4021,7 +4522,7 @@ function ConsultationConversation({
                           ? "No patient conversation recorded yet"
                           : "Nothing recorded yet"}
                     </p>
-                    <p className="text-[11.5px] text-[#94A3B8] mt-1 max-w-xs">
+                    <p className="text-[11.5px] text-[#526276] mt-1 max-w-xs">
                       {speakerViewFilter !== "all"
                         ? `Click "All" or speak as ${speakerViewFilter === "doctor" ? "Doctor" : "Patient"} to view conversation.`
                         : "Press record and talk to the patient as you normally would. Each utterance lands here under whoever said it."}
@@ -4045,9 +4546,10 @@ function ConsultationConversation({
                     return (
                       <article
                         key={turn.id}
-                        className={`flex gap-2.5 ${
+                        id={`turn-${turn.id}`}
+                        className={`flex gap-2.5 rounded ${
                           mine ? "" : "flex-row-reverse"
-                        }`}
+                        } ${highlight.includes(turn.id) ? "ring-2 ring-[#7C3AED] bg-[#F5F3FF]" : ""}`}
                       >
                       <div
                         className={`w-7 h-7 rounded-full ${style.rail} text-white text-[11px] font-bold flex items-center justify-center flex-shrink-0 mt-0.5`}
@@ -4081,7 +4583,7 @@ function ConsultationConversation({
                           }`}
                         >
                           <span
-                            className={`text-[9.5px] font-bold uppercase tracking-wide border px-1.5 rounded-none ${style.chip}`}
+                            className={`text-[11px] font-bold uppercase tracking-wide border px-1.5 rounded-none ${style.chip}`}
                           >
                             {style.label}
                           </span>
@@ -4090,7 +4592,7 @@ function ConsultationConversation({
                               bare number -- a doctor scanning the column needs to
                               spot the shaky ones, not read percentages. */}
                           {turn.basis === "manual" || turn.basis === "label" ? (
-                            <span className="text-[9.5px] text-[#15803D] font-semibold">
+                            <span className="text-[11px] text-[#15803D] font-semibold">
                               ✓ confirmed
                             </span>
                           ) : (
@@ -4109,10 +4611,10 @@ function ConsultationConversation({
                                 />
                               </span>
                               <span
-                                className={`text-[9.5px] font-mono ${
+                                className={`text-[11px] font-mono ${
                                   shaky
                                     ? "text-[#B45309] font-bold"
-                                    : "text-[#94A3B8]"
+                                    : "text-[#526276]"
                                 }`}
                               >
                                 {turn.cues[0] || "turn order"}
@@ -4124,7 +4626,7 @@ function ConsultationConversation({
                             type="button"
                             onClick={() => reassign(turn.id, other)}
                             title={`Move this line to the ${other}`}
-                            className="text-[10px] font-semibold text-[#64748B] hover:text-[#1B4FD8] border border-[#E2E8F0] hover:border-[#1B4FD8] rounded px-1.5 py-px transition-colors cursor-pointer"
+                            className="text-[11px] font-semibold text-[#64748B] hover:text-[#1B4FD8] border border-[#E2E8F0] hover:border-[#1B4FD8] rounded px-1.5 py-px transition-colors cursor-pointer"
                           >
                             → {SPEAKER_STYLE[other].label}
                           </button>
@@ -4132,7 +4634,7 @@ function ConsultationConversation({
                             type="button"
                             onClick={() => removeTurn(turn.id)}
                             title="Remove this line"
-                            className="text-[10px] font-semibold text-[#94A3B8] hover:text-[#B91C1C] cursor-pointer"
+                            className="text-[11px] font-semibold text-[#526276] hover:text-[#B91C1C] cursor-pointer"
                           >
                             ✕
                           </button>
@@ -4178,8 +4680,11 @@ function ConsultationConversation({
               )}
               <div className="flex bg-[#F1F5F9] rounded p-0.5">
                 {[
-                  { key: "note" as const, label: "Summary" },
+                  { key: "note" as const, label: "Insights" },
                   { key: "soap" as const, label: "SOAP" },
+                  { key: "meds" as const, label: "Medicines" },
+                  { key: "allergies" as const, label: `Allergies${reportedReactions.length ? ` (${reportedReactions.length})` : ""}` },
+                  { key: "conflicts" as const, label: `Conflicts${conflicts.length + unresolved.length ? ` (${conflicts.length + unresolved.length})` : ""}` },
                 ].map((option) => (
                   <button
                     key={option.key}
@@ -4188,7 +4693,7 @@ function ConsultationConversation({
                     className={`px-2.5 py-1 text-[11px] font-bold rounded-none transition-colors cursor-pointer ${
                       noteView === option.key
                         ? "bg-white text-[#1B4FD8] shadow-sm"
-                        : "text-[#64748B]"
+                        : "text-[#526276]"
                     }`}
                   >
                     {option.label}
@@ -4203,14 +4708,14 @@ function ConsultationConversation({
               <p className="text-[12.5px] font-semibold text-[#334155]">
                 The note writes itself
               </p>
-              <p className="text-[11.5px] text-[#94A3B8] mt-1">
+              <p className="text-[11.5px] text-[#526276] mt-1">
                 Complaint, history, examination and advice are pulled from the
                 conversation as it is recorded.
               </p>
             </div>
           ) : (
             <div className="p-4 space-y-3">
-              <div className="flex items-center gap-1.5 flex-wrap text-[10.5px]">
+              <div className="flex items-center gap-1.5 flex-wrap text-[11.5px]">
                 <span className="font-mono font-bold bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE] px-1.5 py-0.5 rounded">
                   {summary.language}
                 </span>
@@ -4222,37 +4727,100 @@ function ConsultationConversation({
                 </span>
               </div>
 
-              {noteView === "note" ? (
+              {noteView === "meds" ? (
+                <div className="space-y-2 text-[12.5px] text-[#334155]">
+                  <p><b>The patient says they take:</b> {summary.currentMedicines.length ? summary.currentMedicines.join(", ") : "nothing mentioned"}</p>
+                  <p className="text-[11.5px] text-[#64748B]">These are the patient's words. They are not checked against the record and are not orders.</p>
+                  <p><b>Medicines named in a written note:</b> {summary.medicinesMentioned.length ? summary.medicinesMentioned.join(", ") : "none"}</p>
+                </div>
+              ) : noteView === "allergies" ? (
+                <div className="space-y-2 text-[12.5px] text-[#334155]">
+                  {reportedReactions.length === 0 && <p>No reaction to a medicine was described in this conversation.</p>}
+                  {reportedReactions.map((r) => (
+                    <div key={r.drug} className="rounded-lg border border-[#FDBA74] bg-[#FFF7ED] p-2.5 space-y-1">
+                      <p><b>◔ {r.drug}</b>: {r.reaction}{r.historical ? " (in the past)" : ""} <span className="text-[#9A3412]">· reported, not confirmed</span></p>
+                      <p className="text-[11.5px] italic text-[#64748B]">“{r.saidAs}”</p>
+                      <div className="flex gap-1.5">
+                        <button type="button" onClick={() => onRecordReaction?.(r)} className="h-7 px-2.5 rounded border border-[#DC2626] bg-white text-[11.5px] font-bold text-[#991B1B] cursor-pointer">Record as allergy</button>
+                        <button type="button" onClick={() => onDismissReaction?.(r)} className="h-7 px-2.5 rounded border border-[#94A3B8] bg-white text-[11.5px] cursor-pointer">Not an allergy</button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : noteView === "conflicts" ? (
+                <div className="space-y-2 text-[12.5px] text-[#334155]">
+                  {conflicts.length === 0 && unresolved.length === 0 && <p>No disagreement with the record, and every line has a confirmed speaker.</p>}
+                  {conflicts.map((c) => (
+                    <div key={c.field} className="rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] p-2.5 space-y-1">
+                      <p><b>⚠ {c.field === "age" ? "Age" : "Weight"}:</b> {c.message}</p>
+                      {contextConfirmed ? <p className="text-[#166534] font-semibold">Answered by the doctor.</p> : null}
+                      <button type="button" onClick={() => onConfirmContext?.()} className="h-7 px-2.5 rounded border border-[#DC2626] bg-white text-[11.5px] font-bold text-[#991B1B] cursor-pointer">{contextConfirmed ? "Review the answer" : "Verify the patient…"}</button>
+                    </div>
+                  ))}
+                  {unresolved.length > 0 && (
+                    <div className="rounded-lg border border-[#FDE68A] bg-[#FFFBEB] p-2.5 space-y-1">
+                      <p><b>{unresolved.length} line{unresolved.length > 1 ? "s" : ""} where the speaker is a guess.</b> Check who said {unresolved.length > 1 ? "them" : "it"}; the note depends on it.</p>
+                      <button type="button" onClick={() => { setHighlight(unresolved.map((t) => t.id)); document.getElementById(`turn-${unresolved[0].id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }) }} className="h-7 px-2.5 rounded border border-[#F59E0B] bg-white text-[11.5px] font-bold text-[#92400E] cursor-pointer">Show them in the conversation</button>
+                    </div>
+                  )}
+                </div>
+              ) : noteView === "note" ? (
                 <div className="space-y-2.5">
                   <NoteField
                     label="Chief complaint"
                     value={summary.chiefComplaint}
                     emphasis
                   />
-                  {summary.symptoms.length > 0 && (
+                  {facts.length > 0 && (
                     <div>
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]">
-                        Symptoms heard
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-[#526276]">
+                        Understood from the conversation (click one to see where it was said)
                       </span>
                       <div className="flex flex-wrap gap-1.5 mt-1">
-                        {summary.symptoms.map((symptom) => (
-                          <span
-                            key={symptom.term}
-                            title={symptom.saidAs}
-                            className="text-[11px] font-semibold bg-[#F0FDF4] text-[#15803D] border border-[#BBF7D0] px-2 py-0.5 rounded-full"
-                          >
-                            {symptom.term}
-                            {symptom.onset && (
-                              <span className="font-normal text-[#16A34A]">
-                                {" "}
-                                · {symptom.onset}
-                              </span>
-                            )}
-                          </span>
-                        ))}
+                        {facts.map((fact) => {
+                          const st = FACT_STATE[fact.state]
+                          const rv = factReviews[fact.id]
+                          const label = effectiveLabel(fact, factReviews)
+                          return (
+                            <button
+                              key={fact.id}
+                              type="button"
+                              onClick={() => showFact(fact)}
+                              aria-pressed={selectedFact === fact.id}
+                              title={`${st.label}${fact.detail ? `: ${fact.detail}` : ""}`}
+                              className={`text-[11px] font-semibold border px-2 py-0.5 rounded-full cursor-pointer ${st.cls} ${selectedFact === fact.id ? "ring-2 ring-[#7C3AED]" : ""} ${rv?.verdict === "rejected" ? "line-through opacity-50" : ""}`}
+                            >
+                              {st.icon} {label ?? fact.label}
+                              <span className="font-normal"> · {rv?.verdict === "verified" ? "verified" : rv?.verdict === "edited" ? "edited" : rv?.verdict === "rejected" ? "rejected" : st.label}</span>
+                            </button>
+                          )
+                        })}
                       </div>
+                      {(() => {
+                        const fact = facts.find((f) => f.id === selectedFact)
+                        if (!fact) return null
+                        return (
+                          <div className="mt-2 rounded-lg border border-[#DDD6FE] bg-[#FAF5FF] p-2.5 space-y-1.5">
+                            <p className="text-[12px] text-[#334155]">
+                              <b>{fact.label}</b> · {FACT_STATE[fact.state].label}
+                              {fact.detail ? ` · ${fact.detail}` : ""}
+                            </p>
+                            <p className="text-[11px] text-[#64748B]">
+                              {fact.turnIds.length ? `Said in ${fact.turnIds.length} line${fact.turnIds.length > 1 ? "s" : ""} (highlighted on the left).` : "No single line could be matched to this fact."} Changing a fact never edits the transcript.
+                            </p>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button type="button" onClick={() => onFactReview(fact.id, { verdict: "verified" })} className="h-7 px-2.5 rounded border border-[#86EFAC] bg-white text-[11.5px] font-bold text-[#166534] cursor-pointer">✓ Verify</button>
+                              <button type="button" onClick={() => onFactReview(fact.id, { verdict: "rejected" })} className="h-7 px-2.5 rounded border border-[#FCA5A5] bg-white text-[11.5px] font-bold text-[#991B1B] cursor-pointer">✕ Reject</button>
+                              <input value={editingFact} onChange={(e) => setEditingFact(e.target.value)} aria-label="Edit this fact" className="h-7 w-44 rounded border border-[#CBD5E1] px-2 text-[11.5px]" />
+                              <button type="button" onClick={() => onFactReview(fact.id, { verdict: "edited", edited: editingFact })} className="h-7 px-2.5 rounded border border-[#C4B5FD] bg-white text-[11.5px] font-bold text-[#5B21B6] cursor-pointer">Save edit</button>
+                              {factReviews[fact.id] && <button type="button" onClick={() => onFactReview(fact.id, null)} className="text-[11px] text-[#64748B] underline cursor-pointer">Undo</button>}
+                            </div>
+                          </div>
+                        )
+                      })()}
                     </div>
                   )}
+                  <FollowUpPanel turns={turns} summary={summary} onTurns={onTurns} />
                   <NoteField
                     label="History"
                     value={summary.historyOfPresentIllness}
@@ -4285,7 +4853,7 @@ function ConsultationConversation({
                         {letter}
                       </span>
                       <div className="min-w-0">
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#526276]">
                           {label}
                         </div>
                         <p className="text-[12px] text-[#334155] leading-relaxed">
@@ -4300,7 +4868,7 @@ function ConsultationConversation({
               {/* What the conversation did not cover. Prompts, not scores. */}
               {Object.values(summary.coverage).some((covered) => !covered) && (
                 <div className="bg-[#FFFBEB] border border-[#FDE68A] rounded-none p-2.5">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#92400E]">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#92400E]">
                     Not heard in this conversation
                   </div>
                   <div className="flex flex-wrap gap-1.5 mt-1.5">
@@ -4366,7 +4934,7 @@ function NoteField({
 }) {
   return (
     <div>
-      <span className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8]">
+      <span className="text-[11px] font-bold uppercase tracking-wider text-[#526276]">
         {label}
       </span>
       <p
@@ -4384,44 +4952,25 @@ function NoteField({
   )
 }
 
-const CLINICAL_ORDER_SETS = [
-  {
-    id: "uri",
-    title: "Acute URI / Bronchitis",
-    icon: "🫁",
-    text: "Diagnosis: Acute Upper Respiratory Tract Infection\n\nRx:\nAzithromycin 500mg OD 3 days after food\nParacetamol 650mg TDS 5 days\nCetirizine 10mg HS 5 days\n\nInvestigations:\nComplete Blood Count (CBC)\nChest X-Ray PA View\n\nAdvice: Steam inhalation twice daily, warm saline gargles.",
-  },
-  {
-    id: "diabetes",
-    title: "T2 Diabetes Review",
-    icon: "🩸",
-    text: "Diagnosis: Type 2 Diabetes Mellitus - Routine Review\n\nRx:\nMetformin 500mg BD after meals\nTeneligliptin 20mg OD before breakfast\n\nInvestigations:\nHbA1c\nFasting Blood Sugar (FBS)\nPostprandial Blood Sugar (PPBS)\nLipid Profile\nSerum Creatinine\n\nAdvice: 30 min daily walk, low glycemic diet, daily BP log.",
-  },
-  {
-    id: "htn",
-    title: "Essential Hypertension",
-    icon: "🫀",
-    text: "Diagnosis: Primary Essential Hypertension\n\nRx:\nTelmisartan 40mg OD morning\nAmlodipine 5mg OD\n\nInvestigations:\nECG 12-Lead\nSerum Electrolytes\nKidney Function Test (KFT)\n\nAdvice: Low salt diet (<3g/day), monitor BP twice weekly.",
-  },
-  {
-    id: "gastro",
-    title: "Acute Gastroenteritis",
-    icon: "🧪",
-    text: "Diagnosis: Acute Gastroenteritis with Mild Dehydration\n\nRx:\nORS Sachet 1 packet in 1L drinking water\nOfloxacin + Ornidazole BD 3 days\nDicyclomine 20mg SOS for abdominal pain\nOndansetron 4mg SOS for nausea\n\nInvestigations:\nStool Routine & Microscopy\nSerum Electrolytes\n\nAdvice: Soft diet (rice/curd/toast), maintain oral hydration.",
-  },
-]
+const factSlug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
 
-const QUICK_MED_CHIPS = [
-  "Paracetamol 650mg TDS 5 days",
-  "Amoxicillin 500mg TDS 5 days",
-  "Azithromycin 500mg OD 3 days",
-  "Pantoprazole 40mg OD before food",
-  "Cetirizine 10mg HS 5 days",
-  "Metformin 500mg BD after food",
-  "Ondansetron 4mg SOS",
-  "Ibuprofen 400mg BD after food",
-]
+/** The nurse's readings as one line for the review (only the ones that were recorded). */
+function vitalsText(v?: { bp?: string; pulse?: string; temp?: string; spo2?: string; weight?: string } | null): string | undefined {
+  if (!v) return undefined
+  const parts: [string, string | undefined][] = [["BP", v.bp], ["Pulse", v.pulse], ["Temp", v.temp], ["SpO2", v.spo2], ["Weight", v.weight]]
+  const text = parts.filter(([, x]) => x && x.trim() && x.trim() !== "--").map(([k, x]) => `${k} ${x!.trim()}`).join(", ")
+  return text || undefined
+}
 
+/** A weight in kilograms from the nurse's free-text field ("3.5", "3.5 kg"), or undefined when it cannot be read with certainty. */
+function weightFromVitals(text?: string): number | undefined {
+  const m = /^\s*(\d+(?:\.\d+)?)\s*(?:kg|kgs)?\s*$/i.exec(text ?? "")
+  const kg = m ? Number(m[1]) : NaN
+  return Number.isFinite(kg) && kg >= 0.3 && kg <= 400 ? kg : undefined
+}
+
+// No built-in order sets or medicine chips: they carried doses nobody on this hospital's staff had signed off.
+// The doctor's own saved sets (listOrderSets) are the only sets shown. Test names below carry no dose.
 const QUICK_LAB_CHIPS = [
   "Complete Blood Count (CBC)",
   "Liver Function Test (LFT)",
@@ -4449,6 +4998,8 @@ function PrescriptionSheetStep({
   diagnosis,
   onDiagnosis,
   voiceSummary,
+  transcript,
+  onTranscript,
   aiStatus,
   sheetMode,
   onSheetMode,
@@ -4468,6 +5019,7 @@ function PrescriptionSheetStep({
   splitting,
   split,
   medications,
+  onMedications,
   labTests,
   onRunSplit,
   onDigitiseAndSend,
@@ -4475,12 +5027,15 @@ function PrescriptionSheetStep({
   onBackToVoice,
   onStartFresh,
   safetyPanel,
+  smartRxPatient,
 }: {
   notification: DoctorNotification
   doctor: DoctorAccount
   diagnosis: string
   onDiagnosis: (value: string) => void
   voiceSummary: ConsultationNoteSummary | null
+  transcript: TranscriptTurn[]
+  onTranscript: (turns: TranscriptTurn[], durationSeconds?: number) => void
   aiStatus: { online: boolean ;reason?: string } | null
   sheetMode: SheetMode
   onSheetMode: (mode: SheetMode) => void
@@ -4500,6 +5055,7 @@ function PrescriptionSheetStep({
   splitting: boolean
   split: PrescriptionSplit | null
   medications: ParsedMedication[]
+  onMedications: (value: ParsedMedication[]) => void
   labTests: ParsedLabTest[]
   onRunSplit: (options?: { whiteboardDataUrl?: string; source?: SheetMode }) => void
   onDigitiseAndSend: () => void
@@ -4507,10 +5063,17 @@ function PrescriptionSheetStep({
   onBackToVoice: () => void
   onStartFresh: () => void
   safetyPanel?: React.ReactNode
+  smartRxPatient?: SmartRxPatient | null
 }) {
   const hasVideo = !!video || !!persistedVideo
   const [videoOpen, setVideoOpen] = useState(hasVideo)
   const [dragging, setDragging] = useState(false)
+
+  // The doctor's own saved order sets
+  const doctorSetKey = doctor.id || doctor.username || doctor.name
+  const [mySets, setMySets] = useState(() => listOrderSets(doctorSetKey))
+  const [savingSet, setSavingSet] = useState(false)
+  const [setName, setSetName] = useState("")
 
   // Lab quick-add input state
   const [rxLabName, setRxLabName] = useState("")
@@ -4529,8 +5092,30 @@ function PrescriptionSheetStep({
       duration?: string
       rationale?: string
       safety_status?: string
+      evidence?: { source_name?: string; source_page?: number | string; provenance?: string }
     }>
   } | null>(null)
+
+  // Each suggestion is screened with what is already prescribed, so one that would raise a new critical alert is not a one-click add.
+  const [aiScreens, setAiScreens] = useState<SuggestionScreen[]>([])
+  useEffect(() => {
+    const suggestions = aiRxResult?.medication_suggestions
+    setAiScreens([])
+    if (!suggestions?.length || !smartRxPatient) return
+    let cancelled = false
+    const candidates = suggestions.map((m) => ({
+      name: m.generic_name,
+      strength: m.strength_and_form,
+      frequency: m.dosage_frequency,
+      duration: m.duration,
+    }))
+    screenSuggestions(smartRxPatient, medications, candidates).then((res) => {
+      if (!cancelled) setAiScreens(res)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [aiRxResult, smartRxPatient?.patientId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const fetchAiRxSuggestions = async () => {
     const symptomParts = [
@@ -4552,18 +5137,19 @@ function PrescriptionSheetStep({
           method: "POST",
           body: JSON.stringify({
             current_symptoms: queryText,
-            past_diagnoses: diagnosis.trim() ? [diagnosis.trim()] : [],
+            diagnosis: diagnosis.trim(),
+            // What the patient is already known to have, and what they are allergic to, so the list can be screened. "NKDA" is not an allergen.
+            past_diagnoses: smartRxPatient?.baselineConditions || [],
+            allergies: (smartRxPatient?.allergies || []).filter((a) => a && a.trim().toUpperCase() !== "NKDA"),
+            past_reports:
+              typeof smartRxPatient?.creatinineMgDl === "number"
+                ? [{ test_name: "Serum Creatinine", value: `${smartRxPatient.creatinineMgDl} mg/dL` }]
+                : [],
           }),
         },
       )
+      // The diagnosis is the doctor's to write: a guideline match is shown as a suggestion, never filled in.
       setAiRxResult(res)
-      if (
-        !diagnosis.trim() &&
-        res?.provisional_diagnosis &&
-        res.provisional_diagnosis.length > 0
-      ) {
-        onDiagnosis(res.provisional_diagnosis[0])
-      }
     } catch (err: any) {
       setAiRxError(err?.message || "Could not fetch AI Rx suggestions right now.")
     } finally {
@@ -4596,6 +5182,7 @@ function PrescriptionSheetStep({
     (sheetMode === "upload" && !!uploadedRx)
 
   const orderCount = medications.length + labTests.length
+  const supplyPlans = useSupplyPlans(medications)
 
   const handleDrop = (event: React.DragEvent) => {
     event.preventDefault()
@@ -4648,9 +5235,16 @@ function PrescriptionSheetStep({
         </div>
       )}
 
+      <FollowUpPanel
+        turns={transcript}
+        summary={voiceSummary}
+        medicines={medications.map((m) => m.name).filter(Boolean)}
+        onTurns={onTranscript}
+      />
+
       {aiStatus && !aiStatus.online && (
         <div className="bg-[#FFFBEB] border border-[#FDE68A] rounded-none px-4 py-3 flex flex-wrap items-start gap-x-3 gap-y-1">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-[#92400E] mt-0.5">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-[#92400E] mt-0.5">
             Reading offline
           </span>
           <p className="text-[12px] text-[#92400E] flex-1 min-w-[260px] leading-relaxed">
@@ -4706,7 +5300,7 @@ function PrescriptionSheetStep({
             {aiRxResult && (
               <div className="bg-[#F8FAFF] border border-[#BFDBFE] rounded-lg p-3 space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#1D4ED8]">
+                  <span className="text-[11.5px] font-bold uppercase tracking-wider text-[#1D4ED8]">
                     AI Guideline Rx Suggestions
                     {aiRxResult.provisional_diagnosis?.length
                       ? ` · ${aiRxResult.provisional_diagnosis.join(", ")}`
@@ -4752,7 +5346,7 @@ function PrescriptionSheetStep({
                                 {med.generic_name}
                               </span>
                               {med.clinical_role && (
-                                <span className="text-[9.5px] font-semibold uppercase bg-[#EFF6FF] text-[#1D4ED8] px-1.5 py-0.5 rounded">
+                                <span className="text-[11px] font-semibold uppercase bg-[#EFF6FF] text-[#1D4ED8] px-1.5 py-0.5 rounded">
                                   {med.clinical_role}
                                 </span>
                               )}
@@ -4763,11 +5357,34 @@ function PrescriptionSheetStep({
                                 .join(" · ")}
                             </div>
                             {med.rationale && (
-                              <p className="text-[10.5px] text-[#64748B] mt-1 line-clamp-2">
+                              <p className="text-[11.5px] text-[#64748B] mt-1 line-clamp-2">
                                 {med.rationale}
                               </p>
                             )}
+                            {med.evidence?.source_name && (
+                              <p className="text-[10.5px] text-[#64748B] mt-0.5">
+                                Listed in: {med.evidence.source_name}
+                                {med.evidence.source_page ? `, p. ${med.evidence.source_page}` : ""}. The dose is yours to enter.
+                              </p>
+                            )}
                           </div>
+                          {(() => {
+                            const screen = aiScreens[idx]
+                            if (!screen) return smartRxPatient ? <p className="text-[10.5px] text-[#64748B]">Checking safety…</p> : null
+                            if (screen.verdict === "clear") return <p className="text-[10.5px] font-semibold text-[#166534]">No new safety alerts</p>
+                            if (screen.verdict === "unchecked")
+                              return <p className="text-[10.5px] font-semibold text-[#92400E]">Safety check did not run: review it yourself</p>
+                            const worst = screen.verdict === "blocked"
+                            return (
+                              <div className={`rounded border px-2 py-1 text-[10.5px] ${worst ? "border-[#FCA5A5] bg-[#FEF2F2] text-[#991B1B]" : "border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]"}`}>
+                                <b>{worst ? "Not offered: critical safety alert" : "Caution"}</b>
+                                {screen.alerts.slice(0, 2).map((a) => (
+                                  <div key={a.id}>{a.title}</div>
+                                ))}
+                              </div>
+                            )
+                          })()}
+                          {aiScreens[idx]?.verdict === "blocked" ? null : (
                           <button
                             type="button"
                             onClick={() => {
@@ -4779,13 +5396,14 @@ function PrescriptionSheetStep({
                           >
                             + Add to Prescription
                           </button>
+                          )}
                         </div>
                       )
                     })}
                   </div>
                 ) : (
                   <p className="text-[11.5px] text-[#64748B]">
-                    No protocol-matched medicines returned for this phrasing — use Quick Add or Order Sets below.
+                    No approved guideline listing matched this diagnosis. Nothing is suggested; write the prescription yourself or use Quick Add below.
                   </p>
                 )}
               </div>
@@ -4816,7 +5434,7 @@ function PrescriptionSheetStep({
                   <div className="flex items-center gap-2">
                     <span
                       className={`text-[15px] leading-none ${
-                        active ? "text-[#1B4FD8]" : "text-[#94A3B8]"
+                        active ? "text-[#1B4FD8]" : "text-[#526276]"
                       }`}
                     >
                       {mode.glyph}
@@ -4829,12 +5447,12 @@ function PrescriptionSheetStep({
                       {mode.label}
                     </span>
                     {filled && (
-                      <span className="ml-auto text-[9px] font-bold text-[#15803D] bg-[#DCFCE7] px-1.5 rounded-full">
+                      <span className="ml-auto text-[11px] font-bold text-[#15803D] bg-[#DCFCE7] px-1.5 rounded-full">
                         ✓
                       </span>
                     )}
                   </div>
-                  <p className="text-[10.5px] text-[#94A3B8] mt-0.5">
+                  <p className="text-[11.5px] text-[#526276] mt-0.5">
                     {mode.hint}
                   </p>
                 </button>
@@ -4882,23 +5500,71 @@ function PrescriptionSheetStep({
 
                 {/* Always-visible 1-click Clinical Order Sets */}
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8] mr-1">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#526276] mr-1">
                     Order sets:
                   </span>
-                  {CLINICAL_ORDER_SETS.map((set) => (
-                    <button
-                      key={set.id}
-                      type="button"
-                      onClick={() =>
-                        onSheetText(
-                          sheetText ? `${sheetText}\n\n${set.text}` : set.text,
-                        )
-                      }
-                      className="text-[11px] font-semibold bg-white border border-[#E2E8F0] hover:border-[#1B4FD8] hover:text-[#1B4FD8] text-[#475569] px-2.5 py-1 rounded-full transition-colors cursor-pointer"
-                    >
-                      {set.icon} {set.title}
-                    </button>
+                  {mySets.map((set) => (
+                    <span key={set.id} className="inline-flex items-center overflow-hidden rounded-full border border-[#BBF7D0] bg-[#F0FDF4]">
+                      <button
+                        type="button"
+                        onClick={() => onSheetText(sheetText ? `${sheetText}\n\n${set.text}` : set.text)}
+                        className="px-2.5 py-1 text-[11px] font-semibold text-[#15803D] hover:bg-[#DCFCE7] cursor-pointer"
+                        title="Your saved set"
+                      >
+                        ★ {set.title}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Delete ${set.title}`}
+                        onClick={() => {
+                          removeOrderSet(doctorSetKey, set.id)
+                          setMySets(listOrderSets(doctorSetKey))
+                        }}
+                        className="px-1.5 py-1 text-[11px] text-[#64748B] hover:text-[#B91C1C] cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    </span>
                   ))}
+                  {savingSet ? (
+                    <span className="inline-flex items-center gap-1">
+                      <input
+                        value={setName}
+                        onChange={(e) => setSetName(e.target.value)}
+                        maxLength={60}
+                        placeholder="Name this set"
+                        data-autocorrect="off"
+                        className="h-7 w-36 rounded border border-[#CBD5E1] px-2 text-[11px]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = saveOrderSet(doctorSetKey, setName, sheetText, { patientName: notification.patientName, umr: notification.umr })
+                          if (!res.ok) return toast.error(res.message)
+                          setMySets(listOrderSets(doctorSetKey))
+                          setSavingSet(false)
+                          setSetName("")
+                          toast.success("Order set saved")
+                        }}
+                        className="rounded bg-[#15803D] px-2 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                      >
+                        Save
+                      </button>
+                      <button type="button" onClick={() => setSavingSet(false)} className="text-[11px] text-[#64748B] cursor-pointer">
+                        Cancel
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={!sheetText.trim()}
+                      onClick={() => setSavingSet(true)}
+                      title="Save the text on this sheet as your own reusable set. Do not include patient details."
+                      className="text-[11px] font-semibold border border-dashed border-[#94A3B8] text-[#475569] hover:border-[#15803D] hover:text-[#15803D] px-2.5 py-1 rounded-full disabled:opacity-40 cursor-pointer"
+                    >
+                      + Save this sheet as my set
+                    </button>
+                  )}
                 </div>
 
                 <DictationTextarea
@@ -4906,6 +5572,7 @@ function PrescriptionSheetStep({
                   onChange={(event) => onSheetText(event.target.value)}
                   rows={12}
                   spellCheck={false}
+                  data-autocorrect="medicine"
                   placeholder={
                     "Diagnosis: Acute pharyngitis\n\nRx:\nAzithromycin 500mg OD 3 days after food\nParacetamol 650mg TDS 5 days\n\nInvestigations:\nComplete Blood Count (CBC)\n\nAdvice: warm saline gargles, review in 5 days"
                   }
@@ -4923,24 +5590,7 @@ function PrescriptionSheetStep({
                   </summary>
                   <div className="mt-2.5 space-y-3">
                     <div>
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8] mb-1.5">
-                        Medicines
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {QUICK_MED_CHIPS.map((chip) => (
-                          <button
-                            key={chip}
-                            type="button"
-                            onClick={() => append(chip)}
-                            className="text-[11px] font-medium bg-[#F0FDF4] border border-[#BBF7D0] text-[#15803D] hover:bg-[#DCFCE7] px-2 py-0.5 rounded-full transition-colors cursor-pointer"
-                          >
-                            + {chip}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8] mb-1.5">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-[#526276] mb-1.5">
                         Investigations
                       </div>
                       <div className="flex flex-wrap gap-1.5">
@@ -5067,7 +5717,7 @@ function PrescriptionSheetStep({
                     <div className="text-[13.5px] font-bold text-[#334155]">
                       Drop the prescription here, or click to choose
                     </div>
-                    <div className="text-[11.5px] text-[#94A3B8] mt-1">
+                    <div className="text-[11.5px] text-[#526276] mt-1">
                       JPG, PNG or PDF · it is read and split into medicines and
                       investigations straight away
                     </div>
@@ -5088,11 +5738,11 @@ function PrescriptionSheetStep({
                 <span className="text-[12.5px] font-semibold text-[#334155]">
                   Consultation video
                 </span>
-                <span className="text-[9.5px] font-bold uppercase tracking-wide bg-[#F1F5F9] text-[#64748B] border border-[#E2E8F0] px-1.5 py-0.5 rounded-none">
+                <span className="text-[11px] font-bold uppercase tracking-wide bg-[#F1F5F9] text-[#64748B] border border-[#E2E8F0] px-1.5 py-0.5 rounded-none">
                   Optional
                 </span>
                 {hasVideo && (
-                  <span className="text-[10.5px] font-semibold text-[#15803D]">
+                  <span className="text-[11.5px] font-semibold text-[#15803D]">
                     attached
                   </span>
                 )}
@@ -5157,7 +5807,7 @@ function PrescriptionSheetStep({
                   Parsed Prescription &amp; Labs
                 </h3>
                 {(medications.length > 0 || labTests.length > 0) && (
-                  <span className="text-[10px] font-bold bg-[#DCFCE7] text-[#15803D] border border-[#BBF7D0] px-2 py-0.5 rounded-full flex items-center gap-1">
+                  <span className="text-[11px] font-bold bg-[#DCFCE7] text-[#15803D] border border-[#BBF7D0] px-2 py-0.5 rounded-full flex items-center gap-1">
                     ✓ Live Separated
                   </span>
                 )}
@@ -5165,7 +5815,7 @@ function PrescriptionSheetStep({
               {split && (
                 <span
                   title="Which engine produced this split"
-                  className={`text-[9.5px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded border ${
+                  className={`text-[11px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded border ${
                     isAiEngine(split.engine)
                       ? "bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]"
                       : "bg-[#FFFBEB] text-[#92400E] border-[#FDE68A]"
@@ -5205,7 +5855,7 @@ function PrescriptionSheetStep({
                           {medication.strength}
                         </span>
                       )}
-                      <div className="text-[10.5px] text-[#15803D] font-semibold mt-0.5">
+                      <div className="text-[11.5px] text-[#15803D] font-semibold mt-0.5">
                         {[
                           medication.frequency,
                           medication.duration,
@@ -5214,8 +5864,17 @@ function PrescriptionSheetStep({
                           .filter(Boolean)
                           .join(" · ") || "as directed"}
                       </div>
+                      <MedicineSupply
+                        frequency={medication.frequency}
+                        quantity={medication.quantity}
+                        plan={supplyPlans[index] ?? planSupplyLocal(medication.dosage, medication.frequency, medication.duration)}
+                        onFrequency={(value) =>
+                          onMedications(medications.map((m, i) => (i === index ? { ...m, frequency: value, quantity: calculateMedicineQuantity(m.dosage, value, m.duration) } : m)))
+                        }
+                        onUseQuantity={(units) => onMedications(medications.map((m, i) => (i === index ? { ...m, quantity: units } : m)))}
+                      />
                     </div>
-                    <span className="text-[10px] font-mono font-bold bg-[#F0FDF4] text-[#15803D] px-1.5 py-0.5 rounded-none flex-shrink-0">
+                    <span className="text-[11px] font-mono font-bold bg-[#F0FDF4] text-[#15803D] px-1.5 py-0.5 rounded-none flex-shrink-0" title="Units to dispense">
                       ×{medication.quantity}
                     </span>
                   </li>
@@ -5238,14 +5897,14 @@ function PrescriptionSheetStep({
                       <span className="text-[12px] font-bold text-[#0F172A]">
                         {test.name}
                       </span>
-                      <div className="text-[10.5px] text-[#92400E] font-semibold mt-0.5">
+                      <div className="text-[11.5px] text-[#92400E] font-semibold mt-0.5">
                         {test.category}
                         {test.urgency === "STAT" && (
                           <span className="text-[#DC2626]"> · STAT</span>
                         )}
                       </div>
                     </div>
-                    <span className="text-[10.5px] font-semibold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-none flex-shrink-0">
+                    <span className="text-[11.5px] font-semibold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-none flex-shrink-0">
                       Lab Order
                     </span>
                   </li>
@@ -5254,7 +5913,7 @@ function PrescriptionSheetStep({
 
               {split?.diagnosis && (
                 <div className="bg-[#F0FDF4] border border-[#DCFCE7] rounded-none p-2.5">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#15803D] mb-0.5">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#15803D] mb-0.5">
                     Provisional Diagnosis
                   </div>
                   <div className="text-[11.5px] font-semibold text-[#0F172A]">
@@ -5265,7 +5924,7 @@ function PrescriptionSheetStep({
 
               {split?.advice && (
                 <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-none p-2.5">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#475569] mb-0.5">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#475569] mb-0.5">
                     Patient Advice &amp; Follow-up
                   </div>
                   <div className="text-[11.5px] text-[#334155] leading-relaxed whitespace-pre-line">
@@ -5276,7 +5935,7 @@ function PrescriptionSheetStep({
 
               {split?.unclassified.length ? (
                 <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-none p-2.5">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#94A3B8] mb-1">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#526276] mb-1">
                     Could not be placed — file these by hand
                   </div>
                   <ul className="space-y-0.5">
@@ -5386,7 +6045,7 @@ function PrescriptionSheetStep({
                       </span>
                       {row.count !== null && (
                         <span
-                          className="text-[9.5px] font-mono font-bold px-1.5 rounded-full"
+                          className="text-[11px] font-mono font-bold px-1.5 rounded-full"
                           style={{ backgroundColor: row.bg, color: row.tone }}
                         >
                           {row.count}
@@ -5396,7 +6055,7 @@ function PrescriptionSheetStep({
                         → {row.to}
                       </span>
                     </div>
-                    <p className="text-[10.5px] text-[#94A3B8] leading-relaxed mt-0.5">
+                    <p className="text-[11.5px] text-[#526276] leading-relaxed mt-0.5">
                       {row.detail}
                     </p>
                   </div>
@@ -5409,7 +6068,7 @@ function PrescriptionSheetStep({
             <Btn variant="outline" size="sm" onClick={onBackToVoice}>
               ← Consultation notes
             </Btn>
-            <span className="text-[11px] text-[#94A3B8]">
+            <span className="text-[11px] text-[#526276]">
               Every line is editable in the next step.
             </span>
           </div>
@@ -5470,17 +6129,17 @@ function OrderGroup({
             {title}
           </span>
           <span
-            className={`text-[10px] font-mono font-bold px-1.5 rounded-full ${palette.pill}`}
+            className={`text-[11px] font-mono font-bold px-1.5 rounded-full ${palette.pill}`}
           >
             {count}
           </span>
         </div>
-        <span className="text-[9.5px] font-bold uppercase tracking-wider text-[#94A3B8]">
+        <span className="text-[11px] font-bold uppercase tracking-wider text-[#526276]">
           {destination}
         </span>
       </div>
       {count === 0 ? (
-        <p className="text-[11px] text-[#94A3B8] italic">{empty}</p>
+        <p className="text-[11px] text-[#526276] italic">{empty}</p>
       ) : (
         <ul className="space-y-1.5 max-h-52 overflow-y-auto">{children}</ul>
       )}
@@ -5507,10 +6166,13 @@ function ReviewAndDispatch({
   pending,
   dispatchResult,
   onDispatch,
+  dispatchBusy,
   onBackToSheet,
   onGoToCharges,
   onNextPatient,
   safetyPanel,
+  aiReview,
+  authorisation,
   patientName,
   patientAge,
   patientSex,
@@ -5538,10 +6200,13 @@ function ReviewAndDispatch({
   pending: { pharmacy: boolean ;lab: boolean ;unreadSheet: boolean }
   dispatchResult: DispatchResult | null
   onDispatch: (targets?: DispatchTargets) => void
+  dispatchBusy?: boolean
   onBackToSheet: () => void
   onGoToCharges?: () => void
   onNextPatient?: () => void
   safetyPanel?: React.ReactNode
+  aiReview?: React.ReactNode
+  authorisation?: Authorisation
   patientName?: string
   patientAge?: number
   patientSex?: string
@@ -5620,7 +6285,7 @@ function ReviewAndDispatch({
           ...m,
           name: med.medicineName || med.brandName || typedVal,
           strength: m.strength || match.prescribedStrength || med.strength || "",
-          dosage: m.dosage || "1 Tab",
+          dosage: m.dosage || "",
           route: m.route || "Oral",
           medicineId: med.id,
         }
@@ -5664,7 +6329,7 @@ function ReviewAndDispatch({
             <span className="text-[12.5px] font-bold text-gray-900">
               Extracted Items
             </span>
-            <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-white border border-[#CBD5E1] text-[#475569]">
+            <span className="text-[11px] font-bold uppercase px-1.5 py-0.5 rounded bg-white border border-[#CBD5E1] text-[#475569]">
               {isAiEngine(split.engine)
                 ? "AI Model"
                 : split.engine === "smart_ocr"
@@ -5688,7 +6353,7 @@ function ReviewAndDispatch({
           )}
           {split.unclassified.length > 0 && (
             <div className="mt-2 bg-white border border-[#E2E8F0] rounded p-2.5">
-              <div className="text-[10.5px] uppercase tracking-wide text-[#94A3B8] font-bold mb-1">
+              <div className="text-[11.5px] uppercase tracking-wide text-[#526276] font-bold mb-1">
                 Could not be placed — add these by hand
               </div>
               <ul className="space-y-0.5">
@@ -5706,9 +6371,35 @@ function ReviewAndDispatch({
         </div>
       )}
 
+      {authorisation && (
+        <section className="bg-white border border-[#DDE2EC] rounded p-4 space-y-2" aria-label="Before you send">
+          <h3 className="text-[13px] font-bold text-gray-900">Before you send</h3>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[12.5px] text-[#334155]">
+            <div>
+              <p><b>Diagnosis:</b> {diagnosis?.trim() || <span className="text-[#B45309]">not written yet</span>}</p>
+              <p><b>Follow-up:</b> {voiceSummary?.followUp || <span className="text-[#64748B]">not stated</span>}</p>
+              <p><b>Orders:</b> {medicineCount} medicine{medicineCount === 1 ? "" : "s"}, {labTestCount} investigation{labTestCount === 1 ? "" : "s"}</p>
+            </div>
+            <div className="space-y-1">
+              {([["Medicines", authorisation.medicines], ["Investigations", authorisation.investigations]] as const).map(([label, st]) => (
+                <div key={label}>
+                  <span className={`mr-1.5 rounded border px-1.5 py-0.5 text-[10.5px] font-bold ${st.state === "ready" ? "bg-[#DCFCE7] text-[#166534] border-[#86EFAC]" : st.state === "checking" ? "bg-[#DBEAFE] text-[#1E40AF] border-[#93C5FD]" : st.state === "needs_reason" ? "bg-[#FEF3C7] text-[#92400E] border-[#FDE68A]" : "bg-[#FEE2E2] text-[#991B1B] border-[#FCA5A5]"}`}>
+                    {st.state === "ready" ? "✓ Ready" : st.state === "checking" ? "… Checking" : st.state === "needs_reason" ? "◔ Needs a reason" : "⚠ Blocked"}
+                  </span>
+                  <b>{label}</b>
+                  {st.reasons.map((r) => <p key={r} className="ml-1 text-[11.5px] text-[#7F1D1D]">• {r}</p>)}
+                </div>
+              ))}
+              {authorisation.warnings.map((w) => <p key={w} className="text-[11.5px] text-[#92400E]">◔ {w}</p>)}
+            </div>
+          </div>
+          <p className="text-[11px] text-[#64748B]">The server checks again when you send, and only then are the orders confirmed.</p>
+        </section>
+      )}
+
       <section className="bg-white border border-[#DDE2EC] rounded p-4 grid grid-cols-1 md:grid-cols-2 gap-3">
         <div>
-          <label className="block text-[11px] font-bold uppercase tracking-wide text-[#94A3B8] mb-1">
+          <label className="block text-[11px] font-bold uppercase tracking-wide text-[#526276] mb-1">
             Diagnosis
           </label>
           <DictationInput
@@ -5734,7 +6425,7 @@ function ReviewAndDispatch({
             )}
         </div>
         <div>
-          <label className="block text-[11px] font-bold uppercase tracking-wide text-[#94A3B8] mb-1">
+          <label className="block text-[11px] font-bold uppercase tracking-wide text-[#526276] mb-1">
             Advice
           </label>
           <DictationTextarea
@@ -5771,7 +6462,7 @@ function ReviewAndDispatch({
             <h3 className="text-[13px] font-bold text-gray-900">
               Consultation note
             </h3>
-            <span className="text-[10.5px] font-mono text-[#94A3B8]">
+            <span className="text-[11.5px] font-mono text-[#526276]">
               {voiceSummary.durationFormatted} · {voiceSummary.language} ·{" "}
               {voiceSummary.turnCount} exchanges
             </span>
@@ -5779,7 +6470,7 @@ function ReviewAndDispatch({
           <p className="px-4 py-3 text-[12.5px] text-[#475569] leading-relaxed">
             {voiceSummary.narrative}
           </p>
-          <p className="px-4 pb-3 text-[11px] text-[#94A3B8]">
+          <p className="px-4 pb-3 text-[11px] text-[#526276]">
             Filed with this visit. The orders below come from the prescription
             sheet, not from the recording.
           </p>
@@ -5821,11 +6512,15 @@ function ReviewAndDispatch({
             }
             onDispatch()
           }}
-          sending={false}
+          sending={dispatchBusy}
           alreadySent={alreadyDispatched}
+          aiReview={aiReview}
         />
       ) : (
-        safetyPanel
+        <>
+          {safetyPanel}
+          {aiReview}
+        </>
       )}
 
       {/* Medicines -> pharmacy */}
@@ -5854,13 +6549,13 @@ function ReviewAndDispatch({
         </div>
 
         {medications.length === 0 ? (
-          <p className="px-4 py-6 text-center text-[12px] text-[#94A3B8]">
+          <p className="px-4 py-6 text-center text-[12px] text-[#526276]">
             No medicines on this sheet.
           </p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-[12px]">
-              <thead className="bg-[#F8FAFC] text-[10.5px] uppercase tracking-wide text-[#94A3B8]">
+              <thead className="bg-[#F8FAFC] text-[11.5px] uppercase tracking-wide text-[#526276]">
                 <tr>
                   {[
                     "Medicine",
@@ -5915,6 +6610,14 @@ function ReviewAndDispatch({
                           placeholder="e.g. Paracetamol or par 650"
                           className={`${cell} font-semibold text-gray-900`}
                         />
+                        {!pharmacySent && (
+                          <StockBadge
+                            name={medication.name}
+                            strength={medication.strength}
+                            quantity={medication.quantity}
+                            onPick={(name) => update("name", name)}
+                          />
+                        )}
                       </td>
                       <td className="px-3 py-1.5 w-24">
                         <input
@@ -6045,13 +6748,13 @@ function ReviewAndDispatch({
             ))}
           </datalist>
           {labTests.length === 0 ? (
-            <p className="px-4 py-6 text-center text-[12px] text-[#94A3B8]">
+            <p className="px-4 py-6 text-center text-[12px] text-[#526276]">
               No investigations on this sheet.
             </p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-[12px]">
-                <thead className="bg-[#F8FAFC] text-[10.5px] uppercase tracking-wide text-[#94A3B8]">
+                <thead className="bg-[#F8FAFC] text-[11.5px] uppercase tracking-wide text-[#526276]">
                   <tr>
                     {["Investigation", "Category", "Price", "Urgency", "Order Status", ""].map(
                       (header) => (
@@ -6221,6 +6924,7 @@ function ReviewAndDispatch({
                 : undefined
             }
             onSend={() => onDispatch({ pharmacy: true, lab: false })}
+            busy={dispatchBusy}
           />
           <DispatchHalf
             title="Investigations"
@@ -6237,6 +6941,7 @@ function ReviewAndDispatch({
                 : undefined
             }
             onSend={() => onDispatch({ pharmacy: false, lab: true })}
+            busy={dispatchBusy}
           />
         </div>
 
@@ -6254,7 +6959,7 @@ function ReviewAndDispatch({
                 </Btn>
               )}
             {canDispatch ? (
-              <Btn variant="primary" size="sm" onClick={() => onDispatch()}>
+              <Btn variant="primary" size="sm" disabled={dispatchBusy} onClick={() => onDispatch()}>
                 {pending.pharmacy && pending.lab ? "Send both →" : "Send all pending →"}
               </Btn>
             ) : !canDispatch ? (
@@ -6265,7 +6970,7 @@ function ReviewAndDispatch({
                   ✓ Everything on this sheet has been sent
                 </span>
               ) : (
-                <span className="text-[12px] text-[#94A3B8]">
+                <span className="text-[12px] text-[#526276]">
                   Nothing to send yet — add a medicine or an investigation
                   above.
                 </span>
@@ -6327,9 +7032,74 @@ function ReviewAndDispatch({
           </ul>
         </div>
       )}
+
+      {/* Always in reach: where the orders stand and the buttons that send them. */}
+      <div className="sticky bottom-0 z-30 -mx-1 border-t border-[#CBD5E1] bg-white/95 px-4 py-2.5 shadow-[0_-4px_12px_rgba(15,23,42,0.08)] backdrop-blur flex flex-wrap items-center gap-2" role="region" aria-label="Send orders">
+        <Btn variant="outline" size="sm" onClick={onBackToSheet}>← Sheet</Btn>
+        <button type="button" onClick={() => document.querySelector('[data-testid="ai-case-review"]')?.scrollIntoView({ behavior: "smooth", block: "start" })} className="h-8 px-3 rounded-lg border border-[#C4B5FD] bg-white text-[12px] font-bold text-[#5B21B6] cursor-pointer">SmartRx review ↑</button>
+        <span className="text-[11.5px] text-[#475569]">
+          {authorisation ? (authorisation.medicines.state === "blocked" || authorisation.investigations.state === "blocked" ? "⚠ Something must be settled first" : authorisation.medicines.state === "checking" ? "… Safety check running" : "✓ Nothing is stopping you") : ""}
+        </span>
+        <span className="ml-auto flex flex-wrap gap-2">
+          <Btn variant="outline" size="sm" disabled={dispatchBusy || !pending.pharmacy || authorisation?.medicines.state === "blocked" || authorisation?.medicines.state === "checking"} onClick={() => onDispatch({ pharmacy: true, lab: false })}>Send medicines</Btn>
+          <Btn variant="outline" size="sm" disabled={dispatchBusy || !pending.lab || authorisation?.investigations.state === "blocked"} onClick={() => onDispatch({ pharmacy: false, lab: true })}>Send investigations</Btn>
+          <Btn variant="primary" size="sm" disabled={dispatchBusy || !canDispatch || authorisation?.medicines.state === "blocked" || authorisation?.medicines.state === "checking" || authorisation?.investigations.state === "blocked"} onClick={() => onDispatch()}>{pending.pharmacy && pending.lab ? "Send both →" : "Send all pending →"}</Btn>
+        </span>
+      </div>
     </div>
   )
 }
+
+const STOCK_STYLE: Record<StockKind, string> = {
+  in_stock: "bg-[#DCFCE7] text-[#166534]",
+  low: "bg-[#FEF3C7] text-[#92400E]",
+  out_of_stock: "bg-[#FEE2E2] text-[#991B1B]",
+  unclassified: "bg-[#F1F5F9] text-[#475569]",
+  unknown: "",
+}
+
+/** Pharmacy stock for one prescribed medicine, with one-click close names when it is missing or unclassified. Information only. */
+const StockBadge = React.memo(function StockBadge({
+  name,
+  strength,
+  quantity,
+  onPick,
+}: {
+  name: string
+  strength?: string
+  quantity: number
+  onPick: (name: string) => void
+}) {
+  const status = useMemo(() => {
+    if (!name.trim()) return null
+    const query = strength && !name.includes(strength) ? `${name} ${strength}` : name
+    return stockStatusFor(
+      findMatchingMedicine({ medicineName: query, strength }, PharmacyDatabase.getMedicines(), PharmacyDatabase.getBatches()),
+      quantity,
+    )
+  }, [name, strength, quantity])
+  if (!status || status.kind === "unknown" || status.kind === "in_stock") {
+    return status?.kind === "in_stock" ? (
+      <span className={`mt-0.5 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${STOCK_STYLE.in_stock}`}>{status.label}</span>
+    ) : null
+  }
+  return (
+    <div className="mt-0.5 flex flex-wrap items-center gap-1">
+      <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${STOCK_STYLE[status.kind]}`}>{status.label}</span>
+      {status.suggestions.length > 0 && <span className="text-[10px] text-[#64748B]">Use:</span>}
+      {status.suggestions.map((sugg) => (
+        <button
+          key={sugg}
+          type="button"
+          onClick={() => onPick(sugg)}
+          className="rounded border border-[#CBD5E1] bg-white px-1.5 py-0.5 text-[10px] font-semibold text-[#1E3A8A] hover:bg-[#EFF6FF] cursor-pointer"
+        >
+          {sugg}
+        </button>
+      ))}
+    </div>
+  )
+})
 
 /** One destination on the review screen: what it gets, whether it has it yet. */
 function DispatchHalf({
@@ -6343,6 +7113,7 @@ function DispatchHalf({
   emptyLabel,
   note,
   onSend,
+  busy,
 }: {
   title: string
   destination: string
@@ -6354,6 +7125,7 @@ function DispatchHalf({
   emptyLabel: string
   note?: string
   onSend: () => void
+  busy?: boolean
 }) {
   const palette =
     tone === "emerald"
@@ -6367,7 +7139,7 @@ function DispatchHalf({
           {title}
         </span>
         <span
-          className={`text-[10px] font-mono font-bold px-1.5 rounded-full ${palette.pill}`}
+          className={`text-[11px] font-mono font-bold px-1.5 rounded-full ${palette.pill}`}
         >
           {count}
         </span>
@@ -6391,12 +7163,12 @@ function DispatchHalf({
         </div>
       ) : pending ? (
         <div className="mt-auto pt-1">
-          <Btn variant="primary" size="sm" onClick={onSend}>
+          <Btn variant="primary" size="sm" disabled={busy} onClick={onSend}>
             Send to {destination.split(" → ")[0].toLowerCase()} →
           </Btn>
         </div>
       ) : (
-        <p className="text-[11.5px] text-[#94A3B8] italic mt-auto pt-1">
+        <p className="text-[11.5px] text-[#526276] italic mt-auto pt-1">
           {emptyLabel}
         </p>
       )}

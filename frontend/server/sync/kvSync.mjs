@@ -54,7 +54,10 @@ export function createKvSync({ file }) {
   const authCache = new Map()
   // The signed-in user's profile (type, permissions) from the auth service, cached for a minute; null = not signed in.
   async function sessionProfile(req) {
-    if (!REQUIRE_AUTH) return { user_type: "admin" }
+    if (!REQUIRE_AUTH) {
+      if (process.env.APP_ENV === "production") return null
+      return { user_type: "admin" }
+    }
     const m = (req.headers.cookie || "").match(new RegExp(`(?:^|;\\s*)${SESSION_COOKIE}=([^;]+)`))
     if (!m) return null
     const token = m[1]

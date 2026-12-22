@@ -2,7 +2,7 @@ import { helplineText } from "../services/hospitalContacts"
 import React, { useState } from "react"
 import { opRegistrationFee, opConsultationFee } from "../services/opFees"
 import { PriceMaster } from "../services/priceMaster"
-import { db, DBOPEncounter, hasRecordedVitals } from "../services/db"
+import { db, DBOPEncounter, hasRecordedVitals, isHeldForPayment } from "../services/db"
 import { DoctorPortalDatabase } from "../services/doctorPortalDb"
 import { encounterArrivalMs } from "../services/encounterTime"
 import { BillingDatabase, RadiologyStudyRecord } from "../services/billingDb"
@@ -405,7 +405,7 @@ export default function PatientJourneyModal({
             </span>
             <span className="text-[11px] text-gray-600 block">
               {liveEncounter.assignedDoctor || "Attending Physician"} ·{" "}
-              {liveEncounter.room || "Room 101"}
+              {liveEncounter.room || ""}
             </span>
           </div>
 
@@ -739,7 +739,10 @@ export default function PatientJourneyModal({
                             <button
                               type="button"
                               onClick={() => {
-                                db.callToNurseStation(liveEncounter.id, "Patient Journey")
+                                if (isHeldForPayment(db.callToNurseStation(liveEncounter.id, "Patient Journey"))) {
+                                  toast.error("Consultation fee not paid yet. Collect it at Billing before calling this patient.")
+                                  return
+                                }
                                 notifyPatientCalledToNurse(liveEncounter, "OP Nurse Station", "Room 102")
                                 toast.success(`Patient ${liveEncounter.patientName} called to Nurse Station!`)
                               }}
@@ -1300,7 +1303,7 @@ export default function PatientJourneyModal({
                             <strong className="font-mono text-gray-800">
                               {pastEnc.opNumber}
                             </strong>{" "}
-                            · Room: {pastEnc.room || "Room 101"}
+                            · Room: {pastEnc.room || ""}
                           </span>
                         </div>
 

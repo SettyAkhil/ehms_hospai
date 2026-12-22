@@ -102,7 +102,7 @@ export function getAllDoctorAccounts(): DoctorAccount[] {
       username: (d.username || d.id.toLowerCase().replace(/[^a-z0-9]/g, "")).toLowerCase(),
       name: docName.startsWith("Dr.") ? docName : `Dr. ${docName || d.id}`,
       specialty: d.specialty || "General Medicine",
-      room: d.room || "Room 101",
+      room: d.room || "",
       staffId: d.staffId || d.id,
       qualification: d.qualification || "Consultant Physician",
     })
@@ -139,7 +139,7 @@ export function getAllDoctorAccounts(): DoctorAccount[] {
         username: userKey,
         name: docName.startsWith("Dr.") ? docName : `Dr. ${docName || u.username}`,
         specialty: u.department || "General Medicine",
-        room: "Room 101",
+        room: "",
         staffId: u.staffId || u.id,
         qualification: "Consultant Physician",
       })
@@ -204,7 +204,7 @@ export function doesDoctorMatchEncounter(
 export function getDoctorById(doctorId?: string | null): DoctorAccount | undefined {
   const dynamicAccounts = getAllDoctorAccounts()
   if (!doctorId || !doctorId.trim()) {
-    return dynamicAccounts[0] || undefined
+    return undefined
   }
 
   const tid = doctorId.trim()
@@ -258,7 +258,7 @@ export function getDoctorById(doctorId?: string | null): DoctorAccount | undefin
           username: matchedUser.username.toLowerCase(),
           name: docName.startsWith("Dr.") ? docName : `Dr. ${docName || matchedUser.username}`,
           specialty: userSpecialty,
-          room: "Room 101",
+          room: "",
           staffId: matchedUser.staffId || matchedUser.id,
           qualification: "Consultant Physician",
         }
@@ -275,13 +275,13 @@ export function getDoctorById(doctorId?: string | null): DoctorAccount | undefin
       username: tid.toLowerCase().replace(/[^a-z0-9]/g, ""),
       name: displayName,
       specialty: "General Medicine",
-      room: "Room 101",
+      room: "",
       staffId: tid,
       qualification: "Consultant Physician",
     }
   }
 
-  return dynamicAccounts[0] || undefined
+  return undefined
 }
 
 export function getDoctorByName(
@@ -335,7 +335,7 @@ export function getDoctorByName(
           username: matchedUser.username.toLowerCase(),
           name: docName.startsWith("Dr.") ? docName : `Dr. ${docName}`,
           specialty: matchedUser.department || "General Medicine",
-          room: "Room 101",
+          room: "",
           staffId: matchedUser.staffId || matchedUser.id,
           qualification: "Consultant Physician",
         }
@@ -442,7 +442,7 @@ export function resolveDoctorAccount(hint?: {
           username: matchedUser.username.toLowerCase(),
           name: docName.startsWith("Dr.") ? docName : `Dr. ${docName}`,
           specialty: hintSpecialty || matchedUser.department || "General Medicine",
-          room: hint.room || "Room 101",
+          room: hint.room || "",
           staffId: matchedUser.staffId || matchedUser.id,
           qualification: hint.qualification || "Consultant Physician",
         }
@@ -465,7 +465,7 @@ export function resolveDoctorAccount(hint?: {
       username: (cleanUsername || id).toLowerCase(),
       name: displayName,
       specialty: hintSpecialty || "General Medicine",
-      room: hint.room || "Room 101",
+      room: hint.room || "",
       staffId: cleanDocId || id,
       qualification: hint.qualification || "Consultant Physician",
     }
@@ -735,6 +735,7 @@ export class DoctorPortalDatabase {
     includeClosed = false,
   ): DoctorNotification[] {
     const doctor = getDoctorById(doctorId)
+    if (!doctor) return []
     const encounters = db.getEncounters()
     const readIds = new Set(this.getReadIds())
 
@@ -780,6 +781,7 @@ export class DoctorPortalDatabase {
    */
   static getUnassigned(doctorId: string): DoctorNotification[] {
     const doctor = getDoctorById(doctorId)
+    if (!doctor) return []
     const encounters = db.getEncounters()
     const readIds = new Set(this.getReadIds())
 
@@ -844,6 +846,8 @@ export class DoctorPortalDatabase {
     message: string
   } {
     const doctor = getDoctorById(doctorId)
+    if (!doctor)
+      return { ok: false, message: "Doctor account not found." }
     const encounter = db.getEncounters().find((e) => e.id === encounterId)
     if (!encounter)
       return { ok: false, message: "That visit no longer exists." }

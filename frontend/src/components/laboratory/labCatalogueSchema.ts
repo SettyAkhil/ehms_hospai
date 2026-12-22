@@ -653,9 +653,9 @@ export const LAB_CATALOGUE: LabModule[] = [
             price: 0,
             turnaroundTime: "48 Hours",
             parameters: [
-              { id: "gram_smear", name: "Direct Gram Smear", inputType: "text", defaultValue: "Pus cells present; Gram negative bacilli observed." },
-              { id: "culture_growth", name: "Culture Growth", inputType: "text", defaultValue: "Klebsiella pneumoniae (> 10^5 CFU/mL)" },
-              { id: "sensitivity", name: "Antibiotic Sensitivity", inputType: "text", defaultValue: "Sensitive: Meropenem, Amikacin, Colistin. Resistant: Ceftriaxone, Ciprofloxacin." },
+              { id: "gram_smear", name: "Direct Gram Smear", inputType: "text" },
+              { id: "culture_growth", name: "Culture Growth", inputType: "text" },
+              { id: "sensitivity", name: "Antibiotic Sensitivity", inputType: "text" },
             ],
           },
           {
@@ -3479,11 +3479,11 @@ export const LAB_CATALOGUE: LabModule[] = [
             price: 0,
             turnaroundTime: "3 Hours",
             parameters: [
-              { id: "cbc", name: "Hemoglobin & Platelet Count", inputType: "text", defaultValue: "Hb: 13.5 g/dL, Platelets: 2.2 L/µL" },
-              { id: "bg", name: "Blood Grouping", inputType: "text", defaultValue: "B Positive" },
-              { id: "bt_ct", name: "Bleeding Time & Clotting Time", inputType: "text", defaultValue: "BT: 2m 30s, CT: 5m 45s" },
-              { id: "sugar", name: "Random Blood Sugar", inputType: "text", defaultValue: "92 mg/dL" },
-              { id: "viral", name: "HIV & HBsAg Screen", inputType: "text", defaultValue: "Both Non-Reactive" },
+              { id: "cbc", name: "Hemoglobin & Platelet Count", inputType: "text" },
+              { id: "bg", name: "Blood Grouping", inputType: "text" },
+              { id: "bt_ct", name: "Bleeding Time & Clotting Time", inputType: "text" },
+              { id: "sugar", name: "Random Blood Sugar", inputType: "text" },
+              { id: "viral", name: "HIV & HBsAg Screen", inputType: "text" },
             ],
           },
           {

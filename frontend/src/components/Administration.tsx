@@ -35,6 +35,30 @@ import {
 } from "../services/diagnosticTariffDb"
 import { AdminCredentialsModal } from "./AdminCredentialsModal"
 
+function generateSecurePassword(length = 14): string {
+  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+  const lower = "abcdefghijkmnopqrstuvwxyz"
+  const digits = "23456789"
+  const symbols = "@#$%&*!"
+  const all = upper + lower + digits + symbols
+  const buf = new Uint32Array(length)
+  crypto.getRandomValues(buf)
+  const chars = [
+    upper[buf[0] % upper.length],
+    lower[buf[1] % lower.length],
+    digits[buf[2] % digits.length],
+    symbols[buf[3] % symbols.length],
+  ]
+  for (let i = 4; i < length; i++) {
+    chars.push(all[buf[i] % all.length])
+  }
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = buf[i] % (i + 1)
+    ;[chars[i], chars[j]] = [chars[j], chars[i]]
+  }
+  return chars.join("")
+}
+
 const WIPE_DEPARTMENT_OPTIONS: Array<{
   id: string
   label: string
@@ -575,7 +599,7 @@ export default function Administration({
   }>({
     specialty: "General Medicine",
     qualification: "MBBS, MD",
-    room: "Room 101",
+    room: "",
     consultationFee: 0,
   })
   const [resetPassUser, setResetPassUser] = useState<AppUser | null>(null)
@@ -1785,7 +1809,7 @@ export default function Administration({
           roleId: userToSave.roleId,
           specialty: userDoctorDetails.specialty || userToSave.department || "General Medicine",
           qualification: userDoctorDetails.qualification || "M.B.B.S.",
-          room: userDoctorDetails.room || "Room 101",
+          room: userDoctorDetails.room || "",
           consultationFee: userDoctorDetails.consultationFee || 500,
           section: "Main",
           verified: userToSave.status === "Active",
@@ -1963,14 +1987,14 @@ export default function Administration({
     setEditingDoctor({
       id: nextId,
       name: "",
-      qualification: "M.B.B.S.",
+      qualification: "",
       specialty: "General Medicine",
       section: "Main",
       verified: true,
       username: "",
       roleId: "ROLE_DOCTOR",
       password: "",
-      room: `Room ${200 + (nextNum % 50)}`,
+      room: "",
       staffId: nextId,
       consultationFee: 0,
     })
@@ -2034,8 +2058,8 @@ export default function Administration({
       name: trimmedName,
       staffId: docStaffId,
       specialty: editingDoctor.specialty?.trim() || "General Medicine",
-      qualification: editingDoctor.qualification?.trim() || "M.B.B.S.",
-      room: editingDoctor.room?.trim() || "Room 101",
+      qualification: editingDoctor.qualification?.trim() || "",
+      room: editingDoctor.room?.trim() || "",
       section: editingDoctor.section || "Main",
       verified: editingDoctor.verified !== undefined ? editingDoctor.verified : true,
       consultationFee:
@@ -2910,7 +2934,7 @@ export default function Administration({
                 {(tariffDepartmentFilter === "Radiology" ||
                   RADIOLOGY_MODALITIES.includes(tariffDepartmentFilter as any)) && (
                   <div className="flex items-center gap-1.5 flex-wrap pt-2 pb-1 text-[11px] border-t border-purple-100 bg-purple-50/50 p-2.5 rounded-xs">
-                    <span className="text-purple-900 font-bold uppercase tracking-wider text-[10px] mr-1 flex items-center gap-1">
+                    <span className="text-purple-900 font-bold uppercase tracking-wider text-[11px] mr-1 flex items-center gap-1">
                       <span>⚡</span> Modalities:
                     </span>
                     <button
@@ -2926,7 +2950,7 @@ export default function Administration({
                     >
                       <span>All Modalities</span>
                       <span
-                        className={`px-1 py-0.2 rounded text-[9.5px] ${
+                        className={`px-1 py-0.2 rounded text-[11px] ${
                           tariffDepartmentFilter === "Radiology"
                             ? "bg-white/20 text-white"
                             : "bg-purple-100 text-purple-800"
@@ -2953,7 +2977,7 @@ export default function Administration({
                         >
                           <span>{mod}</span>
                           <span
-                            className={`px-1 py-0.2 rounded text-[9.5px] ${
+                            className={`px-1 py-0.2 rounded text-[11px] ${
                               isSelected
                                 ? "bg-white/20 text-white"
                                 : "bg-slate-100 text-slate-600"
@@ -3013,12 +3037,12 @@ export default function Administration({
                               <div className="font-bold text-[#0F172A] text-[13px]">{item.name}</div>
                               <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
                                 {item.variantProtocol && (
-                                  <span className="text-[10px] bg-slate-100 text-slate-700 px-1.5 py-0.2 border border-slate-200 rounded font-medium">
+                                  <span className="text-[11px] bg-slate-100 text-slate-700 px-1.5 py-0.2 border border-slate-200 rounded font-medium">
                                     {item.variantProtocol}
                                   </span>
                                 )}
                                 {item.aliases && item.aliases.length > 0 && (
-                                  <span className="text-[10.5px] text-slate-500 italic">
+                                  <span className="text-[11.5px] text-slate-500 italic">
                                     Alias: {item.aliases.join(", ")}
                                   </span>
                                 )}
@@ -3028,7 +3052,7 @@ export default function Administration({
                             {/* Modality */}
                             <td className="py-2.5 px-3">
                               <span
-                                className={`text-[10.5px] font-bold px-2 py-0.5 border rounded ${
+                                className={`text-[11.5px] font-bold px-2 py-0.5 border rounded ${
                                   modality === "Laboratory"
                                     ? "bg-blue-50 text-[#1B4FD8] border-blue-200"
                                     : modality === "X-Ray"
@@ -3067,7 +3091,7 @@ export default function Administration({
 
                             {/* Hospital Availability */}
                             <td className="py-2.5 px-2 text-center">
-                              <span className="inline-flex items-center gap-1 text-[10.5px] font-bold px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded">
+                              <span className="inline-flex items-center gap-1 text-[11.5px] font-bold px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded">
                                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
                                 {item.hospitalAvailability || "Enabled"}
                               </span>
@@ -3168,7 +3192,7 @@ export default function Administration({
                   Showing <strong>{filteredTariffs.length}</strong> of <strong>{tariffs.length}</strong> total diagnostic rate card entries (184 Laboratory, 173 Radiology)
                 </span>
                 <span>
-                  Press <kbd className="bg-white border border-[#CBD5E1] px-1 py-0.5 text-[10px] font-mono font-bold">Enter</kbd> to save price edits
+                  Press <kbd className="bg-white border border-[#CBD5E1] px-1 py-0.5 text-[11px] font-mono font-bold">Enter</kbd> to save price edits
                 </span>
               </div>
             </div>
@@ -3445,7 +3469,7 @@ export default function Administration({
                                 )}
                               </div>
                               <div className="mt-0.5">
-                                <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
+                                <span className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
                                   🛡️ {roles.find((r) => r.id === (d.roleId || "ROLE_DOCTOR"))?.name || "Doctor"}
                                 </span>
                               </div>
@@ -3453,7 +3477,7 @@ export default function Administration({
 
                             <td className="px-4 py-3">
                               <span
-                                className={`text-[10.5px] font-bold uppercase px-2 py-0.5 ${
+                                className={`text-[11.5px] font-bold uppercase px-2 py-0.5 ${
                                   d.verified
                                     ? "bg-[#DCFCE7] text-[#15803D] border border-emerald-200"
                                     : "bg-[#FEF3C7] text-[#92400E] border border-amber-200"
@@ -3626,7 +3650,7 @@ export default function Administration({
                 <div>
                   <div className="font-bold text-[#0F172A] flex items-center gap-2">
                     <span>System Administrator Master Account</span>
-                    <span className="text-[10.5px] bg-blue-100 text-[#1B4FD8] font-bold px-2 py-0.5 rounded-full">
+                    <span className="text-[11.5px] bg-blue-100 text-[#1B4FD8] font-bold px-2 py-0.5 rounded-full">
                       Root Governance
                     </span>
                   </div>
@@ -3752,11 +3776,11 @@ export default function Administration({
                                 {userRole?.name || u.roleId}
                               </span>
                               {u.customModules && u.customModules.length > 0 ? (
-                                <span className="text-[10px] bg-amber-50 text-amber-800 border border-amber-300 px-1.5 py-0.5 font-bold" title={u.customModules.join(", ")}>
+                                <span className="text-[11px] bg-amber-50 text-amber-800 border border-amber-300 px-1.5 py-0.5 font-bold" title={u.customModules.join(", ")}>
                                   ⚡ Custom: {u.customModules.length} depts
                                 </span>
                               ) : (
-                                <span className="text-[10px] text-[#64748B]">Role default ({deptCount} depts)</span>
+                                <span className="text-[11px] text-[#64748B]">Role default ({deptCount} depts)</span>
                               )}
                             </div>
                           </td>
@@ -3793,14 +3817,14 @@ export default function Administration({
                                     setUserDoctorDetails({
                                       specialty: matchedDoc.specialty || u.department || "General Medicine",
                                       qualification: matchedDoc.qualification || "MBBS, MD",
-                                      room: matchedDoc.room || "Room 101",
+                                      room: matchedDoc.room || "",
                                       consultationFee: matchedDoc.consultationFee ?? 0,
                                     })
                                   } else {
                                     setUserDoctorDetails({
                                       specialty: u.department || "General Medicine",
                                       qualification: "MBBS, MD",
-                                      room: "Room 101",
+                                      room: "",
                                       consultationFee: 0,
                                     })
                                   }
@@ -3826,6 +3850,26 @@ export default function Administration({
                                 className="text-[12px] bg-white hover:bg-amber-50 text-amber-700 border border-amber-300 px-2.5 py-1 font-semibold cursor-pointer"
                               >
                                 🔑 Reset
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (!window.confirm(`Reset two-factor authentication (MFA) for @${u.username}?`)) return
+                                  try {
+                                    await apiFetch("/api/auth/mfa/disable", {
+                                      method: "POST",
+                                      body: JSON.stringify({ user_id: Number(u.id) || u.id }),
+                                    })
+                                    toast.success(`MFA reset for @${u.username}.`)
+                                  } catch (err: any) {
+                                    toast.error(err?.message || "Failed to reset MFA")
+                                  }
+                                }}
+                                title="Reset two-factor authentication for this user"
+                                className="text-[12px] bg-white hover:bg-blue-50 text-blue-700 border border-blue-200 px-2 py-1 font-semibold cursor-pointer"
+                              >
+                                🛡️ MFA
                               </button>
 
                               <button
@@ -3945,7 +3989,7 @@ export default function Administration({
                       <div className="min-w-0 flex-1 pr-2">
                         <div className="flex items-center gap-2 mb-1">
                           <span
-                            className={`w-6 h-6 rounded flex items-center justify-center font-bold text-[10px] shrink-0 ${
+                            className={`w-6 h-6 rounded flex items-center justify-center font-bold text-[11px] shrink-0 ${
                               isProtected
                                 ? "bg-purple-100 text-purple-700 border border-purple-200"
                                 : isSelected
@@ -3965,17 +4009,17 @@ export default function Administration({
                         </div>
                         <div className="flex items-center gap-1.5 flex-wrap ml-8">
                           {isProtected && (
-                            <span className="text-[9.5px] bg-purple-50 text-purple-700 px-1.5 py-0.2 border border-purple-200 font-mono font-bold">
+                            <span className="text-[11px] bg-purple-50 text-purple-700 px-1.5 py-0.2 border border-purple-200 font-mono font-bold">
                               SYSTEM
                             </span>
                           )}
                           {role.isSystem && !isProtected && (
-                            <span className="text-[9.5px] bg-blue-50 text-blue-700 px-1.5 py-0.2 border border-blue-200 font-mono">
+                            <span className="text-[11px] bg-blue-50 text-blue-700 px-1.5 py-0.2 border border-blue-200 font-mono">
                               TEMPLATE
                             </span>
                           )}
                           {role.status === "Inactive" && (
-                            <span className="text-[9.5px] bg-amber-50 text-amber-700 px-1.5 py-0.2 border border-amber-200 font-mono">
+                            <span className="text-[11px] bg-amber-50 text-amber-700 px-1.5 py-0.2 border border-amber-200 font-mono">
                               INACTIVE
                             </span>
                           )}
@@ -4032,7 +4076,7 @@ export default function Administration({
                           {selectedRole.id}
                         </span>
                         <span
-                          className={`text-[10.5px] font-bold px-2 py-0.5 border rounded-xs ${
+                          className={`text-[11.5px] font-bold px-2 py-0.5 border rounded-xs ${
                             (selectedRole.status || "Active") === "Active"
                               ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                               : "bg-amber-50 text-amber-700 border-amber-200"
@@ -4221,7 +4265,7 @@ export default function Administration({
                                           <button
                                             onClick={() => selectAllCategoryModules(cat.modules)}
                                             disabled={selectedRoleIsProtected}
-                                            className="text-[10.5px] text-[#1B4FD8] hover:underline cursor-pointer"
+                                            className="text-[11.5px] text-[#1B4FD8] hover:underline cursor-pointer"
                                           >
                                             Select Category
                                           </button>
@@ -4229,7 +4273,7 @@ export default function Administration({
                                           <button
                                             onClick={() => clearCategoryModules(cat.modules)}
                                             disabled={selectedRoleIsProtected}
-                                            className="text-[10.5px] text-slate-500 hover:underline cursor-pointer"
+                                            className="text-[11.5px] text-slate-500 hover:underline cursor-pointer"
                                           >
                                             Clear Category
                                           </button>
@@ -4264,7 +4308,7 @@ export default function Administration({
                                               <div className="font-bold text-[#0F172A] flex items-center gap-2">
                                                 <span>{meta?.name || modKey}</span>
                                                 {hasAny && !isFullMaster && (
-                                                  <span className="text-[10px] font-semibold bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded">
+                                                  <span className="text-[11px] font-semibold bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded">
                                                     Customized
                                                   </span>
                                                 )}
@@ -4407,7 +4451,7 @@ export default function Administration({
                                               <span>{meta?.icon || "📦"}</span>
                                               <span>{meta?.name || modKey}</span>
                                               {isModuleEnabled && !isFullMaster && (
-                                                <span className="text-[10px] font-semibold bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded">
+                                                <span className="text-[11px] font-semibold bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded">
                                                   Customized
                                                 </span>
                                               )}
@@ -4544,7 +4588,7 @@ export default function Administration({
                                 {req.assignedRole}
                               </span>
                               <span
-                                className={`px-2 py-0.5 text-[10.5px] font-bold uppercase border inline-flex items-center gap-1 ${
+                                className={`px-2 py-0.5 text-[11.5px] font-bold uppercase border inline-flex items-center gap-1 ${
                                   isPending
                                     ? "bg-amber-50 text-amber-800 border-amber-200"
                                     : isApproved
@@ -4761,7 +4805,7 @@ export default function Administration({
                         <td className="px-4 py-3 whitespace-nowrap">
                           <div className="font-bold text-[#0F172A]">{log.username}</div>
                           {log.actorRole && (
-                            <div className="text-[10.5px] text-[#64748B]">{log.actorRole}</div>
+                            <div className="text-[11.5px] text-[#64748B]">{log.actorRole}</div>
                           )}
                         </td>
 
@@ -4774,7 +4818,7 @@ export default function Administration({
                         <td className="px-4 py-3 whitespace-nowrap">
                           <div className="text-[#334155] font-semibold">{log.module}</div>
                           {log.entityKey && (
-                            <div className="font-mono text-[10.5px] text-[#64748B]">#{log.entityKey}</div>
+                            <div className="font-mono text-[11.5px] text-[#64748B]">#{log.entityKey}</div>
                           )}
                         </td>
 
@@ -4784,7 +4828,7 @@ export default function Administration({
 
                         <td className="px-4 py-3 whitespace-nowrap">
                           <div className="font-mono text-[11.5px] text-[#0F172A]">{log.ipAddress || "—"}</div>
-                          <div className="text-[10.5px] text-[#64748B]">{log.device || "—"}</div>
+                          <div className="text-[11.5px] text-[#64748B]">{log.device || "—"}</div>
                         </td>
 
                         <td className="px-4 py-3 font-mono text-[11px] text-[#64748B] whitespace-nowrap">
@@ -5458,7 +5502,7 @@ export default function Administration({
                           type="button"
                           disabled={isWipingData}
                           onClick={() => setExpandedWipeDept(isExpanded ? null : dept.id)}
-                          className="shrink-0 rounded border border-slate-200 bg-white px-2 py-0.5 text-[10.5px] font-bold text-[#475569] hover:bg-slate-50 cursor-pointer"
+                          className="shrink-0 rounded border border-slate-200 bg-white px-2 py-0.5 text-[11.5px] font-bold text-[#475569] hover:bg-slate-50 cursor-pointer"
                         >
                           {selectedCount}/{subIds.length} {isExpanded ? "▴" : "▾"}
                         </button>
@@ -5556,6 +5600,8 @@ export default function Administration({
                   try {
                     await apiFetch("/api/admin/wipe-all-data", {
                       method: "POST",
+                      // A wipe touches many tables and can take well over the 3.5 s default; giving up early only hides that it ran.
+                      timeoutMs: 180000,
                       body: JSON.stringify({
                         departments: isFullWipe ? ["all"] : affectedDepts,
                         submodules: selectedWipeSubmodules,
@@ -5944,10 +5990,9 @@ export default function Administration({
                     <button
                       type="button"
                       onClick={() => {
-                        const rand = Math.floor(100 + Math.random() * 900)
                         setEditingDoctor({
                           ...editingDoctor,
-                          password: `Doctor@${rand}`,
+                          password: generateSecurePassword(),
                         })
                       }}
                       className="text-[11px] text-[#1B4FD8] hover:underline font-semibold cursor-pointer"
@@ -6089,7 +6134,7 @@ export default function Administration({
                     onClick={() =>
                       setCredentialsForm({
                         ...credentialsForm,
-                        password: `Pass#${Math.floor(1000 + Math.random() * 9000)}`,
+                        password: generateSecurePassword(),
                       })
                     }
                     className="text-[11px] font-semibold text-[#1B4FD8] hover:underline"
@@ -6482,7 +6527,7 @@ export default function Administration({
                     onClick={() =>
                       setEditingUser({
                         ...editingUser,
-                        password: `Hosp@${Math.floor(1000 + Math.random() * 9000)}`,
+                        password: generateSecurePassword(),
                       })
                     }
                     className="text-[11px] font-bold text-[#1B4FD8] hover:underline flex items-center gap-1 cursor-pointer"
@@ -6823,7 +6868,7 @@ export default function Administration({
                   <button
                     type="button"
                     onClick={() =>
-                      setNewPassInput(`Hosp@${Math.floor(1000 + Math.random() * 9000)}`)
+                      setNewPassInput(generateSecurePassword())
                     }
                     className="text-[11px] font-bold text-[#1B4FD8] hover:underline cursor-pointer"
                   >

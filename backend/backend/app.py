@@ -250,6 +250,14 @@ if os.getenv("APP_ENV", "").strip().lower() == "production":
         _problems.append("SESSION_COOKIE_SECURE must be true (serve the site over HTTPS)")
     if not os.getenv("DATABASE_URL", "").strip():
         _problems.append("DATABASE_URL must be set")
+    _enc_key = os.getenv("SETTINGS_ENCRYPTION_KEY", "").strip()
+    try:
+        from cryptography.fernet import Fernet as _ProdFernet
+        if not _enc_key:
+            raise ValueError("missing")
+        _ProdFernet(_enc_key.encode())
+    except Exception:
+        _problems.append("SETTINGS_ENCRYPTION_KEY must be a valid Fernet key")
     if _problems:
         raise RuntimeError("Refusing to start in production: " + "; ".join(_problems))
 
@@ -261,6 +269,12 @@ init_sentry()
 app = Flask(__name__)
 init_request_logging(app)
 register_openapi_route(app)
+
+from shared.logging_config import install_request_logging  # noqa: E402
+from shared.sentry_setup import init_sentry  # noqa: E402
+
+init_sentry()
+install_request_logging(app)
 
 
 @app.before_request
@@ -752,6 +766,44 @@ app.register_blueprint(patient360_bp)
 
 from modules.devices.routes import devices_bp
 app.register_blueprint(devices_bp)
+
+
+@app.get("/api/openapi.json")
+def openapi_spec():
+    """Generated OpenAPI 3.0 spec for external/admin integration routes (admin-only)."""
+    from shared.session_auth import require_permissions
+
+    @require_permissions("admin.settings.write")
+    def _build():
+        prefixes = ("/api/appointments", "/api/patients", "/api/billing", "/api/insurance", "/api/devices")
+        paths = {}
+        for rule in sorted(app.url_map.iter_rules(), key=lambda r: r.rule):
+            if not rule.rule.startswith(prefixes):
+                continue
+            methods = sorted(m for m in rule.methods if m not in ("HEAD", "OPTIONS"))
+            if not methods:
+                continue
+            path_item = paths.setdefault(rule.rule, {})
+            for method in methods:
+                tag = rule.rule.split("/")[2] if len(rule.rule.split("/")) > 2 else "api"
+                op = {
+                    "tags": [tag],
+                    "summary": rule.endpoint,
+                    "responses": {"200": {"description": "OK"}, "401": {"description": "Unauthorized"}},
+                }
+                if rule.rule in ("/api/patients", "/api/billing/invoices", "/api/billing/payments", "/api/pharmacy/sales") and method == "GET":
+                    op["parameters"] = [
+                        {"name": "limit", "in": "query", "schema": {"type": "integer", "default": 50, "maximum": 200}},
+                        {"name": "offset", "in": "query", "schema": {"type": "integer", "default": 0}},
+                    ]
+                path_item[method.lower()] = op
+        return jsonify({
+            "openapi": "3.0.3",
+            "info": {"title": "HospAI eHMS API", "version": "1.0.0"},
+            "paths": paths,
+        })
+
+    return _build()
 
 
 @app.errorhandler(DatabaseBusy)

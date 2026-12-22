@@ -49,7 +49,23 @@ def matches(option, diagnosis_text):
 
 def match_options(kb, diagnosis_text, limit=40):
     """Approved, cited options whose diagnosis matches, ordered first-line, alternative, adjunct, avoid."""
-    out = [o for o in kb.treatment_options if matches(o, diagnosis_text)]
+    from . import terminology
+
+    dx = terminology.map_diagnosis(diagnosis_text)
+    queries = [diagnosis_text]
+    if dx.status == "IDENTIFIED":
+        if dx.canonical_name and dx.canonical_name.lower() != (diagnosis_text or "").strip().lower():
+            queries.append(dx.canonical_name)
+        if dx.icd10_code:
+            queries.append(dx.icd10_code)
+    seen_keys = set()
+    out = []
+    for q in queries:
+        for o in kb.treatment_options:
+            key = o.get("id") or (o.get("diagnosis"), o.get("drug"), o.get("role"))
+            if key not in seen_keys and matches(o, q):
+                seen_keys.add(key)
+                out.append(o)
     out.sort(key=lambda o: (ROLE_ORDER.get(o["role"], 9), o["drug"].lower()))
     return out[:limit]
 

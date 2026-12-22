@@ -18,55 +18,29 @@ export default function SurgicalDischargeModal({
 }: SurgicalDischargeModalProps) {
   // Clinical discharge readiness checklist
   const [criteria, setCriteria] = useState({
-    afebrile: true,
-    oralDiet: true,
-    painManaged: true,
-    woundClean: true,
-    drainManaged: true,
-    ambulating: true,
-    labsReviewed: true,
+    afebrile: false,
+    oralDiet: false,
+    painManaged: false,
+    woundClean: false,
+    drainManaged: false,
+    ambulating: false,
+    labsReviewed: false,
   })
 
   const [dischargedBy, setDischargedBy] = useState(`Dr. ${surgicalCase.surgeon}`)
   const [dischargeType, setDischargeType] = useState<
     "Routine Discharge Home" | "Transferred to Step-Down Facility" | "Discharged on Request"
   >("Routine Discharge Home")
-  const [conditionAtDischarge, setConditionAtDischarge] = useState(
-    "Hemodynamically stable, afebrile, surgical incision clean and dry, walking independently, tolerating oral diet.",
-  )
-  const [sutureRemovalDate, setSutureRemovalDate] = useState("2026-10-08 (POD 8)")
-  const [followUpDate, setFollowUpDate] = useState("2026-10-08 at 10:00 AM (Surgical OPD)")
-  const [followUpClinic, setFollowUpClinic] = useState("General & Laparoscopic Surgery Outpatient Clinic")
-  const [woundCareInstructions, setWoundCareInstructions] = useState(
-    "Keep dressing dry and clean. Do not scrub or soak incision in bathtub. Avoid heavy lifting (> 5 kg) for 4 weeks.",
-  )
+  // Nothing here is pre-written: condition, dates, clinic, wound care and medicines are what the surgeon enters for this patient.
+  const [conditionAtDischarge, setConditionAtDischarge] = useState("")
+  const [sutureRemovalDate, setSutureRemovalDate] = useState("")
+  const [followUpDate, setFollowUpDate] = useState("")
+  const [followUpClinic, setFollowUpClinic] = useState("")
+  const [woundCareInstructions, setWoundCareInstructions] = useState("")
 
-  const [meds, setMeds] = useState([
-    {
-      drug: "Tab Cefuroxime Axetil",
-      dose: "500 mg",
-      route: "Oral",
-      frequency: "Twice daily (BD)",
-      duration: "5 days",
-      instructions: "Take after meals",
-    },
-    {
-      drug: "Tab Aceclofenac + Paracetamol",
-      dose: "100mg / 325mg",
-      route: "Oral",
-      frequency: "Twice daily (BD)",
-      duration: "3 days",
-      instructions: "Take after food with plenty of water",
-    },
-    {
-      drug: "Tab Pantoprazole",
-      dose: "40 mg",
-      route: "Oral",
-      frequency: "Once daily (OD)",
-      duration: "7 days",
-      instructions: "Take 30 mins before breakfast in the morning",
-    },
-  ])
+  const [meds, setMeds] = useState<
+    { drug: string; dose: string; route: string; frequency: string; duration: string; instructions: string }[]
+  >([])
 
   const warningSigns = [
     "High fever (> 101°F) or persistent chills",

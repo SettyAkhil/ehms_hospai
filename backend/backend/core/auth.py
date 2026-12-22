@@ -26,10 +26,15 @@ ADMIN_ROUTE_AUTH_COOKIE_NAME = os.getenv(
     "ADMIN_ROUTE_AUTH_COOKIE_NAME", "hospai_admin_route_auth"
 )
 ADMIN_ROUTE_AUTH_TTL_SECONDS = int(os.getenv("ADMIN_ROUTE_AUTH_TTL_SECONDS", "3600"))
+_EPHEMERAL_ADMIN_ROUTE_SECRET = os.urandom(32).hex()
 ADMIN_ROUTE_AUTH_SECRET = (
     os.getenv("ADMIN_ROUTE_AUTH_SECRET", "")
     or SESSION_PEPPER
-    or "hospai-admin-route-auth"
+    or (
+        ""
+        if os.getenv("APP_ENV", "").strip().lower() == "production"
+        else _EPHEMERAL_ADMIN_ROUTE_SECRET
+    )
 )
 
 USER_TYPES = ("admin", "normal")
@@ -370,6 +375,8 @@ def verify_admin_route_password(password: str) -> bool:
 
 
 def create_admin_route_auth_token() -> str:
+    if not ADMIN_ROUTE_AUTH_SECRET:
+        raise RuntimeError("ADMIN_ROUTE_AUTH_SECRET or SESSION_PEPPER must be set in production")
     nonce = secrets.token_urlsafe(18)
     expires_at = int(_now_utc().timestamp()) + ADMIN_ROUTE_AUTH_TTL_SECONDS
     payload = f"{nonce}:{expires_at}"
@@ -380,7 +387,7 @@ def create_admin_route_auth_token() -> str:
 
 
 def verify_admin_route_auth_token(token: Optional[str]) -> bool:
-    if not token or "." not in token:
+    if not ADMIN_ROUTE_AUTH_SECRET or not token or "." not in token:
         return False
     parts = token.split(".")
     if len(parts) != 3:
@@ -409,11 +416,7 @@ def normalize_user_type(
         return normalized
 
     normalized_access_role = (access_role or "").strip().lower()
-    if normalized_access_role in {"owner", "hr_manager"}:
-        return "admin"
-
-    normalized_legacy_role = (legacy_role or "").strip().lower()
-    if normalized_legacy_role == "employee":
+    if normalized_access_role == "owner":
         return "admin"
 
     return "normal"
@@ -808,6 +811,82 @@ def create_default_users():
     seed_initial_access_roles(hospital_id)
 
 
+import threading as _threading
+import time as _time
+
+LOGIN_LOCKOUT_MAX_ATTEMPTS = int(os.getenv("LOGIN_LOCKOUT_MAX_ATTEMPTS", "5") or 5)
+LOGIN_LOCKOUT_WINDOW_SECONDS = int(os.getenv("LOGIN_LOCKOUT_WINDOW_SECONDS", "900") or 900)
+LOGIN_LOCKOUT_DURATION_SECONDS = int(os.getenv("LOGIN_LOCKOUT_DURATION_SECONDS", "900") or 900)
+
+_LOCKOUT_LOCK = _threading.Lock()
+_LOCKOUT_STATE: dict[tuple[int, int], dict] = {}
+
+
+def _is_lockout_enabled() -> bool:
+    return os.getenv("LOGIN_LOCKOUT_ENABLED", "true").strip().lower() != "false"
+
+
+def _clear_all_lockouts() -> None:
+    """Test helper to reset in-memory lockout state."""
+    with _LOCKOUT_LOCK:
+        _LOCKOUT_STATE.clear()
+
+
+def _is_account_locked(hospital_id, user_id, now: float | None = None) -> bool:
+    if not _is_lockout_enabled() or user_id is None:
+        return False
+    now_ts = _time.time() if now is None else now
+    key = (int(hospital_id or 1), int(user_id))
+    with _LOCKOUT_LOCK:
+        entry = _LOCKOUT_STATE.get(key)
+        if not entry:
+            return False
+        locked_until = entry.get("locked_until") or 0.0
+        if locked_until > now_ts:
+            return True
+        if locked_until and locked_until <= now_ts:
+            _LOCKOUT_STATE.pop(key, None)
+        return False
+
+
+def _record_login_failure(hospital_id, user_id, username: str | None = None, now: float | None = None) -> bool:
+    if not _is_lockout_enabled() or user_id is None:
+        return False
+    now_ts = _time.time() if now is None else now
+    key = (int(hospital_id or 1), int(user_id))
+    newly_locked = False
+    with _LOCKOUT_LOCK:
+        entry = _LOCKOUT_STATE.get(key)
+        if not entry or (now_ts - entry["first_failure_at"]) > LOGIN_LOCKOUT_WINDOW_SECONDS:
+            entry = {"count": 0, "first_failure_at": now_ts, "locked_until": 0.0}
+        entry["count"] += 1
+        if entry["count"] >= LOGIN_LOCKOUT_MAX_ATTEMPTS and (entry.get("locked_until") or 0.0) <= now_ts:
+            entry["locked_until"] = now_ts + LOGIN_LOCKOUT_DURATION_SECONDS
+            newly_locked = True
+        _LOCKOUT_STATE[key] = entry
+    if newly_locked:
+        try:
+            from shared.audit import log_audit_event
+            log_audit_event(
+                "account_locked",
+                "auth",
+                str(user_id),
+                {"username": username or "", "attempts": entry["count"], "duration_sec": LOGIN_LOCKOUT_DURATION_SECONDS},
+                hospital_id=int(hospital_id or 1),
+            )
+        except Exception:
+            pass
+    return newly_locked
+
+
+def _clear_login_failures(hospital_id, user_id) -> None:
+    if user_id is None:
+        return
+    key = (int(hospital_id or 1), int(user_id))
+    with _LOCKOUT_LOCK:
+        _LOCKOUT_STATE.pop(key, None)
+
+
 def authenticate(
     username: str,
     password: str,
@@ -910,11 +989,23 @@ def authenticate(
         if user is None:
             # No candidate's password verified (or there is no candidate): never fall back to "the first
             # candidate", and never create an account here. Same work and same answer in both cases.
+            for row in ordered:
+                rmap = dict(row)
+                _record_login_failure(
+                    rmap.get("hospital_id") or scoped_hospital_id,
+                    rmap.get("id"),
+                    username=rmap.get("username") or clean_identifier,
+                )
             verify_password(password, _DUMMY_BCRYPT_HASH)
             return None
         if not user:
             return None
         user_map = dict(user)
+        _uid = user_map.get("id")
+        _uhosp = user_map.get("hospital_id") or scoped_hospital_id
+        if _is_account_locked(_uhosp, _uid):
+            return None
+        _clear_login_failures(_uhosp, _uid)
         is_admin = normalize_user_type(
             user_map.get("user_type"), user_map.get("access_role"), user_map.get("role")
         ) == "admin" or (user_map.get("username") or "").lower() == "admin"

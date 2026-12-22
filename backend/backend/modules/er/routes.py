@@ -666,8 +666,8 @@ def er_visit_lama_record(visit_id):
     close_result = close_er_visit(
         hospital_id=hospital_id,
         er_visit_id=visit_id,
-        total_amount=0.0,
-        consultation_fee=0.0,
+        total_amount=payload.get("total_amount"),
+        consultation_fee=payload.get("consultation_fee"),
         created_by=_current_username(),
     )
 

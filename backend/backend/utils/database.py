@@ -4890,9 +4890,8 @@ def create_appointment(data, hospital_id=None):
         # 1. Resolve Patient ID (Generate permanent UMR if missing)
         resolved_patient_id = (data.get("patient_id") or "").strip()
         patient_name = (data.get("patient_name") or "").strip()
-        patient_gender = (data.get("patient_gender") or data.get("gender") or "Male").strip().capitalize()
-        if patient_gender not in ("Male", "Female"):
-            patient_gender = "Other"
+        raw_gender = (data.get("patient_gender") or data.get("gender") or "").strip().capitalize()
+        patient_gender = raw_gender if raw_gender in ("Male", "Female", "Other") else ("Other" if raw_gender else "Unknown")
         patient_phone = (data.get("patient_phone") or data.get("phone") or "").strip()
         patient_age = data.get("patient_age") or data.get("age")
         if patient_age is not None:
@@ -13080,12 +13079,10 @@ def get_audit_logs(
         if hospital_id:
             clauses.append("hospital_id = ?")
             params.append(hospital_id)
-        clauses.append("actor_username NOT LIKE 'removed_%'")
-        clauses.append("LOWER(actor_username) NOT LIKE '%demo%'")
-        clauses.append("LOWER(actor_username) NOT LIKE '%parijatham%'")
-        clauses.append("LOWER(actor_username) NOT LIKE '%vikram%'")
-        clauses.append("LOWER(actor_username) NOT LIKE '%alex%'")
-        clauses.append("LOWER(actor_username) NOT LIKE '%manoj%'")
+        # A literal % in the SQL text breaks parameter substitution, so the pattern is a parameter. Nobody is excluded by name:
+        # an audit trail that hides real users' actions is not an audit trail.
+        clauses.append("COALESCE(actor_username, '') NOT LIKE ?")
+        params.append("removed_%")
         where_clause = f" WHERE {' AND '.join(clauses)}" if clauses else ""
         cursor.execute(
             f"""
