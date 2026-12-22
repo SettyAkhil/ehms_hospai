@@ -376,9 +376,9 @@ def v3_review_diagnostics(review_id):
     with get_connection(autocommit=True) as conn:
         cur = conn.cursor()
         cur.execute(
-            """SELECT session_id, status, rule_set_version, stages, created_at
+            """SELECT id::text, status, rule_set_version, stages, created_at
                FROM smartrx.ai_review_session
-               WHERE session_id = %s AND hospital_id = %s""",
+               WHERE id::text = %s AND hospital_id = %s""",
             (review_id[:64], hid),
         )
         row = cur.fetchone()
@@ -391,7 +391,7 @@ def v3_review_diagnostics(review_id):
                FROM smartrx.knowledge_retrieval_log
                WHERE hospital_id = %s OR hospital_id IS NULL
                ORDER BY created_at DESC LIMIT 20""",
-            (hid,),
+            (str(hid),),
         )
         logs = [
             {
@@ -469,22 +469,37 @@ def v3_validate_quantity():
     return jsonify({"authoritative": all_authoritative, "items": results})
 
 
-@smartrx_bp.route("/api/smartrx/patients/<patient_id>/facts", methods=["GET", "POST"])
+@smartrx_bp.route("/api/smartrx/patients/<patient_id>/facts", methods=["GET"])
 @require_permissions("patients.read")
 def v3_patient_facts(patient_id):
-    hid = current_hospital_id()
-    if request.method == "GET":
-        encounter_id = request.args.get("encounter_id")
-        with get_connection(autocommit=True) as conn:
-            cur = conn.cursor()
-            items = clinical_facts.get_encounter_facts(cur, hospital_id=hid, patient_id=patient_id, encounter_id=encounter_id)
-        return jsonify({"items": items})
+    hid = str(current_hospital_id())   # these tables keep the hospital id as text
+    encounter_id = request.args.get("encounter_id")
+    with get_connection(autocommit=True) as conn:
+        cur = conn.cursor()
+        items = clinical_facts.get_encounter_facts(cur, hospital_id=hid, patient_id=patient_id, encounter_id=encounter_id)
+    return jsonify({"items": items})
 
+
+@smartrx_bp.route("/api/smartrx/patients/<patient_id>/facts", methods=["POST"])
+@require_permissions("patients.clinical.write")
+def v3_record_patient_fact(patient_id):
+    from .routes import _patient_in_hospital, _verify_encounter_patient_ownership
+
+    hid = str(current_hospital_id())   # the fact tables keep the hospital id as text
     body = request.get_json(silent=True) or {}
     actor_id, actor_name = _actor()
     try:
         with get_connection() as conn:
             cur = conn.cursor()
+            if not _patient_in_hospital(cur, patient_id, hid):
+                return jsonify({"error": "Patient not found"}), 404
+            if not _verify_encounter_patient_ownership(cur, hid, patient_id, body.get("encounter_id")):
+                return jsonify({"error": "Encounter does not belong to selected patient"}), 409
+            if body.get("fact_uid"):
+                cur.execute("SELECT 1 FROM smartrx.clinical_fact_version WHERE fact_uid = %s AND hospital_id = %s AND patient_id <> %s LIMIT 1",
+                            (body["fact_uid"], hid, str(patient_id)))
+                if cur.fetchone():
+                    return jsonify({"error": "That fact belongs to a different patient"}), 409
             out = clinical_facts.reconcile_fact(
                 cur,
                 hospital_id=hid,
@@ -509,7 +524,7 @@ def v3_patient_facts(patient_id):
 @smartrx_bp.route("/api/smartrx/encounters/<encounter_id>/reconcile-identity", methods=["POST"])
 @require_permissions("patients.clinical.write")
 def v3_reconcile_encounter_identity(encounter_id):
-    hid = current_hospital_id()
+    hid = str(current_hospital_id())   # these tables keep the hospital id as text
     body = request.get_json(silent=True) or {}
     actor_id, actor_name = _actor()
     try:
@@ -535,7 +550,7 @@ def v3_reconcile_encounter_identity(encounter_id):
 @smartrx_bp.route("/api/smartrx/encounters/<encounter_id>/note-audit", methods=["GET"])
 @require_permissions("patients.read")
 def v3_note_audit(encounter_id):
-    hid = current_hospital_id()
+    hid = str(current_hospital_id())   # these tables keep the hospital id as text
     with get_connection(autocommit=True) as conn:
         cur = conn.cursor()
         cur.execute(

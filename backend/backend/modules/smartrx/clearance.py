@@ -57,15 +57,21 @@ def uncovered(evaluated, dispensed) -> list:
     return [d for d in dispensed if not any(_words(d) & k for k in known)]
 
 
-def issue(hospital_id, user_id, patient_id, evaluated=None, now=None) -> str:
+def visit_number(encounter_id):
+    """The server's own visit number from "ENC-12" or "12"; None for ids the server did not issue."""
+    match = re.fullmatch(r"(?:ENC-)?(\d{1,9})", str(encounter_id or "").strip())
+    return int(match.group(1)) if match else None
+
+
+def issue(hospital_id, user_id, patient_id, evaluated=None, encounter_id=None, now=None) -> str:
     names = [str(n)[:80] for n in (evaluated or [])][:60]
-    payload = {"h": hospital_id, "u": str(user_id or ""), "p": str(patient_id), "e": names,
+    payload = {"h": hospital_id, "u": str(user_id or ""), "p": str(patient_id), "e": names, "v": visit_number(encounter_id),
                "exp": int((now if now is not None else time.time()) + TOKEN_TTL_SECONDS)}
     raw = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode()
     return f"{raw}.{hmac.new(_secret(), raw.encode(), hashlib.sha256).hexdigest()}"
 
 
-def verify(token, hospital_id, user_id, patient_id, now=None):
+def verify(token, hospital_id, user_id, patient_id, now=None, visit=None):
     """Return (ok, reason, evaluated_names)."""
     if not token or not isinstance(token, str) or "." not in token:
         return False, "missing", []
@@ -80,4 +86,6 @@ def verify(token, hospital_id, user_id, patient_id, now=None):
         return False, "expired", []
     if payload.get("h") != hospital_id or payload.get("u") != str(user_id or "") or payload.get("p") != str(patient_id):
         return False, "mismatch", []
+    if visit is not None and payload.get("v") is not None and payload["v"] != visit:
+        return False, "other_visit", []
     return True, "ok", list(payload.get("e") or [])

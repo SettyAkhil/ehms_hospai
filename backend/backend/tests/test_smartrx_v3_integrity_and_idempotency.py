@@ -29,7 +29,7 @@ def test_patient_in_hospital_and_encounter_ownership():
     cur = FakeCur({
         "FROM patients": lambda p: (1,) if p == ("PAT-1", 1) else None,
         "FROM appointments WHERE patient_id": lambda p: (1,) if p == ("PAT-2", 1) else None,
-        "SELECT patient_id FROM appointments": lambda p: ("PAT-1",) if p == ("ENC-1", 1) else None,
+        "SELECT patient_id FROM encounters": lambda p: ("PAT-1",) if p == (1, 1) else None,
     })
     assert _patient_in_hospital(cur, "PAT-1", 1) is True
     assert _patient_in_hospital(cur, "PAT-2", 1) is True

@@ -144,3 +144,22 @@ Audit listing still hides entries from accounts renamed `removed_…`. Confirm t
 **Follow-up:** the two consultation screens no longer write "Self-Pay" on department charge records; the payer is left blank. OP invoices are still Self-Pay under the existing OP billing rule. This replaces the consultation item under "Open" above. Not tested in the browser.
 
 A read-only scan of the local project database and current shared-data file found no "SH-POL-2026" or "SH-9921045" records.
+
+## Addendum: patient-context isolation
+
+**PARTIAL.** Reviewed the SmartRx routes and the doctor screen. New `tests/test_patient_context_isolation.py` (23 tests; 17 fail on the previous code). Backend on a fresh database: 685 passed, 44 skipped, 7 expected failures.
+
+| Fault | Fix |
+|---|---|
+| Changing a clinical fact never made old AI reviews stale (wrong column and status, error swallowed) | Reviews are marked stale; a failure is raised |
+| AI review failed on every real visit ID (`ENC-<number>`) | Ownership is checked against the visits table |
+| Safety check, clearance, overrides, interventions, case review and decisions accepted another patient's visit | Refused with 409 |
+| A prescription could be billed to another patient's appointment; clearance was not tied to a visit | Both refused |
+| A review finishing late replaced a newer one | It is stored as stale |
+| Fact writes needed only read access and could cross patients | Needs clinical write access; patient, visit and fact are checked |
+| Facts, identity correction, note history and review diagnostics failed (type and column mismatches) | Fixed |
+| Doctor screen: late sheet reading, transcript, safety result, acknowledgement or send could land on the next patient opened | Tied to the visit they started on |
+
+**NOT TESTED:** the screen changes (type check, build and 50 frontend scripts pass, none exercises patient switching); two browser tabs; these routes under the two-role database.
+
+**Open:** AI review, intervention, decision, fact, note and identity tables have no row-level security, so hospital separation there rests on the queries. Visit IDs the server did not issue (offline, ER) cannot be checked. Billing, pharmacy, laboratory and radiology screens were not reviewed.

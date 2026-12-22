@@ -274,11 +274,22 @@ def create_prescription():
             parsed_meds = []
     else:
         medicines_json = __import__("json").dumps(medicines_json)
-    from utils.database import get_patient, add_visit_charge_to_invoice, create_pharmacy_prescription
+    from utils.database import get_patient, add_visit_charge_to_invoice, create_pharmacy_prescription, get_connection
 
     hospital_id = current_hospital_id()
     if not get_patient(patient_id, hospital_id=hospital_id):
         return jsonify({"error": "Patient not found"}), 404
+
+    visit = None
+    if str(appointment_id or "").isdigit():
+        with get_connection(autocommit=True) as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT patient_id, encounter_id FROM appointments WHERE id = ? AND hospital_id = ?", (appointment_id, hospital_id))
+            appointment = cur.fetchone()
+        if appointment:
+            if appointment["patient_id"] and str(appointment["patient_id"]) != str(patient_id):
+                return jsonify({"error": "Appointment does not belong to selected patient"}), 409
+            visit = appointment["encounter_id"]
 
     # A doctor's prescription must have passed the SmartRx medication safety gate. A scanned paper prescription (doc_id) is exempt:
     # there is no structured order to evaluate.
@@ -289,7 +300,7 @@ def create_prescription():
         if gate != "off":
             ok, why, evaluated = smartrx_clearance.verify(
                 payload.get("clearance_token"), hospital_id,
-                g.current_user.get("username") or g.current_user.get("id"), patient_id,
+                g.current_user.get("username") or g.current_user.get("id"), patient_id, visit=visit,
             )
             detail = None
             if ok:
