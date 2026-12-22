@@ -21,7 +21,18 @@ jobs:
       - run: pip install -r backend/backend/requirements-dev.txt
       - run: python -m compileall -q backend/backend
       - run: cd backend/backend && python -m utils.bootstrap && python smartrx_pipeline/step2_ingest_db.py
-      - run: cd backend/backend && python -m pytest -q
+      - name: pytest
+        shell: bash
+        run: |
+          cd backend/backend
+          status=0
+          python -m pytest -q 2>&1 | tee pytest.log || status=$?
+          # show the failing tests on the check itself, without opening the log
+          if [ "$status" != 0 ]; then
+            summary=$(grep -E "^(FAILED|ERROR) |(passed|failed) in " pytest.log | head -30 | cut -c1-300 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=pytest::${summary}"
+          fi
+          exit $status
       - run: cd backend/backend && pip install pip-audit && pip-audit -r requirements.txt
         continue-on-error: true
   frontend:
